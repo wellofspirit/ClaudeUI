@@ -87,6 +87,8 @@ beforeEach(() => {
         queuedItems: [],
         heldCount: 0,
         contextPressure: null,
+        goal: null,
+        goalDismissedFor: null,
         draftText: '',
         draftAttachments: [],
         selectedModel: 'default',

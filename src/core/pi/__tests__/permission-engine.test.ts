@@ -383,10 +383,11 @@ describe('isPlanSafeBashCommand (M5a — per-segment validation, deny-when-unsur
 })
 
 describe('decide — PI_AUTO_ALLOW_HOSTED_TOOLS (M4a)', () => {
-  it('contains exactly the three hosted LLM tools plus the read-only list_models, not dispatch_agent', () => {
+  it('contains exactly the three hosted LLM tools plus the read-only list_models and the goal pause, not dispatch_agent', () => {
     expect([...PI_AUTO_ALLOW_HOSTED_TOOLS].sort()).toEqual([
       'create_mockup',
       'list_models',
+      'pause_goal',
       'render_mermaid',
       'show_mockup'
     ])
@@ -420,6 +421,19 @@ describe('decide — PI_AUTO_ALLOW_HOSTED_TOOLS (M4a)', () => {
     }
     // Unlike dispatch_agent / agent it needs no mode-base decision.
     expect(PI_AUTO_ALLOW_HOSTED_TOOLS.has('list_models')).toBe(true)
+  })
+
+  it('pause_goal (ADR-123) is a note-kind bridge tool: auto-allowed in every mode, never a hosted tool', () => {
+    expect(piToolKind('pause_goal')).toBe('note')
+    for (const mode of ['default', 'acceptEdits', 'plan', 'full']) {
+      const ctx = { mode, rules: rules({ ask: ['Bash'] }), sessionAllows: NO_SESSION_ALLOWS }
+      expect(decide('pause_goal', { reason: 'need a key' }, ctx), mode).toBe('allow')
+    }
+    // Nothing broader: a look-alike name is an unknown tool, and it executes locally (no /hosted-tool grant).
+    const ctx = { mode: 'default', rules: rules(), sessionAllows: NO_SESSION_ALLOWS }
+    expect(decide('pause_goal_now', {}, ctx)).toBe('ask')
+    expect(decide('goal', {}, ctx)).toBe('ask')
+    expect(PI_HOSTED_TOOL_NAMES.has('pause_goal')).toBe(false)
   })
 
   it('dispatch_agent is NOT auto-allowed — normal mode-base gating (ask in default)', () => {
@@ -1103,7 +1117,9 @@ describe('PI_HOSTED_TOOL_NAMES (A1)', () => {
     expect(PI_AUTO_ALLOW_HOSTED_TOOLS.has('agent')).toBe(false)
     expect(PI_AUTO_ALLOW_HOSTED_TOOLS.has('send_message')).toBe(false)
     expect(PI_AUTO_ALLOW_HOSTED_TOOLS.has('task_stop')).toBe(false)
+    // pause_goal (ADR-123) runs in the extension, not over /hosted-tool: the one exception.
     for (const name of PI_AUTO_ALLOW_HOSTED_TOOLS) {
+      if (name === 'pause_goal') continue
       expect(PI_HOSTED_TOOL_NAMES.has(name)).toBe(true)
     }
   })

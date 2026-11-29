@@ -33,6 +33,10 @@
  * (ADR-096; see {@link PiBridgeHostOptions.mcpServers} for the secrets note),
  * and `POST /skills` the spawn-time Claude skill catalog snapshot it appends to
  * pi's skill listing at `before_agent_start` ({@link PiBridgeHostOptions.skills}).
+ * Goal mode (ADR-123) adds five more plain JSON routes, `POST /goal/{command,settle,verdict,pause,
+ * restore}`, answered by {@link PiBridgeHostOptions.goal}. They move no tool authority (the worst a
+ * caller holding the token can do is set, pause or clear a goal), so they sit behind the bearer
+ * check alone.
  *
  * ## Long-poll protocol (2026-09-09)
  *
@@ -152,6 +156,13 @@ export interface PiBridgeAbandoned {
   settled: boolean
 }
 
+/**
+ * The goal-mode exchanges (ADR-123): plain JSON request and response, answered at once (the judge
+ * call itself runs in the extension). `route` is the path after `/goal/`.
+ */
+export type PiGoalRoute = 'command' | 'settle' | 'verdict' | 'pause' | 'restore'
+export type PiGoalHandler = (route: PiGoalRoute, body: Record<string, unknown>) => unknown
+
 export interface PiBridgeHostOptions {
   /** How long ONE request may be held before answering `{pending:true}`. Default {@link DEFAULT_HOLD_MS}. */
   holdMs?: number
@@ -181,6 +192,8 @@ export interface PiBridgeHostOptions {
    * spawn. No secrets: a path and a description. Absent = an empty list.
    */
   skills?: PiSkillDescriptor[]
+  /** Answers `POST /goal/<route>`. Absent = those routes are 404 (the extension then fails open). */
+  goal?: PiGoalHandler
 }
 
 /**
@@ -204,6 +217,15 @@ const DEFAULT_ABANDON_MS = 30_000
 const MCP_SERVERS_ROUTE = '/mcp-servers'
 /** The other: the Claude skill descriptors the extension adds to pi's skill listing. */
 const SKILLS_ROUTE = '/skills'
+
+/** `req.url` → the goal exchange it addresses (ADR-123). */
+const GOAL_ROUTES: Record<string, PiGoalRoute | undefined> = {
+  '/goal/command': 'command',
+  '/goal/settle': 'settle',
+  '/goal/verdict': 'verdict',
+  '/goal/pause': 'pause',
+  '/goal/restore': 'restore'
+}
 
 /** `req.url` → the exchange it addresses. `/wait` re-parks; the bare route starts. */
 const ROUTES: Record<string, { route: PiBridgeRoute; wait: boolean } | undefined> = {
@@ -285,6 +307,7 @@ export class PiBridgeHost {
   private readonly onAbandoned?: (info: PiBridgeAbandoned) => void
   private readonly mcpServers: Record<string, unknown>
   private readonly skills: PiSkillDescriptor[]
+  private readonly goal?: PiGoalHandler
   /**
    * One entry per exchange that has been STARTED and whose result has not been
    * collected yet, keyed `${route}:${toolCallId}`.
@@ -314,6 +337,7 @@ export class PiBridgeHost {
     this.onAbandoned = options?.onAbandoned
     this.mcpServers = options?.mcpServers ?? {}
     this.skills = options?.skills ?? []
+    this.goal = options?.goal
   }
 
   /** Bind 127.0.0.1:0 (OS-assigned ephemeral port) and mint a fresh bearer token. */
@@ -367,7 +391,8 @@ export class PiBridgeHost {
   private handleRequest(req: IncomingMessage, res: ServerResponse): void {
     const isSnapshot = req.url === MCP_SERVERS_ROUTE || req.url === SKILLS_ROUTE
     const target = ROUTES[req.url ?? '']
-    if (req.method !== 'POST' || (!target && !isSnapshot)) {
+    const goalRoute = GOAL_ROUTES[req.url ?? '']
+    if (req.method !== 'POST' || (!target && !isSnapshot && !(goalRoute && this.goal))) {
       res.writeHead(404).end()
       return
     }
@@ -405,6 +430,10 @@ export class PiBridgeHost {
     })
     req.on('end', () => {
       if (tooLarge) return
+      if (goalRoute) {
+        void this.runGoal(goalRoute, Buffer.concat(chunks).toString('utf-8'), res)
+        return
+      }
       // No body to read: the answer is the spawn-time snapshot, whole.
       if (!target) {
         this.endJson(
@@ -418,6 +447,30 @@ export class PiBridgeHost {
     req.on('error', () => {
       // Connection-level error mid-body (e.g. client aborted) — nothing left to respond to.
     })
+  }
+
+  /** One goal exchange: parse, ask the handler, answer. A handler that throws is a 500 (the extension fails open). */
+  private async runGoal(route: PiGoalRoute, body: string, res: ServerResponse): Promise<void> {
+    let parsed: unknown
+    try {
+      parsed = body === '' ? {} : JSON.parse(body)
+    } catch {
+      res.writeHead(400).end()
+      return
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      res.writeHead(400).end()
+      return
+    }
+    try {
+      this.endJson(res, (await this.goal?.(route, parsed as Record<string, unknown>)) ?? {})
+    } catch (err) {
+      logger.warn(
+        'PiBridgeHost',
+        `goal ${route} failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+      res.writeHead(500).end()
+    }
   }
 
   /** Route a fully-received, authenticated body onto the long-poll state machine. */

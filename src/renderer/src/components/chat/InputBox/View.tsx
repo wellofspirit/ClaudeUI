@@ -24,6 +24,7 @@ import {
 import { MobileConfigSheet } from './MobileConfigSheet'
 import { formatCostOrUnknown } from '../../../utils/cost'
 import { AgentTab } from '../../agents/AgentTab'
+import { GoalDock } from '../GoalDock'
 import type { VoiceNoticeView } from '../../../lib/voice/voice-pack-notice'
 import { effectiveZoom } from '../../../lib/effective-zoom'
 import { useCancelGuard } from '../../../lib/voice/use-cancel-guard'
@@ -863,6 +864,9 @@ export function InputBoxView(props: InputBoxViewProps): React.JSX.Element {
               same edge, so neither can collide with the other and neither costs
               the composer any height (ADR-073). Self-hides when nothing runs. */}
           <AgentTab />
+
+          {/* The goal tab — centred on the same edge, between the two corner tabs (ADR-123). */}
+          <GoalDock isMobile={isMobile} />
 
           {/* The voice notice — one pill above the mic, its tail pointing down at it. */}
           {props.voiceEnabled && props.voiceNotice && (

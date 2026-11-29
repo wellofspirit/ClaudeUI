@@ -405,6 +405,35 @@ names), `PiBridgeHost` `POST /mcp-servers` (the spawn-time snapshot, bearer-auth
 repeatable), bridge v13's `CLAUDEUI_PI_MCP=1` block (fetch, `registerMcpServer` per entry, one
 `session_start` notify for failures; the factory returns that promise so pi waits).
 
+### Goal mode (ClaudeUI, ADR-123)
+
+`/goal <condition>` keeps a session working until an independent judge says the condition holds.
+pi has no goal of its own: bridge v30's block, gated on `CLAUDEUI_PI_GOAL=1` (set on every live
+spawn) plus the bridge credentials, is transport only; `src/core/pi/pi-goal.ts` holds the state
+machine, the judge prompt and the verdict parser, and `PiSession.handleGoalRoute` wires it.
+
+- **Extension surface**: `pi.registerCommand('goal')` (an RPC `prompt` `/goal …` runs it even
+  mid-run; it is the one `scope: 'temporary'` command ClaudeUI keeps in the slash list), the
+  `pause_goal` tool (`{reason}`; kind `note`, auto-allowed, runs in the extension, no
+  `/hosted-tool`), and the `agent_before_settle` and `session_start` handlers.
+- **Routes**, plain JSON request and response, bearer-authenticated, answered at once (no
+  long-poll; the judge model call runs in the extension through
+  `ctx.modelRegistry.streamSimple`, reasoning `low`, 30 s abort): `POST /goal/command {args}` →
+  `{kickoff?, persist?}`; `/goal/settle {}` → `{skip:true}` or `{judge:{systemPrompt, condition,
+budgetChars}}`; `/goal/verdict {text, usage, stopReason, errorMessage, provider, modelId,
+timedOut}` → `{continue, message?, persist?, retry?}`; `/goal/pause {reason}` → `{text,
+persist?}`; `/goal/restore {state}` (`state` null when the branch has no goal entry, which
+  clears the host's goal). Without a handler the routes are 404.
+- **Settle**: only `outcome === 'completed'` is judged (an aborted or errored run is skipped).
+  A not-met verdict returns a hidden `custom_message` (`claudeui-goal`, `display: false`) with
+  `continue: true`; a judge error is retried once, a timeout or a second error pauses the goal;
+  the 9th consecutive not-met check per user message pauses it.
+- **Session entries**: `customType: 'claudeui-goal'` as a `custom` entry (the goal's persisted
+  state, or `{cleared: true}`) written with `pi.appendEntry` / a boundary draft on every change
+  the host decides, and as the hidden `custom_message` (the kickoff and each continuation). At
+  `session_start` the bridge reports the last such `custom` entry on `getBranch()`.
+- Every bridge-side failure fails **open** for the goal (nothing returned; the agent stops).
+
 ## Behavior gotchas
 
 - The RPC `bash` command (user-initiated, not model tool calls) enters LLM context **on the next

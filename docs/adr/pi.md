@@ -66,8 +66,8 @@ judge, are ADR-110 and ADR-085.)
 
 **Hosted tools.** `render_mermaid`, `create_mockup` and `show_mockup` are registered over a second host route
 (`/hosted-tool`) and delegate to the same `mermaid-tool.ts` / `mockup-tool.ts` handlers Claude and opencode use. The
-engine auto-allows them (`PI_AUTO_ALLOW_HOSTED_TOOLS`, which also holds the read-only `list_models`; a deny rule
-still wins), the parity of Claude's auto-allowed `mcp__claude-ui__` prefix. **Execution needs a one-shot grant**
+engine auto-allows them (`PI_AUTO_ALLOW_HOSTED_TOOLS`, which also holds the read-only `list_models` and goal mode's
+bridge-local `pause_goal`, ADR-123, which runs in the extension and needs no grant; a deny rule still wins), the parity of Claude's auto-allowed `mcp__claude-ui__` prefix. **Execution needs a one-shot grant**
 (`toolCallId -> toolName`, `HostedGrants`) minted by the `tool_call` gate on 'allow' and consumed by `/hosted-tool`;
 the bearer token alone never authorizes execution, or an approved bash command could replay it and bypass
 `dispatch_agent`'s deliberate ask. Every tool that executes over `/hosted-tool` is in `PI_HOSTED_TOOL_NAMES`, and

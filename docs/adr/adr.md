@@ -9,7 +9,7 @@ record, headed by its title and ADR numbers; a superseded or removed one is a li
 `ADR-054 decision 6`) is under the same label inside the section.
 
 Adding or changing a decision: ADR-026, "Decision records" (`development-workflow.md`). The highest
-number here is ADR-122; a new decision takes the next number that is free on every remote branch.
+number here is ADR-123; a new decision takes the next number that is free on every remote branch.
 
 Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git history keeps them:
 `git log --diff-filter=D --name-only -- docs/adr` finds the commit that removed them.
@@ -33,7 +33,7 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
   Governs: `scripts/gates.sh`, `vitest.config.ts`, `src/test/setup/`, `eslint.config.mjs`, `tsconfig.web.json`, `tsconfig.node.json`, `.github/workflows/`, `src/web/`, `src/renderer/src/`, `scripts/app-shot.mjs`, `electron-builder.yml`, `CLAUDE.md`
 - [dispatch.md](dispatch.md) — Cross-engine dispatch and session tools. ADRs 033, 088, 104, 105, 108, 116.
   Governs: `src/core/services/cross-engine-dispatcher.ts`, `src/core/services/collab-tool.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/core/services/dispatch-opencode-targets.ts`, `src/core/services/dispatch-pi-targets.ts`, `src/core/services/dispatch-target-judge.ts`, `src/core/services/dispatch-target-ledger.ts`, `src/core/services/dispatch-workdir.ts`, `src/core/services/session-tools.ts`, `src/core/services/session-delivery.ts`, `src/core/services/session-links.ts`, `src/shared/handback-frame.ts`, `src/shared/dispatch-agent-description.ts`, `src/shared/dispatch-concurrency.ts`, `src/shared/session-tools-description.ts`, `src/core/providers/turn-origin-ledger.ts`, `src/core/opencode/opencode-hosted-tools.ts`
-- [engine-model.md](engine-model.md) — The engine model: engines, vendors, accounts, capabilities and the session contract. ADRs 016, 017, 018, 030, 038, 045, 053, 066, 069, 090.
+- [engine-model.md](engine-model.md) — The engine model: engines, vendors, accounts, capabilities and the session contract. ADRs 016, 017, 018, 030, 038, 045, 053, 066, 069, 090, 123.
   Governs: `src/core/providers/`, `src/shared/model-capabilities.ts`, `src/shared/types/engine.ts`, `src/core/ipc/approval-response.ts`, `src/core/shared/`, `src/core/opencode/`, `src/core/pi/`, `src/core/services/claude-session.ts`, `src/renderer/src/hooks/`
 - [harness-installs.md](harness-installs.md) — Harness sources, installs and engine customization. ADRs 037, 082.
   Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `electron-builder.yml`
@@ -192,4 +192,5 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - ADR-120 · current · [Restarts go through a detached helper that waits for health and rolls back](app-updates.md#restarts-go-through-a-detached-helper-that-waits-for-health-and-rolls-back-adr-120) in `app-updates.md`
 - ADR-121 · current · [Rebuild & relaunch builds a host-listed source tree into the running install](app-updates.md#rebuild--relaunch-builds-a-host-listed-source-tree-into-the-running-install-adr-121) in `app-updates.md`
 - ADR-122 · current · [The headless server supervises itself and keeps one folder per version](app-updates.md#the-headless-server-supervises-itself-and-keeps-one-folder-per-version-adr-122) in `app-updates.md`
+- ADR-123 · current · [Goal mode: one goal state, each engine's own loop, pi's judge in the bridge](engine-model.md#goal-mode-one-goal-state-each-engines-own-loop-pis-judge-in-the-bridge-adr-123) in `engine-model.md`
 <!-- prettier-ignore-end -->

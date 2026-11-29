@@ -157,6 +157,39 @@ describe('convertOpencodeHistory', () => {
     ])
   })
 
+  it('goal synthetic rows are compact notes, numbered per goal; other synthetic rows stay out (D9)', () => {
+    const goal = { source: 'goal', goalID: 'g1' }
+    const { messages } = convertOpencodeHistory([
+      {
+        id: 'k',
+        type: 'synthetic',
+        text: 'kickoff',
+        description: 'Goal: ship it',
+        metadata: goal,
+        time: { created: 1 }
+      },
+      { id: 'c1', type: 'synthetic', text: 'tests fail', metadata: goal, time: { created: 2 } },
+      {
+        id: 'o',
+        type: 'synthetic',
+        text: 'plain',
+        metadata: { source: 'plan' },
+        time: { created: 3 }
+      },
+      { id: 'c2', type: 'synthetic', text: 'lint fails', metadata: goal, time: { created: 4 } }
+    ])
+    expect(messages.map((m) => m.id)).toEqual(['k', 'c1', 'c2'])
+    expect(messages.map((m) => m.content[0])).toEqual([
+      { type: 'context_note', title: 'Goal set', fragments: [{ text: 'ship it' }] },
+      {
+        type: 'context_note',
+        title: 'Goal round 1',
+        fragments: [{ text: 'tests fail' }]
+      },
+      { type: 'context_note', title: 'Goal round 2', fragments: [{ text: 'lint fails' }] }
+    ])
+  })
+
   it('drops empty text/thinking, empty steps, and rows that carry no transcript', () => {
     const { messages } = convertOpencodeHistory([
       assistant('msg_e', 1, [

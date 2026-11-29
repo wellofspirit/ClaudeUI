@@ -217,6 +217,26 @@ effect:"deny"}` appended to each agent; only an attached desktop browser adds an
 ClaudeUI never attaches one) — `command-skill-discovery.ts`. An unknown agent list filters nothing.
 The `goal` command (`/api/command`, 2.2.x) stays listed.
 
+### Goal (`opencode-goal.ts`, ADR-123)
+
+The native goal plugin (`vendor/opencode-src/packages/core/src/plugin/goal.ts`, `packages/schema/src/goal.ts`)
+is registered unconditionally, so it runs under `opencode serve --stdio`. State: `{id, objective,
+status: active|paused|complete, reason?, rounds, maxRounds, stalls?, boot, updatedAt}`; caps (50 rounds, 3
+stalls, 30 min wait) are upstream's. ClaudeUI reads it, never writes it except through the `/goal` command.
+
+- Read: `POST /api/rpc/opencode.goal/get` `{input:{sessionID}}` → `{output: State|null}` (location by
+  `directory`). Done on every feed `connected` (first and reconnected): the changed event is ephemeral, nothing
+  replays it.
+- Push: `rpc.opencode.goal.changed`, `data:{sessionID, goal: State|null}` (null = cleared) on the same SSE feed.
+  Only the own session's id is applied.
+- Mapped to `GoalState`: `complete`→`met` (`endedAt = updatedAt`), `rounds`→`checks`, `maxRounds`→`maxChecks`,
+  `setAt` = the first `updatedAt` seen for that goal id; actions active `[stop,pause]`, paused `[stop,resume]`.
+- `POST /api/session/{id}/command` for `goal` answers 500 `CommandExecutionError{command,message}` for usage
+  text and refusals ("No active goal to pause."): `OpencodeSession` shows the message as a note and posts nothing
+  (any other failure still falls back to the typed text as a prompt). A `/goal` produces no user row (the kickoff
+  is synthetic; pause/clear write none), so it never raises `pendingCommandEchoes`; `/goal pause|clear` and a
+  refusal start no turn, so the session is settled idle.
+
 ## Event feed (`opencode-event-stream.ts`, `protocol-v2/events.ts`)
 
 - One feed per SERVER: every directory and session. Consumers filter by `eventSessionID(event)`.
@@ -246,6 +266,8 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
     `provider.updated`, `model.updated`, and the catalog events `agent.updated`,
     `command.updated`, `skill.updated`, `plugin.updated` (no session: scoped by the envelope's
     `location`; §Requests, Catalog).
+  - `rpc.opencode.goal.changed{sessionID, goal: State|null}` — the only `rpc.*` event read (other
+    `rpc.*` stay ignored). See §Goal.
 - Facts the S4 mapper (`event-mapper.ts`) is built on: one assistant message per STEP
   (`assistantMessageID`); `text`/`reasoning` ordinals count per kind within a step;
   `tool.called` (with the real input) comes BEFORE the tool runs and before its ask; a subagent

@@ -81,6 +81,7 @@ import {
   toolSuccessResult,
   userChatMessage
 } from './content'
+import { goalSyntheticID, goalSyntheticNote, type GoalSyntheticPayload } from './opencode-goal'
 import { callsByChild, type OpencodeChildRows } from './history'
 import { SUPERSEDED_SUMMARY, taskSummary, tokenTotal } from './subagent-run'
 
@@ -579,6 +580,9 @@ export class OpencodeEventMapper {
    * becomes): a re-read replays every delivered one, and only new ones count.
    */
   private readonly reportsSeen = new Set<string>()
+  /** Goal synthetic messages already turned into rows (inbox id), and the rounds seen per goal. */
+  private readonly goalNotesSeen = new Set<string>()
+  private readonly goalRounds = new Map<string, number>()
   /** Epoch ms of the event (or stored row) being applied: the clock of `usage.durationMs`. */
   private at = 0
   /** Open approval cards: request/form id → the asking session and the call it is about. */
@@ -929,6 +933,7 @@ export class OpencodeEventMapper {
           this.applyReport(event.data.inboxID, event.data.item.payload.text, out)
         if (!own) return
         const { inboxID, item } = event.data
+        if (item.type === 'synthetic') this.goalNote(inboxID, item.payload, event.created, out)
         s.inboxItems.set(inboxID, item)
         if (s.inbox.has(inboxID)) return
         s.inbox.set(inboxID, item.delivery)
@@ -1333,6 +1338,17 @@ export class OpencodeEventMapper {
    * only once the child wakes. Any other state needs nothing: the end said it.
    * A child the user stopped is not re-armed (`latched`).
    */
+  /** A goal plugin synthetic message (D9): one compact row, once per id, live or from a read. */
+  private goalNote(id: string, payload: GoalSyntheticPayload, at: number, out: Out): void {
+    const goalID = goalSyntheticID(payload)
+    if (goalID === null || this.goalNotesSeen.has(id)) return
+    this.goalNotesSeen.add(id)
+    const kickoff = Boolean(payload.description?.trim())
+    const round = (this.goalRounds.get(goalID) ?? 0) + (kickoff ? 0 : 1)
+    this.goalRounds.set(goalID, round)
+    out.push({ kind: 'message', message: goalSyntheticNote(id, payload, round, at) })
+  }
+
   private applyReport(id: string, text: string, out: Out): void {
     if (this.reportsSeen.has(id)) return
     const report = subagentReport(text)
@@ -2062,6 +2078,7 @@ export class OpencodeEventMapper {
           break
         case 'synthetic':
           this.applyReport(row.id, row.text, out)
+          if (s === this.own) this.goalNote(row.id, row, row.time.created, out)
           break
         case 'compaction':
           if (row.status === 'running') {

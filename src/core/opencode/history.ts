@@ -15,7 +15,9 @@
  * - `user` rows of the OWN session become user rows (id = inbox id); a child's
  *   (the subagent prompt) is skipped, as live;
  * - a completed compaction is a separator row with opencode's summary;
- * - `synthetic`, `system`, `skill`, `shell`, `idle` and the switch markers
+ * - a goal plugin `synthetic` row (`metadata.source === 'goal'`) is a compact goal note; every
+ *   other `synthetic` row, and
+ * - `system`, `skill`, `shell`, `idle` and the switch markers
  *   carry nothing a transcript row shows (an interrupted turn keeps its
  *   partial blocks; ADR-090 adds no stop row). That includes a child's
  *   `<subagent … state="…">` report to its parent (2.3.0: one per idle round,
@@ -29,6 +31,7 @@
  * not store them (as in 1.x).
  */
 import type { ChatMessage, ContentBlock, TaskNotification } from '../../shared/types'
+import { goalSyntheticID, goalSyntheticNote } from './opencode-goal'
 import { SUPERSEDED_SUMMARY, taskSummary, tokenTotal, type RunUsage } from './subagent-run'
 import type {
   Session_Message_Assistant,
@@ -247,11 +250,20 @@ function convertInto(
   owner: string | null
 ): void {
   const sink = owner === null ? history.messages : (history.subagentMessages[owner] ??= [])
+  // Not-met rounds so far, per goal (the kickoff is not one).
+  const rounds = new Map<string, number>()
   for (const row of rows) {
     if (row.type === 'user') {
       if (owner !== null) continue
       const message = userChatMessage(row.id, row, row.time.created, true)
       if (message) sink.push(message)
+    } else if (row.type === 'synthetic') {
+      if (owner === null && goalSyntheticID(row) !== null) {
+        const kickoff = Boolean(row.description?.trim())
+        const round = (rounds.get(goalSyntheticID(row) as string) ?? 0) + (kickoff ? 0 : 1)
+        rounds.set(goalSyntheticID(row) as string, round)
+        sink.push(goalSyntheticNote(row.id, row, round, row.time.created))
+      }
     } else if (row.type === 'compaction') {
       if (owner === null && row.status === 'completed')
         sink.push(compactionChatMessage(row.id, row.summary, row.time.created))

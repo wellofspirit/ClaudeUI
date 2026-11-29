@@ -4662,6 +4662,7 @@ describe('buildPiTargetChildEnv (ADR-033 M4c — recursion guard)', () => {
       'CLAUDEUI_PI_BRIDGE_URL',
       'CLAUDEUI_PI_DISPATCH_DESCRIPTION',
       'CLAUDEUI_PI_DISPATCH_ENABLED',
+      'CLAUDEUI_PI_GOAL',
       'CLAUDEUI_PI_HAND_BACK',
       'CLAUDEUI_PI_HOSTED_TOOLS',
       'CLAUDEUI_PI_MCP',

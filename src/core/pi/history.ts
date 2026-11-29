@@ -18,6 +18,7 @@ import type {
 import { piModelLabel } from './event-mapper'
 import { piAssistantBlock, piToolResultBlock } from './pi-blocks'
 import { piCustomMessageToChat } from './pi-custom-message'
+import { GOAL_ENTRY_TYPE } from './pi-goal'
 import { parseSkillInvocationEnvelope } from '../services/claude-skill-invoke'
 import { blobStore } from '../services/blob-store'
 
@@ -153,7 +154,7 @@ export function convertPiSessionEntries(entries: PiSessionEntry[]): ChatMessage[
         content: [{ type: 'compact_separator', text: e.summary }],
         timestamp: Number.isFinite(ts) ? ts : Date.now()
       })
-    } else if (e.type === 'custom_message' && e.display) {
+    } else if (e.type === 'custom_message' && (e.display || e.customType === GOAL_ENTRY_TYPE)) {
       // An extension injected this into the model's context. It was dropped
       // entirely, so the transcript disagreed with what the model saw. Same row
       // type as any injected context, titled by the extension that wrote it, and

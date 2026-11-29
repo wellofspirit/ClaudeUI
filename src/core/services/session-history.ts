@@ -59,6 +59,7 @@ import {
   type HandbackPeerRow
 } from './handback-history'
 import { agentNoteMessage, peerRowParts, sessionMessageNote } from './agent-note'
+import { goalCheckNote, goalFeedbackReason } from './claude-goal'
 import { queuedCommandText } from '../sdk/queued-command-text'
 
 const CLAUDE_PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects')
@@ -1520,6 +1521,13 @@ export async function loadSessionHistory(
     // order — the peer row holding the report, and the notification — so both are
     // kept and joined once the transcript is read (applyHandbacks).
     const handbackPeers: HandbackPeerRow[] = []
+    // Not-met goal verdicts since the last goal was set (D9): the row's number.
+    let goalChecks = 0
+    // A goal is live from its set row until a met / failed / cleared row: only then is a
+    // `Stop hook feedback:` row a goal verdict (any blocking Stop hook writes the same text).
+    let goalLive = false
+    // The live goal's condition: a verdict row names it (`[<condition>]: <reason>`).
+    let goalObjective = ''
     const handbackNotices: HandbackNotice[] = []
     const deliveredNotes = new Map<string, ChatMessage>()
     const pushNotification = (notif: ParsedTaskNotification, timestamp?: number): void => {
@@ -1647,6 +1655,23 @@ export async function loadSessionHistory(
           const hasMetaToolResult =
             Array.isArray(content) &&
             content.some((b: Record<string, unknown>) => b.type === 'tool_result')
+          // A goal's not-met verdict is persisted as an isMeta user row; it is a timeline note.
+          const goalReason =
+            goalLive && obj.isMeta && typeof content === 'string'
+              ? goalFeedbackReason(content, goalObjective)
+              : null
+          if (goalReason !== null) {
+            goalChecks += 1
+            messages.push(
+              goalCheckNote({
+                id: obj.uuid || `goal-check-${messages.length}`,
+                check: goalChecks,
+                reason: goalReason,
+                timestamp: rowTime(obj) ?? Date.now()
+              })
+            )
+            return
+          }
           if (obj.isMeta && !hasMetaToolResult) return
 
           // Compact summary — attach text to the preceding compact_separator
@@ -1833,6 +1858,20 @@ export async function loadSessionHistory(
             if (notif) pushNotification(notif, rowTime(obj))
           }
         } else if (type === 'attachment') {
+          const goalAtt = obj.attachment as Record<string, unknown> | undefined
+          if (goalAtt?.type === 'goal_status') {
+            if (goalAtt.sentinel === true && goalAtt.met === false) {
+              goalChecks = 0
+              goalLive = true
+              goalObjective = typeof goalAtt.condition === 'string' ? goalAtt.condition : ''
+            } else if (
+              goalAtt.sentinel === true ||
+              goalAtt.met === true ||
+              goalAtt.failed === true
+            ) {
+              goalLive = false
+            }
+          }
           // A message cli.js folded into a RUNNING turn at a tool boundary — a
           // steer. It is persisted at the fold, between the boundary's
           // tool_result and the answer, as

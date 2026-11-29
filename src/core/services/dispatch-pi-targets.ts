@@ -244,7 +244,9 @@ export function buildPiTargetChildEnv(
     CLAUDEUI_PI_MCP: '1',
     // The shared Claude skill catalog for the dispatch cwd, likewise served by the target's own
     // bridge host (`skills` at the spawn site).
-    CLAUDEUI_PI_SKILLS: '1'
+    CLAUDEUI_PI_SKILLS: '1',
+    // Goal mode (ADR-123) is a root session's: no `/goal` or `pause_goal` in a dispatch target.
+    CLAUDEUI_PI_GOAL: ''
   }
 }
 

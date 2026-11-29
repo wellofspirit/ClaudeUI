@@ -899,6 +899,7 @@ describe('PiSession.run — sends a prompt', () => {
           CLAUDEUI_PI_DISPATCH_ENABLED: '1',
           CLAUDEUI_PI_DISPATCH_DESCRIPTION: expect.stringContaining('DIFFERENT engine'),
           CLAUDEUI_PI_PLAN_TOOLS: '1',
+          CLAUDEUI_PI_GOAL: '1',
           // The root's `agent` shape (bridge v28): every call runs in the background.
           CLAUDEUI_PI_AGENT_SUBAGENT: '',
           CLAUDEUI_PI_AGENT_TOOL: '1',
@@ -10610,5 +10611,185 @@ describe('PiSession — media generation (generate_image / generate_video)', () 
     await session.run('hi')
     const decision = await gate('call_m5', 'generate_image', { prompt: 'x' })
     expect(decision.behavior).toBe('deny')
+  })
+})
+
+describe('PiSession goal mode (ADR-123)', () => {
+  type GoalHandler = (
+    route: string,
+    body: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>
+  const goalHandler = (): GoalHandler =>
+    (MockPiBridgeHost.mock.calls.at(-1)?.[2] as { goal: GoalHandler }).goal
+  const goals = (win: MockWindow): unknown[] => sentPayloads(win, 'session:goal')
+
+  it('turns the bridge goal block on and wires the host routes', async () => {
+    const win = new MockWindow()
+    await new PiSession('rid-goal-env', win as never, '/cwd', {}).run('hi')
+    expect(lastSpawnOpts().env.CLAUDEUI_PI_GOAL).toBe('1')
+    expect(typeof goalHandler()).toBe('function')
+  })
+
+  it('keeps the bridge `goal` command in the slash list and drops its other temporary commands', async () => {
+    const temporary = { path: '/b.ts', source: 'cli', scope: 'temporary' }
+    mockRequest.mockImplementation((cmd: { type: string }) =>
+      cmd.type === 'get_commands'
+        ? Promise.resolve({
+            type: 'response',
+            command: 'get_commands',
+            success: true,
+            data: {
+              commands: [
+                {
+                  name: 'goal',
+                  description: 'Keep working',
+                  source: 'extension',
+                  sourceInfo: temporary
+                },
+                { name: 'cui-deliver', source: 'extension', sourceInfo: temporary }
+              ]
+            }
+          })
+        : defaultRequestImpl(cmd)
+    )
+    const win = new MockWindow()
+    await new PiSession('rid-goal-slash', win as never, '/cwd', {}).run('hi')
+    const [list] = sentPayloads(win, 'session:slash-commands') as [Array<{ name: string }>]
+    const names = list.map((c) => c.name)
+    expect(names).toContain('/goal')
+    expect(names).not.toContain('/cui-deliver')
+  })
+
+  it('/goal over the bridge sets the goal, emits it, and answers with the kickoff and the persist entry', async () => {
+    const win = new MockWindow()
+    await new PiSession('rid-goal-set', win as never, '/cwd', {}).run('hi')
+    const reply = await goalHandler()('command', { args: 'make it green' })
+    expect(reply.kickoff).toEqual(expect.stringContaining('make it green'))
+    expect(reply.persist).toMatchObject({ objective: 'make it green', status: 'active' })
+    expect(goals(win).at(-1)).toMatchObject({
+      objective: 'make it green',
+      status: 'active',
+      actions: ['stop']
+    })
+  })
+
+  it('the status and refusal texts are session notes, not prompts', async () => {
+    const win = new MockWindow()
+    await new PiSession('rid-goal-note', win as never, '/cwd', {}).run('hi')
+    await goalHandler()('command', { args: '' })
+    const notes = sentPayloads(win, 'session:message') as Array<{
+      role: string
+      content: Array<{ type: string; title: string; fragments: Array<{ text: string }> }>
+    }>
+    const note = notes.find(
+      (m) => m.content[0]?.type === 'context_note' && m.content[0].title === 'Goal'
+    )
+    expect(note?.role).toBe('system')
+    expect(note?.content[0].fragments[0].text).toBe('No goal set')
+  })
+
+  it('settle moves it to checking; a not-met verdict continues, met ends it', async () => {
+    const win = new MockWindow()
+    await new PiSession('rid-goal-judge', win as never, '/cwd', {}).run('hi')
+    const goal = goalHandler()
+    await goal('command', { args: 'ship it' })
+    const settle = await goal('settle', {})
+    expect(settle.judge).toMatchObject({ budgetChars: expect.any(Number) })
+    expect(goals(win).at(-1)).toMatchObject({ status: 'checking' })
+    const unmet = await goal('verdict', { text: '{"ok":false,"reason":"not yet"}' })
+    expect(unmet).toMatchObject({ continue: true, message: expect.stringContaining('not yet') })
+    await goal('settle', {})
+    expect(await goal('verdict', { text: '{"ok":true,"reason":"done"}' })).toMatchObject({
+      continue: false
+    })
+    expect(goals(win).at(-1)).toMatchObject({ status: 'met', checks: 2, actions: [] })
+    expect(await goal('settle', {})).toEqual({ skip: true })
+  })
+
+  it('a user prompt resumes a paused goal; a /goal prompt does not count as one', async () => {
+    const win = new MockWindow()
+    const session = new PiSession('rid-goal-user', win as never, '/cwd', {})
+    await session.run('hi')
+    const goal = goalHandler()
+    await goal('command', { args: 'ship it' })
+    await goal('pause', { reason: 'need a key' })
+    expect(goals(win).at(-1)).toMatchObject({ status: 'paused', reason: 'need a key' })
+    await session.run('/goal')
+    expect(goals(win).at(-1)).toMatchObject({ status: 'paused' })
+    await session.run('here is the key')
+    expect(goals(win).at(-1)).toMatchObject({ status: 'active' })
+  })
+
+  describe('a /goal prompt that starts no turn', () => {
+    const lastState = (win: MockWindow): string =>
+      (sentPayloads(win, 'session:status').at(-1) as { state: string }).state
+
+    /** pi runs the extension command (the host route), then acks the prompt 'handled'. */
+    async function runGoal(id: string, args: string, pre?: string): Promise<MockWindow> {
+      const win = new MockWindow()
+      const session = new PiSession(id, win as never, '/cwd', {})
+      await session.run('hi')
+      const handler = lastEventHandler()
+      handler({ type: 'agent_end', messages: [], willRetry: false })
+      handler({ type: 'agent_settled' })
+      if (pre) await goalHandler()('command', { args: pre })
+      mockRequest.mockImplementation(async (cmd: { type: string; message?: string }) => {
+        if (cmd.type !== 'prompt') return defaultRequestImpl(cmd)
+        await goalHandler()('command', { args })
+        return {
+          type: 'response',
+          command: 'prompt',
+          success: true,
+          data: { disposition: 'handled' }
+        }
+      })
+      await session.run(`/goal ${args}`.trim())
+      return win
+    }
+
+    it('settles to idle after /goal (status)', async () => {
+      expect(lastState(await runGoal('rid-goal-s1', ''))).toBe('idle')
+    })
+
+    it('settles to idle after /goal clear with the session idle', async () => {
+      expect(lastState(await runGoal('rid-goal-s2', 'clear', 'ship it'))).toBe('idle')
+    })
+
+    it('settles to idle after a too-long objective', async () => {
+      expect(lastState(await runGoal('rid-goal-s3', 'x'.repeat(5000)))).toBe('idle')
+    })
+
+    it('stays running after /goal X: the kickoff starts a turn', async () => {
+      expect(lastState(await runGoal('rid-goal-s4', 'make it green'))).toBe('running')
+    })
+  })
+
+  it('a stop during the check voids it: the late verdict adds no check and no message', async () => {
+    const win = new MockWindow()
+    const session = new PiSession('rid-goal-stop', win as never, '/cwd', {})
+    await session.run('hi')
+    const goal = goalHandler()
+    await goal('command', { args: 'ship it' })
+    await goal('settle', {})
+    expect(goals(win).at(-1)).toMatchObject({ status: 'checking' })
+    await session.interrupt()
+    expect(goals(win).at(-1)).toMatchObject({ status: 'active', checks: 0 })
+    expect(await goal('verdict', { text: '{"ok":false,"reason":"not yet"}' })).toEqual({
+      continue: false
+    })
+    expect(goals(win).at(-1)).toMatchObject({ status: 'active', checks: 0 })
+  })
+
+  it('restore adopts the persisted goal', async () => {
+    const win = new MockWindow()
+    await new PiSession('rid-goal-restore', win as never, '/cwd', {}).run('hi')
+    await goalHandler()('restore', {
+      state: { objective: 'old goal', status: 'active', checks: 2, setAt: 5 }
+    })
+    expect(goals(win).at(-1)).toMatchObject({
+      objective: 'old goal',
+      checks: 2,
+      actions: ['stop']
+    })
   })
 })

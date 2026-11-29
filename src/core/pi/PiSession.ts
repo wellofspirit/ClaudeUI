@@ -55,7 +55,9 @@ import {
 } from '../services/pi-session-list'
 import { PI_FORK_CLONE_LATEST_SENTINEL } from '../services/fork-anchor'
 import { recordUsageEvent } from '../services/usage-recorder'
-import { PiBridgeHost, writeBridgeExtension } from './PiBridgeHost'
+import { PiBridgeHost, writeBridgeExtension, type PiGoalRoute } from './PiBridgeHost'
+import { PiGoal, judgeBudgetChars } from './pi-goal'
+import { recordJudgeUsage } from '../automode/judge-usage'
 import { HostedGrants, notApprovedHostedTool } from './hosted-grants'
 import { piUsageEvent } from './usage-row'
 // ADR-096: the shared MCP catalog, registered by the bridge extension.
@@ -623,6 +625,19 @@ export class PiSession extends BaseSession {
   private wakePending = false
   /** Owns this session's `agent` children (pi-subagents.ts); gating stays here. */
   private readonly subagents: PiSubagentManager
+  /** Goal mode (ADR-123): the state machine the bridge's `/goal/*` routes drive; every change is `session:goal`. */
+  private readonly goal = new PiGoal({
+    onChange: (goal) => this.send('session:goal', goal),
+    tokenTotal: () =>
+      this.sumInputTokens +
+      this.sumOutputTokens +
+      this.sumCacheReadTokens +
+      this.sumCacheWriteTokens
+  })
+  /** Pauses a goal whose judge call never reported back (a dead bridge): see `armGoalWatchdog`. */
+  private goalWatchdog: NodeJS.Timeout | null = null
+  /** The last `/goal` command reply carried a kickoff, so a turn follows its ack. */
+  private goalKickoff = false
   /** `loadPiAgentRegistry` (a test seam injects a fixed registry). */
   private readonly loadAgentRegistry: (cwd: string) => PiAgentRegistry
 
@@ -1066,6 +1081,7 @@ export class PiSession extends BaseSession {
       this.capabilities.hostedMcp ? this.handleHostedTool : undefined,
       {
         onAbandoned: this.handleBridgeAbandoned,
+        goal: this.handleGoalRoute,
         mcpServers: mcpCatalog.servers,
         skills: this.skillDescriptors
       }
@@ -1149,6 +1165,8 @@ export class PiSession extends BaseSession {
           // on whether this session's mode happens to be 'plan' right now
           // (that's a separate, later step — see the re-entry send below).
           ...(this.capabilities.plan ? { CLAUDEUI_PI_PLAN_TOOLS: '1' } : {}),
+          // Goal mode (bridge v30, ADR-123): `/goal`, `pause_goal` and the settle judge.
+          CLAUDEUI_PI_GOAL: '1',
           // The root's `agent` calls always run in the background, so its
           // `agent` has no run_in_background (ADR-089, the root shape). Set
           // unconditionally: a ClaudeUI started from inside a subagent's shell
@@ -1411,7 +1429,10 @@ export class PiSession extends BaseSession {
         // future bridge change (or another -e extension) never leaks a
         // ClaudeUI-internal or otherwise-ephemeral artifact into the
         // user-facing slash menu.
-        const persistent = resp.data.commands.filter((c) => c.sourceInfo?.scope !== 'temporary')
+        // `goal` (ADR-123) is our bridge's one command a user types: it stays.
+        const persistent = resp.data.commands.filter(
+          (c) => c.sourceInfo?.scope !== 'temporary' || c.name === 'goal'
+        )
 
         logger.debug('PiSession', `get_commands discovered ${persistent.length} command(s)`)
 
@@ -1631,6 +1652,9 @@ export class PiSession extends BaseSession {
     // toggles and the judge's ephemeral asks never do. After `ensureStarted`,
     // which on a resume rebuilds the records this must clear.
     this.subagents.userTurn()
+    // Goal mode: the user spoke, so the run of not-met checks starts over and a paused goal resumes.
+    // `/goal ...` is itself the goal's own command.
+    if (!/^\/goal(\s|$)/.test(prompt)) this.goal.userMessage()
 
     // M-PI1: read the busy state AFTER `await ensureStarted()`, never before.
     // Two run()s landing during the spawn window both awaited the SAME
@@ -1666,6 +1690,8 @@ export class PiSession extends BaseSession {
     // the whole run settles) — see PI_ENGINE_CAPABILITIES' doc comment for why
     // `queue` stays true alongside `steer`.
     if (wasBusy) command.streamingBehavior = 'steer'
+    const isGoalCommand = /^\/goal(\s|$)/.test(prompt)
+    if (isGoalCommand) this.goalKickoff = false
 
     if (!wasBusy) this.mapperState.startTimeMs = Date.now()
     // A fresh turn closes the user-stop window (ADR-090); a steer while the
@@ -1707,6 +1733,12 @@ export class PiSession extends BaseSession {
       // queue flush at the previous turn's end arrives here with wasBusy=false
       // and must still consume its item. A never-queued prompt is a no-op.
       this.onPromptDelivered(prompt)
+      // pi ran `/goal` as an extension command and acked it 'handled': no run starts unless the
+      // command sent a kickoff, so nothing else would ever end this "running".
+      const disposition = (resp.data as { disposition?: unknown } | undefined)?.disposition
+      if (isGoalCommand && disposition === 'handled' && !wasBusy && !this.goalKickoff) {
+        this.settleNoTurn(runsBefore)
+      }
     } catch (err) {
       // Same carve-outs as the !resp.success branch above.
       if (!wasBusy && this.runStarts === runsBefore) {
@@ -2069,6 +2101,8 @@ export class PiSession extends BaseSession {
     // Only the session's OWN cards (ADR-089 S3, Q9): every agent survives the
     // interrupt, its open cards with it.
     this.rejectOwnPendingGates('Interrupted')
+    // A goal check in flight is void: pi's abort waits for the judge, and its verdict must not steer the next turn.
+    if (this.goal.cancelCheck()) this.clearGoalWatchdog()
     // Audit-residual B fix: pi's own turn-abort (the `abort` RPC below) does
     // NOT cancel a `dispatch_agent` child this turn started — the bridge's
     // /hosted-tool handler is just a JS promise awaiting
@@ -2102,6 +2136,7 @@ export class PiSession extends BaseSession {
 
   cancel(): void {
     this.clearInactivityTimer()
+    this.clearGoalWatchdog()
     this.dispatchOutputs(finishPiMessage(this.mapperState))
     this._cancelled = true
     this.isProcessing = false
@@ -2722,6 +2757,119 @@ export class PiSession extends BaseSession {
       this.blockedCalls.settle(pending.toolCallId)
     }
     return pending
+  }
+
+  /**
+   * The bridge's goal exchanges (ADR-123), answered by the state machine (pi-goal.ts). The judge
+   * model call itself ran in the extension; its usage is recorded here, like the auto-mode judge's.
+   */
+  private handleGoalRoute = (route: PiGoalRoute, body: Record<string, unknown>): unknown => {
+    switch (route) {
+      case 'command': {
+        const result = this.goal.command(typeof body.args === 'string' ? body.args : '')
+        this.goalKickoff = Boolean(result.kickoff)
+        if (result.note) this.sendGoalNote(result.note)
+        return {
+          kickoff: result.kickoff,
+          kickoffDetails: result.kickoffDetails,
+          persist: result.persist
+        }
+      }
+      case 'settle': {
+        const result = this.goal.settle(judgeBudgetChars(this._capabilities.contextWindow))
+        if ('judge' in result) this.armGoalWatchdog()
+        return result
+      }
+      case 'verdict': {
+        this.clearGoalWatchdog()
+        this.recordGoalJudgeUsage(body)
+        const result = this.goal.verdict({
+          text: typeof body.text === 'string' ? body.text : undefined,
+          stopReason: typeof body.stopReason === 'string' ? body.stopReason : undefined,
+          errorMessage: typeof body.errorMessage === 'string' ? body.errorMessage : undefined,
+          timedOut: body.timedOut === true
+        })
+        if (result.retry) this.armGoalWatchdog()
+        return result
+      }
+      case 'pause':
+        return this.goal.pause(typeof body.reason === 'string' ? body.reason : '')
+      case 'restore':
+        this.goal.restore(body.state)
+        return {}
+    }
+  }
+
+  /**
+   * A check the bridge never answered (the extension died mid-judge) would leave the goal
+   * 'checking' for good: the judge's own limit is 30 s, so a minute is a dead bridge.
+   */
+  private armGoalWatchdog(): void {
+    this.clearGoalWatchdog()
+    this.goalWatchdog = setTimeout(() => {
+      this.goalWatchdog = null
+      this.goal.abandonCheck('The goal check did not finish.')
+    }, 60_000)
+    this.goalWatchdog.unref?.()
+  }
+
+  private clearGoalWatchdog(): void {
+    if (this.goalWatchdog) clearTimeout(this.goalWatchdog)
+    this.goalWatchdog = null
+  }
+
+  /** A prompt pi handled without starting a run: back to idle, then the queue (as opencode's `settleNoTurn`). */
+  private settleNoTurn(runsBefore: number): void {
+    if (!this.isProcessing || this.runStarts !== runsBefore) return
+    this.isProcessing = false
+    this.sendStatus()
+    this.resetInactivityTimer()
+    void this.flushQueuedItems()
+  }
+
+  /** `/goal` answers (status, cleared, too long) as a note row in the chat. */
+  private sendGoalNote(text: string): void {
+    const message: ChatMessage = {
+      id: uuid(),
+      role: 'system',
+      content: [{ type: 'context_note', title: 'Goal', fragments: [{ text }] }],
+      timestamp: Date.now()
+    }
+    this.rememberPiMessage(message)
+    this.send('session:message', message)
+  }
+
+  /** The goal judge's tokens on the ledger (`origin: 'judge'`), under the account the session's model runs on. */
+  private recordGoalJudgeUsage(body: Record<string, unknown>): void {
+    const usage = body.usage as Record<string, unknown> | undefined
+    const provider = typeof body.provider === 'string' ? body.provider : ''
+    if (!usage || !provider) return
+    const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+    const cacheRead = n(usage.cacheRead)
+    const account = piAuthProvider.buildPiAccountRef(provider)
+    const identity = piAuthProvider.accountIdentity(provider)
+    recordJudgeUsage(
+      {
+        // The ledger takes the cached part inside the input count (pi reports it apart).
+        inputTokens: n(usage.input) + cacheRead,
+        cachedInputTokens: cacheRead,
+        outputTokens: n(usage.output),
+        reasoningTokens: 0,
+        // pi's figure is a list price, not a charge: the ledger prices the tokens itself.
+        costUsd: null
+      },
+      {
+        engineId: 'pi',
+        vendorId: provider,
+        modelId: typeof body.modelId === 'string' ? body.modelId : '',
+        sessionId: this.piSessionId,
+        parentRoutingId: this.routingId,
+        accountId: account?.accountId ?? null,
+        accountKey: identity.accountKey,
+        accountLabel: identity.accountLabel,
+        billingType: account?.billingType === 'subscription' ? 'subscription' : 'apiKey'
+      }
+    )
   }
 
   /**

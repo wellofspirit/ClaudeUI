@@ -181,6 +181,7 @@ below remains historical.
 | 13  | [Context window](13-context-window.md)             | How cli.js resolves model context windows + ClaudeUI's mirror  |
 | 14  | [Auto mode classifier](14-auto-mode-classifier.md) | `permissionMode: "auto"` — two-stage LLM permission classifier |
 | 15  | [Peer sessions](15-peer-sessions.md)               | Peer messages, cross-session socket, holds, context ceilings   |
+| 16  | [Goal](16-goal.md)                                 | `/goal`: reply frames, verdict frames, `goal_status` rows      |
 
 ---
 
