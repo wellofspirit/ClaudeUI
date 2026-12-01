@@ -10,6 +10,14 @@ Verified against cli.js **2.1.268**. The 2.1.268 catalog is byte-identical to
 not mirror) and a new `CLAUDE_CODE_MODEL_CAPABILITIES` env override — same 30
 models, same context/pricing/capability records.
 
+**2.1.333 (2026-12-01):** baked catalog compared against 2.1.330: same 24 models, ids, windows, pricing
+tiers, `latest_per_family` and first-party alias targets (`opus` → `claude-opus-5-5`, `sonnet` →
+`claude-sonnet-5-5`, `haiku` → `claude-haiku-5-5`, `fable` → `claude-fable-5-2`); `alias_migration` is
+still `{}`. Only `aliases.*.per_provider` moved (bundle @2225479): foundry `opus` → `claude-opus-5-5`
+(was `claude-opus-4-6`), vertex and foundry `sonnet` → `claude-sonnet-5-5` and mantle `sonnet` →
+`claude-sonnet-5` (all three were `claude-sonnet-4-5`). ClaudeUI mirrors first-party targets only
+(13 §13.4), so there is no mirror change.
+
 **2.1.330 (2026-11-23):** baked catalog compared record by record against 2.1.326: same 24 models,
 ids, aliases (`opus` → `claude-opus-5-5`, `sonnet` → `claude-sonnet-5-5`, `haiku` →
 `claude-haiku-5-5`, `fable` → `claude-fable-5-2`), `latest_per_family`, windows, pricing tiers,
@@ -176,18 +184,19 @@ resolve most-specific-first (`claude-fable-5-1` before `claude-fable-5`).
 
 Picker aliases resolve to concrete models via the catalog's `aliases` table
 (`default` + `per_provider` overrides) before the window resolver ever sees
-them. As of 2.1.330 (rows say when a target moved):
+them. As of 2.1.333 (rows say when a target moved):
 
-| Alias         | Resolves to (first-party default)                                                                                                  | Window |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| `fable`       | `claude-fable-5-2` since 2.1.321 (`claude-fable-5-1` before; gateway: `claude-fable-5`)                                            | 1M     |
-| `opus`        | `claude-opus-5-5` (foundry: `claude-opus-4-6`, gateway: `claude-opus-4-7`; `claude-opus-5` before Opus 5.5)                        | 1M     |
-| `sonnet`      | `claude-sonnet-5-5` since 2.1.285 (bedrock/vertex/foundry/mantle: `claude-sonnet-4-5`, anthropic_aws/gateway: `claude-sonnet-4-6`) | 1M¹    |
-| `haiku`       | `claude-haiku-5-5` since 2.1.293 (every provider and gateway: `claude-haiku-4-5`)                                                  | 1M¹    |
-| `<alias>[1m]` | resolved model + `[1m]` suffix                                                                                                     | 1M     |
+| Alias         | Resolves to (first-party default)                                                                                                                                                                                                                               | Window |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `fable`       | `claude-fable-5-2` since 2.1.321 (`claude-fable-5-1` before; gateway: `claude-fable-5`)                                                                                                                                                                         | 1M     |
+| `opus`        | `claude-opus-5-5` (gateway: `claude-opus-4-7`; foundry: `claude-opus-4-6` before 2.1.333; `claude-opus-5` before Opus 5.5)                                                                                                                                      | 1M     |
+| `sonnet`      | `claude-sonnet-5-5` since 2.1.285 (vertex/foundry: `claude-sonnet-5-5` since 2.1.333; mantle: `claude-sonnet-5` since 2.1.333; bedrock: `claude-sonnet-4-5`, anthropic_aws/gateway: `claude-sonnet-4-6`; vertex/foundry/mantle were `claude-sonnet-4-5` before) | 1M¹    |
+| `haiku`       | `claude-haiku-5-5` since 2.1.293 (every provider and gateway: `claude-haiku-4-5`)                                                                                                                                                                               | 1M¹    |
+| `<alias>[1m]` | resolved model + `[1m]` suffix                                                                                                                                                                                                                                  | 1M     |
 
-¹ first-party; the per-provider sonnet and haiku targets are 200K models (row 4's
-kelp_forest override may apply to sonnet-4-6).
+¹ first-party; the bedrock, anthropic_aws and gateway sonnet targets and every per-provider haiku
+target are 200K models (row 4's kelp_forest override may apply to sonnet-4-6). The window of the
+2.1.333 vertex/foundry/mantle sonnet targets was not re-derived.
 
 ## 13.4 ClaudeUI's mirror
 

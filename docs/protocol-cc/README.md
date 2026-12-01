@@ -11,8 +11,8 @@ Reference documentation for the complete wire protocol between ClaudeUI's SDK ha
 ## Verified against
 
 ```
-cli.js version: 2.1.330
-upstream SDK:   @anthropic-ai/claude-code 2.1.330 (Bun 1.4.x standalone binary, chunked ESM graph)
+cli.js version: 2.1.333
+upstream SDK:   @anthropic-ai/claude-code 2.1.333 (Bun 1.4.x standalone binary, chunked ESM graph)
 ```
 
 > Bundle-format note: since 2.1.261 the vendored `vendor/claude-cli/cli.js` is a
@@ -58,6 +58,22 @@ still matches on all three platforms. The boot probe and the cross-platform appl
 suites passed on the rebuilt binary with a real login (subagent-streaming 9/9, foreground and
 background; bash-output-streaming 9/9; voice-server anchors OK). The auto-mode changes (wider allow-rule
 stripping) are recorded in 14 by their own slice, not by this check.
+
+**2.1.333 bounded verification (2026-12-01):** bundled build and the compatibility floor are
+2.1.333. Compared pristine darwin-arm64 concats (3,532 to 3,854 chunks) against 2.1.330 by schema
+diff and string search, not a live wire log. Additive only; 0 consumed-wire breaks. Stdout: most
+lines can carry `written_at`, and `keep_alive` is documented as an inbound frame with a new emitter
+(03 §3.2); `system/ui_audio` is new (04 §4.36); `system/informational` gains the tags `prompt_as_file`
+and `conversation_not_saved`, and `permission_rule_not_saved` gains its reason texts (04 §4.27);
+`system/init` gains five keys and four capability tokens, and `task_notification.waiting_on_agents`
+and `task_updated.patch.review_warning` are new (04 §4.2, §4.4, §4.6). Host to CLI gains
+`set_host_prompt_open`, `decide_held_peer_message` and `set_peer_delivery` (07 §7.3), and
+`mcp_set_servers.connect_in_background` (07 §7.4); CLI to host gains `ui_view` (08 §8.10), `can_use_tool` gains six
+optional fields and `decision_reason_code` three values, and a `deny` answer can carry `byEscape`
+(08 §8.3). Three more hidden options (02 §2.14b). The model catalog differs only in `per_provider`
+alias targets (13 §13.3). The production OAuth config object stays, with a new `CHATS_CLIENT_ID`; the
+localhost object is gone. The auto-mode changes are recorded in 14 by their own slice, and patch
+results in each patch's README.
 
 **2.1.326 bounded verification (2026-11-17):** bundled build and the compatibility floor are
 2.1.326. Compared pristine darwin-arm64 concats (2,917 → 3,150 chunks) and native `--help` against

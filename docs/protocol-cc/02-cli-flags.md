@@ -994,6 +994,31 @@ gained five, all hidden; ClaudeUI passes none:
   environment), and `auth login --organization-gateway` (sign in to an organization gateway through
   its identity provider).
 
+Re-diffed at **2.1.333** against 2.1.330 (pristine darwin-arm64 concats, read from the bundle, not
+probed): no option was removed and no ClaudeUI-passed flag changed. The bundle's option definitions
+gained three, all hidden; ClaudeUI passes none:
+
+- `--instruction-dirs <json>` (`cli.js@char22883419`): "Load instruction files from these added
+  directories, given as a JSON list of absolute paths. A path that is not also an added directory loads
+  nothing (SDK use only)". It sits beside `--add-dir` in the launch-argument value sets (@2196796).
+- `--launch-model-request <request>` (@22868790): takes the launch's model request apart from `--model`.
+  Startup reads it through `k_("--launch-model-request") ?? CLAUDE_BG_LAUNCH_MODEL_REQUEST` (@22270166) and
+  records it beside `--model` (`tW("--launch-model-request", …)` @22269503, @22648800). ClaudeUI keeps
+  passing `--model`.
+- `plugin list --locked-off` (@42728217): "Include built-in plugins your organization's settings turn off
+  (requires --json)".
+
+`--allowedTools`, `--disallowedTools` and `--tools` are still variadic in the argument scanner (the set
+`gft` @2196887 reads following values until the next flag). New in 2.1.333 (absent from 2.1.330): an
+argv check in `chunk-em9bdk1z.js` (@19249072) over `new Set(["--allowedTools","--allowed-tools","--tools"])`
+looks only at the values AFTER an option's first one, for a list that was split across several argv values
+(items that read as tool names, spaces or commas inside an unclosed `(`). `Fpt` (@19261585) then stops the
+launch with `<problem> · <fix>` and "Claude Code stopped before granting tools · for a tool list, repeat
+<option> before it", behind a server flag that defaults on. The older startup warning (`kd()` @22281158,
+called @22356002, identical to 2.1.330's; `cut-tool-list-*`) on an entry that does not look like a rule or
+tool name is unchanged. ClaudeUI passes each list as one comma-joined value (`src/core/sdk/args.ts`), so the
+new check never sees a second value.
+
 `--nested-model-access` also appears, but as a runner-mode argument parsed by hand, not a commander
 option. No option was removed. Of the 38 flags `args.ts` can pass, all are still in the bundle
 except the dead `--assistant` branch (as at 2.1.326).
