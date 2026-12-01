@@ -129,7 +129,10 @@ tools as `<server>_<tool>`. Dead 1.x keys are dropped.
   `childSessionRuleset(parent, agent)` = the parent's rules, then the agent's own deny rules that still hold at the end
   of its ruleset (narrow ones included; a deny the agent's own later allow carves is left out), then a whole-category
   deny for each action the parent opens and the agent wholly denies. The host PATCHes it on `session.created{parentID}`,
-  on every parent re-apply and on `session.agent.selected`; `evaluateChildCall` is the host's backstop; a PATCH that
+  on every parent re-apply, on `session.agent.selected` and on the child's own `session.moved`; a child whose location
+  is not the root's current one gets the deny-all ruleset instead (changed 2026-12-01: opencode 2.4.2 moves a session's
+  children with it, so the host follows each child's own move and re-learns every child's location after a reconnect,
+  rather than keeping the location it first learned); `evaluateChildCall` is the host's backstop; a PATCH that
   fails twice interrupts the child and refuses its asks (fail closed). The plugin additionally evaluates a child's agent
   rules alone on every call (below), because a deny the agent carves itself cannot be restored by any child ruleset.
   Code in `child-rulesets.ts` is shared by chats and dispatch targets.
@@ -523,7 +526,11 @@ child's own background work still running (`state="running"`), or a child that s
 the run (same run index) until a later round's end notifies it again; cold history reads the last round, `unfinished`
 while the last report still says `running`. Changed 2026-11-17: opencode 2.3.0 removed foreground subagents. Since
 opencode 2.3.2 a child's foreground shell that reaches its timeout also moves to the background, so it ends the round
-`running` and re-arms the run the same way (2026-11-23).
+`running` and re-arms the run the same way (2026-11-23). Changed 2026-12-01: a child that starts again counts only once
+it does work (a step, text, reasoning, a tool, an ask or a form); a wake that ends cleanly with none, such as opencode
+2.4.2's wake of a finished child to deliver a move, neither reopens nor re-notifies its run (a failed one still does, as
+opencode reports it), a user-stopped child is re-stopped only when it does work, and cold history ends a run at the last
+idle round that closed work.
 
 ### §4 Stop per subagent; no Send to background
 

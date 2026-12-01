@@ -3235,6 +3235,27 @@ describe('location, leases and re-root (worktree parity S1)', () => {
     expect(ownPatches().length).toBeGreaterThan(0)
   })
 
+  it('the reconnect catch-up has the children’s locations re-read; a resume’s first catch-up does not', async () => {
+    session = sessionAt(repo)
+    const keeper = (session as unknown as { childKeeper: { relearnLocations(): void } }).childKeeper
+    const relearn = vi.spyOn(keeper, 'relearnLocations')
+    await startTurn()
+    relearn.mockClear()
+    h.feed.push(connected(true))
+    await flush()
+    expect(relearn).toHaveBeenCalledTimes(1)
+
+    // A resume's first catch-up has just listed the children itself.
+    session = sessionAt(repo, { resumeSessionId: SID })
+    const resumed = vi.spyOn(
+      (session as unknown as { childKeeper: { relearnLocations(): void } }).childKeeper,
+      'relearnLocations'
+    )
+    void session.run('go')
+    await flush()
+    expect(resumed).not.toHaveBeenCalled()
+  })
+
   it('a user-scope deny is not duplicated by the spawn-cwd pass after a move', async () => {
     h.permissions.deny = ['Bash(rm:*)']
     session = sessionAt(repo)
@@ -4583,7 +4604,16 @@ describe('subagent task lifecycle: events and the idle timer', () => {
     expect(payloads('session:task-notification')).toHaveLength(1)
     vi.advanceTimersByTime(IDLE_MS / 2)
     // Its own background work woke it: the same run is live again.
-    h.feed.push(event('session.execution.started', { sessionID: CHILD }))
+    h.feed.push(
+      event('session.execution.started', { sessionID: CHILD }),
+      event('session.step.started', {
+        sessionID: CHILD,
+        assistantMessageID: 'msg_wake',
+        agent: 'build',
+        model: MODEL,
+        started: clock + 1
+      })
+    )
     await flush()
     expect(payloads('session:task-started').map((d) => [d.toolUseId, d.runIndex])).toEqual([
       ['call_a', 1],
@@ -4890,6 +4920,15 @@ describe('a per-subagent Stop (stopTask)', () => {
     })
   ]
   const running = (sessionID: string) => event('session.execution.started', { sessionID })
+  /** The first work of a woken child: before it a wake is not a round (a move-only one is not). */
+  const works = (sessionID: string) =>
+    event('session.step.started', {
+      sessionID,
+      assistantMessageID: `msg_w_${sessionID}`,
+      agent: 'build',
+      model: MODEL,
+      started: clock + 1
+    })
   const interrupted = (sessionID: string) =>
     event('session.execution.interrupted', { sessionID, reason: 'user' })
   const ownTurn = () => [
@@ -5033,7 +5072,7 @@ describe('a per-subagent Stop (stopTask)', () => {
     await liveTree()
     await session.stopTask('call_c')
     h.client.interrupt.mockClear()
-    h.feed.push(interrupted(GRAND), interrupted(CHILD), running(CHILD))
+    h.feed.push(interrupted(GRAND), interrupted(CHILD), running(CHILD), works(CHILD))
     await flush()
     expect(interrupts()).toEqual([CHILD])
     // The sibling and the own session starting never trigger one.
@@ -5075,7 +5114,7 @@ describe('a per-subagent Stop (stopTask)', () => {
     expect(interrupts()).toEqual([GRAND, CHILD])
     h.client.interrupt.mockClear()
     // The grandchild WAS interrupted: it ends as the user's stop, and its latch stands…
-    h.feed.push(interrupted(GRAND), running(GRAND))
+    h.feed.push(interrupted(GRAND), running(GRAND), works(GRAND))
     await flush()
     expect(interrupts()).toEqual([GRAND])
     expect(

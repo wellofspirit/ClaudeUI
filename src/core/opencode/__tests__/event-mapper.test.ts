@@ -12,6 +12,7 @@
  * run on it, and some cases below use it where the shape does not matter.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
+import { convertOpencodeHistory } from '../history'
 import type { OpencodeEvent } from '../protocol-v2/events'
 import type { Session_Message_Info, TokenUsage_Info } from '../protocol-v2/openapi'
 import {
@@ -1148,6 +1149,15 @@ describe('subagents', () => {
       const ended = (session = CHILD) => ev('session.execution.succeeded', { sessionID: session })
       const running = (session = CHILD, at?: number) =>
         ev('session.execution.started', { sessionID: session }, at)
+      const workRow = (created: number): Session_Message_Info =>
+        ({
+          id: `msg_w${created}`,
+          type: 'assistant',
+          agent: 'general',
+          model: MODEL,
+          content: [{ type: 'text', text: 'again' }],
+          time: { created, completed: created + 5 }
+        }) as Session_Message_Info
       const roundOne = () => [
         step(),
         announce(),
@@ -1178,7 +1188,7 @@ describe('subagents', () => {
         expect(of(first, 'task-notification').map((o) => o.notification.summary)).toEqual(['hi'])
         expect(mapper.hasLiveBackgroundChild()).toBe(false)
 
-        const woke = map(running(CHILD, 30_000))
+        const woke = map(running(CHILD, 30_000), step('msg_w', CHILD))
         expect(started(woke)).toEqual([start])
         expect(mapper.hasLiveBackgroundChild()).toBe(true)
         expect(mapper.followedSessions()).toEqual([SID, CHILD])
@@ -1209,7 +1219,7 @@ describe('subagents', () => {
         const out = mapper.reconcile({
           sessions: {
             [SID]: { messages: [], permissions: [], forms: [], inbox: [] },
-            [CHILD]: { messages: [], permissions: [], forms: [] }
+            [CHILD]: { messages: [workRow(30_100)], permissions: [], forms: [] }
           },
           active: { [CHILD]: { type: 'running' } }
         })
@@ -1217,11 +1227,25 @@ describe('subagents', () => {
         expect(mapper.hasLiveBackgroundChild()).toBe(true)
       })
 
+      it('a reconnect that finds the child active with no work in its rows waits for its first work event', () => {
+        map(...roundOne())
+        const out = mapper.reconcile({
+          sessions: {
+            [SID]: { messages: [], permissions: [], forms: [], inbox: [] },
+            [CHILD]: { messages: [], permissions: [], forms: [] }
+          },
+          active: { [CHILD]: { type: 'running' } }
+        })
+        expect(started(out)).toEqual([])
+        expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        expect(started(map(step('msg_w', CHILD))).map((d) => d.toolUseId)).toEqual(['call_a'])
+      })
+
       it('a stopped child that wakes is stopped again, not re-armed', () => {
         map(step(), announce(), ...call('call_a', {}), running())
         mapper.stopRun('call_a')
         map(ev('session.execution.interrupted', { sessionID: CHILD, reason: 'user' }))
-        const out = map(running())
+        const out = map(running(), step('msg_w', CHILD))
         expect(of(out, 'reinterrupt')).toHaveLength(1)
         expect(started(out)).toEqual([])
         expect(mapper.hasLiveBackgroundChild()).toBe(false)
@@ -1281,7 +1305,7 @@ describe('subagents', () => {
         ).toEqual([['stopped', 1]])
         expect(mapper.hasLiveBackgroundChild()).toBe(false)
         // Its background work wakes it later: interrupted again, never re-armed.
-        const woke = map(running(CHILD, 40_000), report('msg_r2', 'running'))
+        const woke = map(running(CHILD, 40_000), step('msg_w', CHILD), report('msg_r2', 'running'))
         expect(of(woke, 'reinterrupt')).toEqual([{ kind: 'reinterrupt', sessionID: CHILD }])
         expect(started(woke)).toEqual([])
         // A child still executing is left to its own (interrupted) end.
@@ -1343,6 +1367,205 @@ describe('subagents', () => {
         expect(mapper.hasLiveBackgroundChild()).toBe(false)
       })
 
+      // opencode 2.4.2+ moves a root's children with it and wakes each one for the move: an
+      // execution with no step, text, tool call or ask, which upstream reports nothing for.
+      describe('a move-only wake (execution started and ended with no work)', () => {
+        const wake = () => [running(CHILD, 30_000), ended()]
+        const notified = (out: readonly OpencodeMapperOutput[]) =>
+          of(out, 'task-notification').map((o) => o.notification.status)
+
+        it('an ended run stays ended: no task-started, no second notification', () => {
+          map(...roundOne())
+          expect(map(...wake())).toEqual([])
+          expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        })
+
+        it('is no child work and does not reopen the run when it starts', () => {
+          map(...roundOne())
+          expect(started(map(running(CHILD, 30_000)))).toEqual([])
+          expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        })
+
+        it('a real wake reopens at its first step and is notified at its end', () => {
+          map(...roundOne())
+          expect(started(map(running(CHILD, 30_000)))).toEqual([])
+          expect(started(map(step('msg_w', CHILD))).map((d) => d.toolUseId)).toEqual(['call_a'])
+          expect(notified(map(ended()))).toEqual(['completed'])
+        })
+
+        it('a run a `running` report re-armed keeps its idle hold through the wake: no output', () => {
+          map(...roundOne(), report('msg_r1', 'running'))
+          expect(mapper.hasLiveBackgroundChild()).toBe(true)
+          expect(map(...wake())).toEqual([])
+          expect(mapper.hasLiveBackgroundChild()).toBe(true)
+        })
+
+        it('a re-armed run whose real round was read back after a gap is notified', () => {
+          map(...roundOne(), report('msg_r1', 'running'))
+          const out = mapper.reconcile({
+            sessions: {
+              [CHILD]: {
+                messages: [
+                  {
+                    id: 'msg_c4',
+                    type: 'assistant',
+                    agent: 'general',
+                    model: MODEL,
+                    content: [{ type: 'text', text: 'second round' }],
+                    time: { created: 30_100, completed: 30_200 }
+                  } as Session_Message_Info,
+                  { id: 'msg_idle2', type: 'idle', outcome: 'succeeded', time: { created: 31_000 } }
+                ],
+                permissions: [],
+                forms: []
+              }
+            },
+            active: {}
+          })
+          expect(of(out, 'task-notification').map((o) => o.notification.summary)).toEqual([
+            'second round'
+          ])
+          expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        })
+
+        it('a read-back wake with no assistant row says nothing', () => {
+          map(...roundOne())
+          const out = mapper.reconcile({
+            sessions: {
+              [CHILD]: {
+                messages: [
+                  { id: 'msg_idle2', type: 'idle', outcome: 'succeeded', time: { created: 31_000 } }
+                ],
+                permissions: [],
+                forms: []
+              }
+            },
+            active: {}
+          })
+          expect(started(out)).toEqual([])
+          expect(of(out, 'task-notification')).toEqual([])
+        })
+
+        const assistantRow = (id: string, created: number, text: string) =>
+          ({
+            id,
+            type: 'assistant',
+            agent: 'general',
+            model: MODEL,
+            content: [{ type: 'text', text }],
+            time: { created, completed: created + 5 }
+          }) as Session_Message_Info
+        const idleRow = (id: string, created: number) =>
+          ({ id, type: 'idle', outcome: 'succeeded', time: { created } }) as Session_Message_Info
+        const activeRead = (messages: Session_Message_Info[]) =>
+          mapper.reconcile({
+            sessions: { [CHILD]: { messages, permissions: [], forms: [] } },
+            active: { [CHILD]: { type: 'running' } }
+          })
+
+        it('a real round and a later move-only wake inside ONE gap: the round is reported, as cold history reads it', () => {
+          map(...roundOne())
+          const rows = [
+            assistantRow('msg_c4', 30_100, 'round two'),
+            idleRow('msg_i2', 31_000),
+            { id: 'msg_loc', type: 'location-switched', time: { created: 40_000 } },
+            idleRow('msg_i3', 40_001)
+          ] as unknown as Session_Message_Info[]
+          const out = mapper.reconcile({
+            sessions: { [CHILD]: { messages: rows, permissions: [], forms: [] } },
+            active: {}
+          })
+          expect(started(out).map((d) => d.toolUseId)).toEqual(['call_a'])
+          const [live] = of(out, 'task-notification').map((o) => o.notification)
+          expect(live).toMatchObject({ status: 'completed', summary: 'round two', runIndex: 1 })
+          // The same rows, cold: the run ends at the round's idle, with the same words.
+          const call = {
+            id: 'msg_a',
+            type: 'assistant',
+            agent: 'build',
+            model: MODEL,
+            content: [
+              {
+                type: 'tool',
+                id: 'call_a',
+                name: 'subagent',
+                state: {
+                  status: 'completed',
+                  input: { agent: 'general', description: 'd', prompt: 'p' },
+                  content: [{ type: 'text', text: 'working in the background' }],
+                  metadata: { sessionID: CHILD, status: 'running' }
+                },
+                time: { created: 2, ran: 3, completed: 4 }
+              }
+            ],
+            time: { created: 2, completed: 5 }
+          } as unknown as Session_Message_Info
+          const [cold] = convertOpencodeHistory([call], new Map([[CHILD, rows]])).taskNotifications
+          expect(cold).toMatchObject({ status: live.status, summary: live.summary })
+          expect(cold.usage?.durationMs).toBe(31_000 - 3)
+        })
+
+        it('a child whose live start was seen but whose work fell in the gap is reopened by the read (ended run)', () => {
+          map(...roundOne(), running(CHILD, 30_000))
+          expect(started(activeRead([assistantRow('msg_c4', 30_100, 'again')])).length).toBe(1)
+          expect(mapper.hasLiveBackgroundChild()).toBe(true)
+        })
+
+        it('…a re-armed run is notified at the end, not left running', () => {
+          map(...roundOne(), report('msg_r1', 'running'), running(CHILD, 30_000))
+          activeRead([assistantRow('msg_c4', 30_100, 'again')])
+          expect(notified(map(ended()))).toEqual(['completed'])
+          expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        })
+
+        it('…a latched child is interrupted again', () => {
+          map(step(), announce(), ...call('call_a', {}), running())
+          mapper.stopRun('call_a')
+          map(ev('session.execution.interrupted', { sessionID: CHILD, reason: 'user' }), running())
+          expect(of(activeRead([assistantRow('msg_c4', 90_000, 'again')]), 'reinterrupt')).toEqual([
+            { kind: 'reinterrupt', sessionID: CHILD }
+          ])
+        })
+
+        it('a Stop of a re-armed run during a move-only wake settles it; the quiet end after is a no-op', () => {
+          map(...roundOne(), report('msg_r1', 'running'), running(CHILD, 30_000))
+          const plan = mapper.stopRun('call_a')
+          expect(notified(mapper.settleIdleStops(plan!.sessions))).toEqual(['stopped'])
+          expect(map(ended())).toEqual([])
+          expect(mapper.hasLiveBackgroundChild()).toBe(false)
+        })
+
+        it('a wake that fails with no work is reported: reopened, then a failed notification', () => {
+          map(...roundOne())
+          const out = map(
+            running(CHILD, 30_000),
+            ev('session.execution.failed', {
+              sessionID: CHILD,
+              error: { type: 'unknown', message: 'boom' }
+            })
+          )
+          expect(started(out).map((d) => d.toolUseId)).toEqual(['call_a'])
+          expect(notified(out)).toEqual(['failed'])
+        })
+
+        it('a stopped (latched) child is not interrupted by it, only by real work', () => {
+          map(step(), announce(), ...call('call_a', {}), running())
+          mapper.stopRun('call_a')
+          map(ev('session.execution.interrupted', { sessionID: CHILD, reason: 'user' }))
+          expect(of(map(...wake()), 'reinterrupt')).toEqual([])
+          expect(of(map(running(), step('msg_w', CHILD)), 'reinterrupt')).toHaveLength(1)
+        })
+
+        it('a resumed child that starts before its call links it is not re-notified as superseded', () => {
+          map(...roundOne())
+          const out = map(running(CHILD, 30_000), ...call('call_b', { sessionID: CHILD }))
+          expect(started(out).map((d) => d.toolUseId)).not.toContain('call_a')
+          expect(
+            of(out, 'task-notification').filter((o) => o.notification.toolUseId === 'call_a')
+          ).toEqual([])
+        })
+      })
+
       it('a report to a CHILD (its grandchild’s) re-arms the grandchild’s run', () => {
         const GRAND = 'ses_grand'
         map(
@@ -1375,7 +1598,7 @@ describe('subagents', () => {
         )
         expect(mapper.hasLiveBackgroundChild()).toBe(false)
         // Its background work wakes it later: stopped again, never re-armed.
-        const woke = map(running(), report('msg_r2', 'running'))
+        const woke = map(running(), step('msg_w', CHILD), report('msg_r2', 'running'))
         expect(of(woke, 'reinterrupt')).toHaveLength(1)
         expect(started(woke)).toEqual([])
         // A running child is left to its own end.
@@ -3005,11 +3228,11 @@ describe('a user Stop on one subagent (stopRun)', () => {
       mapper.stopRun('call_c')
       map(interrupted(CHILD))
       // The woken turn: asked to stop again, as often as it wakes.
-      expect(of(map(running(CHILD)), 'reinterrupt')).toEqual([
+      expect(of(map(running(CHILD), step('msg_w', CHILD)), 'reinterrupt')).toEqual([
         { kind: 'reinterrupt', sessionID: CHILD }
       ])
       map(interrupted(CHILD))
-      expect(of(map(running(CHILD)), 'reinterrupt')).toHaveLength(1)
+      expect(of(map(running(CHILD), step('msg_w2', CHILD)), 'reinterrupt')).toHaveLength(1)
     })
 
     it('a child nobody stopped, and the own session, never get one', () => {
@@ -3036,7 +3259,7 @@ describe('a user Stop on one subagent (stopRun)', () => {
       )
       mapper.stopRun('call_c')
       map(interrupted(GRAND), interrupted(CHILD))
-      expect(of(map(running(GRAND)), 'reinterrupt')).toEqual([
+      expect(of(map(running(GRAND), step('msg_w', GRAND)), 'reinterrupt')).toEqual([
         { kind: 'reinterrupt', sessionID: GRAND }
       ])
     })
@@ -3048,7 +3271,20 @@ describe('a user Stop on one subagent (stopRun)', () => {
       const out = mapper.reconcile({
         sessions: {
           [SID]: { messages: [], permissions: [], forms: [], inbox: [] },
-          [CHILD]: { messages: [], permissions: [], forms: [] }
+          [CHILD]: {
+            messages: [
+              {
+                id: 'msg_w',
+                type: 'assistant',
+                agent: 'general',
+                model: MODEL,
+                content: [{ type: 'text', text: 'again' }],
+                time: { created: 90_000 }
+              } as Session_Message_Info
+            ],
+            permissions: [],
+            forms: []
+          }
         },
         active: { [CHILD]: { type: 'running' } }
       })
@@ -3058,7 +3294,9 @@ describe('a user Stop on one subagent (stopRun)', () => {
     it('undo() takes the mark and the latch back (the interrupt could not be sent)', () => {
       map(step(), ...spawn('call_c', CHILD), running(CHILD))
       mapper.stopRun('call_c')?.undo()
-      expect(of(map(interrupted(CHILD), running(CHILD)), 'reinterrupt')).toEqual([])
+      expect(
+        of(map(interrupted(CHILD), running(CHILD), step('msg_w', CHILD)), 'reinterrupt')
+      ).toEqual([])
       expect(notes(map(callFailed('call_c')), 'call_c')).toMatchObject([{ status: 'failed' }])
     })
   })

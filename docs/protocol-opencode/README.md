@@ -501,8 +501,23 @@ projectID, subpath}`. One feed sees it, because `/api/event` is cross-location.
 - The location's project directory is the worktree root, so the main checkout is EXTERNAL:
   reading it raises an `external_directory` ask.
 - Edit asks name worktree-relative paths, and AGENTS.md is reloaded for the new directory.
-- Children created after the move inherit the new location. Existing children stay where they
-  were, and a child resumed by `sessionID` keeps its old directory.
+- Children created after the move inherit the new location. Existing children follow (2.4.2+,
+  upstream #66215): after queuing the root's move, `session/move.ts` lists the children of the
+  root's old directory (`store.list({directory, parentID})`), keeps those in the same
+  `workspaceID`, and moves each one the same way, recursively. A child in another workspace is
+  not moved, and a failed child move only logs a warning. A child resumed by `sessionID` after
+  that is in the new directory.
+- **A child's move.** Each child announces its own `session.moved` (its location is where it
+  works now), and the order against the root's is not fixed (an idle child's comes first, a
+  running child's at its next step boundary, after the root's). A FINISHED child is also woken
+  for it: `session.inbox.enqueued{item:{type:"move"}}`, `session.execution.started`,
+  `session.inbox.delivered`, `session.moved`, `session.execution.succeeded`, with no step, text
+  or tool event. It is stored as a `location-switched` row plus an `idle` row (succeeded) and
+  has no assistant row. Upstream sends the parent no report for it (`subagent-report.ts`: a
+  period with no assistant message reports nothing unless a Job promised a result). A RUNNING
+  child gets no wake of its own: the move item is delivered at its step boundary inside its
+  one execution, and the child ends and reports once, normally. Contract case:
+  `worktree-move.contract.integration.test.ts`.
 - The session's `permissions` survive the move unchanged.
 
 **What ClaudeUI does** (`OpencodeSession`):
@@ -519,8 +534,21 @@ projectID, subpath}`. One feed sees it, because `/api/event` is cross-location.
   5. Asks wait for the re-root to finish.
 - **User settings after a move.** Deny and ask rules are the union of the spawn directory's and
   the location's settings. Allow rules come from the location's settings only.
-- **Subagents left behind.** A child still running in another directory gets the deny-all
-  ruleset, and its asks are refused on the host side.
+- **Subagent children.** A child's ruleset follows where the child works
+  (`ChildRulesetKeeper.onMoved`, from the child's own `session.moved`): on the root's location
+  it gets its agent's rules again, anywhere else it keeps deny-all and its asks are refused on
+  the host side. A child opencode did not move (another workspace, a failed move) stays
+  deny-all. A running child is deny-all between the root's re-root and its own move (its next
+  step boundary), so its tool calls in that window are refused: fail closed. The catch-up after
+  a reconnect forgets every child's location and re-reads it.
+- **The move-only wake of a finished child** reopens no run and sends no second notification:
+  the mapper reopens a finished child's run (or interrupts a user-stopped child again) only at
+  the first work event of an execution (`session.step.*`, `text.*`, `reasoning.*`, `tool.*`,
+  `permission.asked`, `form.created`), and an execution with none that ends clean (succeeded, or
+  interrupted by shutdown) changes nothing. One that fails, or is interrupted otherwise, is
+  reported as upstream reports it. A re-read decides from the rows (an assistant row since the
+  turn began is work). Cold history agrees: an idle row with no assistant row since the
+  previous idle does not end a run (`history.ts` `lastWorkIdle`).
 - **Reconnect and resume.** Both lease the server's location. A move that happened while the
   feed was down is picked up at catch-up. If a worktree the session ENTERED was removed while
   the session was closed, the session moves back to its recorded original directory and shows a
