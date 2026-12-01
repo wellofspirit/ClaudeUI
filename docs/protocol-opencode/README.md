@@ -14,15 +14,15 @@ imported from `auth.json` (`credential-store.ts`).
 
 ## Pin
 
-- opencode **2.3.2**, tag `v2.3.2`, commit `c0ad18b402eb2827fc1ee71c171b1177b3fc02d1` (verified
-  against upstream's `refs/tags/v2.3.2`). The wire types come from the spec the 2.3.2 binary
+- opencode **2.4.3**, tag `v2.4.3`, commit `4e517ca4987fd57daffef1b47dd16c31c165b114` (verified
+  against upstream's tag through the GitHub API). The wire types come from the spec the 2.4.3 binary
   SERVES, not from upstream's committed `packages/protocol/openapi.json` (see Generated types;
-  at 2.3.2, as at 2.3.0, the served spec differs from the committed one in 16 added, 2 removed and 52 changed
-  components and 3 operations, all in the `Event`/`Session`/`Form`/`Shell` groups: informational —
+  at 2.4.3, as since 2.3.0, the served spec differs from the committed one in 16 added, 2 removed and 52 changed
+  components, all in the `Event`/`Session`/`Form`/`Shell` groups, plus descriptions on 90 operations: informational —
   upstream's committed spec names the encoded `Event.Version` literals by a hash of their shape,
   the served one by Effect's encounter order, `Event.VersionEncoded_<n>`, so every durable event
-  that references one differs). The served spec is 532 schemas / 173 operations (2.3.0: 515 / 170;
-  2.2.6: 511 / 170; 2.2.5: 363 / 169). At 2.2.6 it began naming every event
+  that references one differs). The served spec is 575 schemas / 195 operations (2.4.1: 542 / 178;
+  2.3.2: 532 / 173; 2.3.0: 515 / 170; 2.2.6: 511 / 170; 2.2.5: 363 / 169). At 2.2.6 it began naming every event
   payload as its own schema (`V2Event` and the `session_*` family; the events ClaudeUI consumes
   are still the hand-curated `events.ts`), added `Job` (`experimental.job.list`) and
   `Provider.CacheWarming`, and dropped `Event.SeqEncoded` / `PersistentPty.ReadLinesEncoded`
@@ -133,6 +133,28 @@ state="…" description="…">`; `content.ts` `subagentReport` reads both). Conf
     `execute` — and `webfetch` is not registered at all) and `compaction.background`;
     `experimental.shell_timeout_background`/`background_compaction` are gone, and a leftover key is
     dropped silently (`config/normalize.ts` copies only known keys).
+    **2.4.2 and 2.4.3 change behaviour ClaudeUI relies on** (event sources reviewed: `server.connected`
+    data gains an optional `stream` id; the union gains `experimental.push.updated` and the
+    space-subscribed `experimental.space.*`, both uncurated; `Model.Type`, `Agent.Info.instructions`
+    and descriptions otherwise — `protocol-v2/events.ts`). Routes are additive (experimental push,
+    space, flag, browser tunnel and skill file). Built-in agent rules are unchanged except a new
+    baseline `skill *@sha256:* ask` in every agent (§Permissions, §Dispatch targets: it maps to no
+    rule on a dispatch target). Each change below is handled where it lands:
+  - **Moving a session moves its children** and wakes each finished one to deliver the move
+    (§Worktree moves).
+  - **Tool hiding follows `PermissionPolicy.isActionDenied`**, and saved "always" rows are a
+    fallback layer (§Permissions).
+  - **A web fetch's "always" saves the site only** (`[origin, origin/*]`, #66000; §Permissions).
+  - **Flagged direct tools**: `cd` and `machine_{copy,move,forward,unforward}` (flag `machines`) join
+    `machine_list` in the deny list (§Permissions); `generate_image`/`generate_video` become Code
+    Mode tools but stay direct while ClaudeUI hides `execute`; the `codemode_agents`, `mcp_skills`,
+    `compaction_jobs` and `browser_stream_tunnel` flags arrive (only `todo` stays opt-in-only).
+  - **A markdown agent's string `name` is its id** (#67051); ClaudeUI keeps it on save and drops it
+    on a rename (`opencode-agents.ts`).
+  - Accepted as is: sending to an archived session unarchives it; automations keep running after a
+    failed run (no auto-pause) and an automation's shell timeout fails the call; a paired phone
+    gets push notifications; an unborn git repo gets its own project id; Esc-takes-back is a
+    client feature (no server change).
 
 - **One pin.** The version is the harness manifest's `tested`
   (`src/shared/harness-manifests/opencode.json`); `scripts/generate-opencode-protocol.mjs` reads it

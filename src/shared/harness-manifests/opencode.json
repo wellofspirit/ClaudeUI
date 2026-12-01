@@ -1,33 +1,33 @@
 {
   "id": "opencode",
-  "tested": "2.4.1",
-  "floor": "2.4.1",
+  "tested": "2.4.3",
+  "floor": "2.4.3",
   "ceiling": "3.0.0",
   "platforms": {
     "win32-x64": {
       "package": "@opencode/cli-windows-x64",
-      "integrity": "sha512-zYbwH8ab3Lv0d+uyvw0pxqSjf/m+oROxHO0kjBBDFWu6ZY31aTnUcijaOxEc7VTssiwkk/0HIapAADFuPqZiNQ==",
-      "binarySha256": "f3da11bf51ace25b86f52e20368d415451d200d6b48101d9f4e5d721b1d2020e"
+      "integrity": "sha512-18f6x+ctqn/1Dc6KZugqzbTqImPX4sF1pfJGPZMv8KN7N/IfDsUa4luefvJPzdL0KbBwBKsLlw48T4D7gCLQeQ==",
+      "binarySha256": "fe1f4ea81aae4936aa0c0a8f83c921fe8284aedc50ab23e64c987e2c65b00f1a"
     },
     "darwin-arm64": {
       "package": "@opencode/cli-darwin-arm64",
-      "integrity": "sha512-r6PIZl5wqFxVYfVFjm2JK4uf1a3YT7FMEVTODJF/1hKe6wBdK7THzbAM1SSyuRuMnSkDb9+dd8xNOk9zQK6trg==",
-      "binarySha256": "e465e8ad79c632149699878465225aecec183b8a1fb23727f60731f5c11c9cc9"
+      "integrity": "sha512-KFNPhfu4arZQU2wbR0pSfXzzuMuwXHp0WyVnsxAk/RPiVtkDxFbtJFGmBa7+TREyvpCER3on0W/US7eqo4HZEw==",
+      "binarySha256": "2e6df47d81d3e5783a4d559ae9d502efe6f62c0a29a9497daa931106366c10f8"
     },
     "darwin-x64": {
       "package": "@opencode/cli-darwin-x64",
-      "integrity": "sha512-J/khLpe0pisTGDD5jpddQjqb5e8qUsWYpiRkqIBN3a/P4S5asfP2ErLKSevmpGzhg9fC1TpLJnGVXwgN+JJgKg==",
-      "binarySha256": "14e65ff8aee98bb10284c201040387a7091262bdd0dce11e451ad55deadbfff9"
+      "integrity": "sha512-MPsTitWktx7iXL4nI7TH4P7kx2olvJQcj2OSzAwtVagoVB2ZiwT11CRWAE2ZIMT5pdplnUVttfxyAeG6Qsje1g==",
+      "binarySha256": "524fac8caf2b0c5c07c80b865e48bbfa9c64fd34e5ad085fe6b76d86de348d63"
     },
     "linux-x64": {
       "package": "@opencode/cli-linux-x64",
-      "integrity": "sha512-FYQAnneVlLmqy862674vvRVkj8yHuZAFHJGV3UCGQxo8aKG58IHPKrspbxruVajnIEpb0t8PeO63H/oW4vJG5A==",
-      "binarySha256": "ec93043f18f8a6b4d8e71ec9260e292ba6f91b66b142782135d40f0b58b0c152"
+      "integrity": "sha512-omqmwxOaacxdw7hsHRZ2d7MX6ivX0iUUBX3WxUIrCXwcliFW9xcnkj86Mn+Cd4PMnc1ACqMKDcOJKjVEIO8NaA==",
+      "binarySha256": "a96b460eb050b92ae49ab6598d6652790870c8e211c325ad907f89ebd54ea184"
     },
     "linux-arm64": {
       "package": "@opencode/cli-linux-arm64",
-      "integrity": "sha512-olNKfoAuHaDtHrWrlqxh2RPSonSfAZPGJlru7tMNeNTlHyLSrTbDe/+HJ6vdYRp7g4yKLSQ8SG264U/IC7Pgtw==",
-      "binarySha256": "6495e0563da9966f8c2a2ff564c8561158c5751b65a1dde421b1dcfd43af3b6b"
+      "integrity": "sha512-oDzDRdet9y+pKrhpKpbLxBgijo21QmnrXyj5FpkZYCrnCa/vU1Jq9dVDJDpX1iggM4vn0TRbwUvE4CzlxwgcgA==",
+      "binarySha256": "fc5b7d0be9244aa524cc462a9680206199ee1495f86f697c755168af7b9f48c9"
     }
   }
 }
