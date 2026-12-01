@@ -344,11 +344,14 @@ const V1_AGENT_KEYS = new Set([
 
 /**
  * The keys a 2.x agent entry has (`ConfigAgent.Info`), plus `variant` which a
- * markdown agent may carry beside its model. A markdown file whose front matter
- * has ANY other key is decoded as a 1.x agent (`config/plugin/agent.ts`
- * `decode`), so a 2.x file must never carry one.
+ * markdown agent may carry beside its model, and (2.4.3+, upstream #67051)
+ * `name`: a string `name` in a markdown agent's front matter is its id, else the
+ * file's path is. A markdown file whose front matter has ANY other key is
+ * decoded as a 1.x agent (`config/plugin/agent.ts` `decode`), so a 2.x file
+ * must never carry one.
  */
 export const V2_AGENT_KEYS: ReadonlySet<string> = new Set([
+  'name',
   'variant',
   'model',
   'request',
