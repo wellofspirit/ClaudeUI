@@ -336,7 +336,14 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   (2.4.0; `experimental_image_generate` before),
   MCP tools as `<server>_<tool>`. Dead 1.x keys are dropped (`list`, `todowrite`,
   `doom_loop`, `lsp`, `batch`, …).
-- A whole-category deny (`resource:"*"`) last for its action HIDES the tool from the model.
+- Tool hiding (2.4.3, `permission/policy.ts` `isActionDenied`) over the flat agent-then-session rules
+  matching the tool's action: start from `{ask}`; a rule with a universal resource (`*`, `**`, `* *`:
+  `isUniversalPattern`) resets the reachable effects to its own, any other rule adds its effect. The
+  tool is HIDDEN from the model iff what is left is exactly `{deny}`: a narrow deny after a `*` deny
+  keeps it hidden, a narrow allow or ask keeps it offered (2.4.2 and before: only when the LAST
+  matching rule was a `*` deny). ClaudeUI's copies are `v2ToolHidden` and the Settings `whollyDisabled`
+  (one implementation, `actionHiddenByRules`). The user's saved "always" rows are a `fallback` layer
+  that only settles an `ask`; they never turn a hidden tool visible or override a deny.
 - **Since 2.2.0 hiding `execute` does NOT hide the Code Mode tools** (`packages/core/src/tool.ts`
   `snapshot`: "Without Code Mode its tools would be unreachable, so expose them as direct tools
   instead"): they are offered as DIRECT tools, and most carry no permission check of their own
@@ -345,7 +352,10 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   asks `external_directory` for a destination outside the project). So in EVERY mode
   ClaudeUI wholly denies `opencode_session_*`, `opencode_worktree_*`, `opencode_artifact_*`,
   `opencode_automation_*` and `opencode_schedule_*`, plus (2.4.0) the EXACT ids `automation_create|list|pause|resume|delete`,
-  `machine_list` and `opencode_list_mcp_events` (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`,
+  `opencode_list_mcp_events` and the flagged tools (`experimental.machines`; 2.4.3 `tool/plugin/machine.ts`, `cd.ts`) `cd`
+  (moves the session's cwd, which ClaudeUI's path rules resolve against; its id has no `_`, so auto
+  mode's `*_*` ask misses it), `machine_list`, `machine_copy`, `machine_move`, `machine_forward` and
+  `machine_unforward` (no permission check at all) (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`,
   next to the Code Mode deny and moved last by `wireOrder`, so no user allow re-opens them) — the
   model must not rename or move the session, create or remove worktrees, publish artifacts or set
   up automations on its own. `opencode_models`, `opencode_list_mcp_resources` and
@@ -378,8 +388,9 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   unterminated quote) FAILED the call before any ask with `{"type":"unknown","message":"Portable
 shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`) asks
   `external_directory *` plus `shell <full command>` instead (the user is asked twice, accepted);
-  if ANY `shell` deny rule exists, even an unrelated one, the call still fails with the same
-  `unknown` error (`UnverifiableError`), no ask raised. Contract cases `(b2)`/`(b3)` in
+  the call still fails with the same `unknown` error (`UnverifiableError`), no ask raised, when a
+  `shell` deny is reachable after the last universal `shell` rule (2.4.3: a narrow deny the `*` rule
+  superseded no longer counts; 2.4.0 to 2.4.2: any `shell` deny rule). Contract cases `(b2)`/`(b3)` in
   `ruleset.contract.integration.test.ts` use an unterminated quote, opaque to both the bash and the
   PowerShell scanner. A foreground subagent result is no longer wrapped at all: subagents always run
   in the background and only the `<background-result kind="subagent">` report carries the envelope.
@@ -405,6 +416,9 @@ shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`
   `permission.rejected` and the model reads the message. So every ClaudeUI reject and form cancel
   carries a message, and `OpencodeClient` refuses a blank one before sending. ClaudeUI never sends
   `always`: opencode's saved table is shared with the user's own opencode.
+  A `webfetch` ask saves `[origin, origin/*]` since 2.4.2 (#66000), so ClaudeUI's host-side "Allow for
+  session" (`session-allows.ts`) covers that site only (not `a.example.evil.com`, `a.example@evil.com`,
+  another port or scheme). Redirect hops of a fetch are checked for `deny` only, never asked (unchanged).
 - A deny rule answers server-side: the call fails `permission.rejected` "Permission denied:
   <action>" (no rule dump). Path resources are relative to the session dir for any file in it or
   its git worktree (`../x` from a sub-dir), absolute otherwise; ClaudeUI compiles deny/ask path
@@ -418,7 +432,10 @@ shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`
   (`agent`, `description`, `prompt`, `model`, `sessionID`; 2.3.0 dropped `background`) comes from its
   `tool.called`, which is published before the ask. The depth check (`experimental.subagent_depth`,
   default 1) runs before the ask. `websearch` asks with `resources:[query]`, `metadata` = input;
-  `skill` with `resources:[skill id]`, after the skill lookup. Auto mode asks for all three
+  `skill` with `resources:[id, id@version]` and `save:[id@version]` (2.4.3, flag `mcp_skills`: a versioned skill,
+  e.g. from an MCP server, is approved per version; every built-in agent also carries the baseline
+  `{skill, *@sha256:*, ask}`, which ClaudeUI does not carry into a dispatch, `caller-restriction.ts`),
+  after the skill lookup. Auto mode asks for all three
   (ADR-111 §2).
 
 ## Forms

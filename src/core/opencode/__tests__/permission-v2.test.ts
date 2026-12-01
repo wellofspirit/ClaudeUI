@@ -983,7 +983,13 @@ describe('the direct opencode_* tools (reachable since 2.2.0)', () => {
     'automation_resume',
     'automation_delete',
     'opencode_list_mcp_events',
+    // The flagged machines tools (2.4.3): exact ids, `cd` has no `_` for auto mode's `*_*` to catch.
     'machine_list',
+    'machine_copy',
+    'machine_move',
+    'machine_forward',
+    'machine_unforward',
+    'cd',
     // Console watches wake the session on outside events with nothing from the user.
     'console_watch_watch',
     'console_watch_unwatch',
@@ -1201,7 +1207,14 @@ describe('2.4.0 direct tools are hidden by exact id, never by glob', () => {
       for (const tool of ['automation_search', 'automation_run', 'machine_status'])
         expect(v2ToolHidden(rules, tool, 'linux')).toBe(false)
       expect(v2ToolHidden(rules, 'automation_create', 'linux')).toBe(true)
-      expect(v2ToolHidden(rules, 'machine_list', 'linux')).toBe(true)
+      for (const id of [
+        'machine_list',
+        'machine_copy',
+        'machine_forward',
+        'machine_unforward',
+        'cd'
+      ])
+        expect(v2ToolHidden(rules, id, 'linux')).toBe(true)
     }
   })
 

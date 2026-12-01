@@ -97,7 +97,7 @@ tools as `<server>_<tool>`. Dead 1.x keys are dropped.
 - **Direct tools are denied in every mode (opencode 2.2.x):** hiding `execute` makes Code Mode tools direct, and most
   run with no permission check, so `opencode_session_*`, `opencode_worktree_*`, `opencode_artifact_*`,
   `opencode_automation_*` and `opencode_schedule_*` (2.4.0: the exact ids `automation_*`, `machine_list`,
-  `opencode_list_mcp_events`) are wholly denied (`DIRECT_TOOL_DENY_RULES`, moved last so no user
+  `opencode_list_mcp_events`; 2.4.3: also `cd` and `machine_copy|move|forward|unforward`) are wholly denied (`DIRECT_TOOL_DENY_RULES`, moved last so no user
   allow re-opens them; changed 2026-11-23: opencode 2.3.2 renamed schedules to automations, which can also start
   children and model-less Code Mode runs; the schedule rule stays for an older server). The
   plugin refuses `opencode_worktree_remove` (its permission id is `edit`). `opencode_models` and the MCP-resource tools

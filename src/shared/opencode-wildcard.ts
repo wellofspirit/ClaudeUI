@@ -54,3 +54,30 @@ const DARWIN_FOLDED_ACTIONS: ReadonlySet<string> = new Set(['external_directory'
 export function foldsResourceCase(platform: string, action: string): boolean {
   return platform === 'darwin' && DARWIN_FOLDED_ACTIONS.has(action)
 }
+
+/** 2.4.3 `permission/policy.ts` `isUniversalPattern`: matches every string under `Wildcard.match`. */
+const UNIVERSAL_RESOURCE = /^\*+(?: \*)?$/
+
+/**
+ * 2.4.3 tool hiding (`permission/policy.ts` `isActionDenied` over the flat
+ * agent-then-session rules, `permission.ts` `configured`): the effects still
+ * reachable for a tool whose permission id is `action` must be exactly `{deny}`.
+ * Start from `{ask}` (no match = ask); a rule matching the action with a universal
+ * resource (`*`, `**`, `* *`) resets the set to its own effect, any other matching
+ * rule adds its effect. A narrow deny after a `*` deny keeps the tool hidden; a
+ * narrow allow or ask after it keeps it offered. Both copies of the rule (the host's
+ * `v2ToolHidden`, the Settings `whollyDisabled`) call this.
+ */
+export function actionHiddenByRules(
+  rules: readonly { readonly action: string; readonly resource: string; readonly effect: string }[],
+  action: string,
+  platform: string
+): boolean {
+  let effects = new Set<string>(['ask'])
+  for (const rule of rules) {
+    if (!wildcardMatch(action, rule.action, platform)) continue
+    if (UNIVERSAL_RESOURCE.test(rule.resource)) effects = new Set()
+    effects.add(rule.effect)
+  }
+  return effects.size === 1 && effects.has('deny')
+}

@@ -107,9 +107,10 @@ export function buildServerEnv(
   // Claude skill catalog under Claude's names instead (cli/src/server-process.ts `claude`).
   env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS = '1'
   // 2.2.6 reads OPENCODE_FLAGS (packages/core/src/flag.ts). A flag is on by default in local
-  // and dev builds and off in releases, except the opt-in-only ones (at 2.4.1: todo,
-  // opencode_api); `all` would switch on every other registered flag (media_blob, artifacts,
-  // console_watches, machines, model_speeds, home_memory, project_overlay, sqlite_fts, ...:
+  // and dev builds and off in releases, except the opt-in-only ones (at 2.4.3: only
+  // todo); `all` would switch on every other registered flag (media_blob, artifacts,
+  // console_watches, machines, model_speeds, home_memory, project_overlay, sqlite_fts, and
+  // since 2.4.3 codemode_agents, mcp_skills, compaction_jobs, browser_stream_tunnel, ...:
   // packages/schema/src/config/flag.ts) in our server. Users opt in through their config
   // instead (`experimental.<key>`, or `experimental.all_flags`), so an inherited value must
   // not widen that. (Automations are not a flag since 2.4.0: they are on by default, and

@@ -26,7 +26,7 @@
  * main-process writers to migrate it.
  */
 
-import { wildcardMatch } from './opencode-wildcard'
+import { actionHiddenByRules } from './opencode-wildcard'
 
 export type JsonRecord = Record<string, unknown>
 
@@ -481,19 +481,17 @@ export function topLevelRules(config: JsonRecord): PermissionRule[] {
 }
 
 /**
- * Upstream's `whollyDisabled` (`core/src/tool.ts`): the LAST rule whose action
- * matches decides, and the tool is hidden only when that rule is a `"*"` deny.
- * A later narrower rule (`shell "git *" allow`) keeps the tool offered.
+ * Upstream's tool hiding (`core/src/permission/policy.ts` `isActionDenied`, v2.4.3):
+ * the effects still reachable after the last universal-resource rule that matches the
+ * action must be exactly `{deny}` ({@link actionHiddenByRules}). A later narrower deny
+ * keeps the tool hidden; a narrower allow (`shell "git *" allow`) keeps it offered.
  */
 export function whollyDisabled(
   action: string,
   rules: readonly PermissionRule[],
   platform: string
 ): boolean {
-  for (let i = rules.length - 1; i >= 0; i--)
-    if (wildcardMatch(action, rules[i].action, platform))
-      return rules[i].resource === '*' && rules[i].effect === 'deny'
-  return false
+  return actionHiddenByRules(rules, action, platform)
 }
 
 /** Whether the document's top-level rules alone hide `action` (`whollyDisabled`). */

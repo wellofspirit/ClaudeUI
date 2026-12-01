@@ -162,3 +162,53 @@ describeV2('opencode 2.x contract: the direct opencode_* tools', () => {
     expect(tools).not.toContain('opencode_worktree_create')
   })
 })
+
+/**
+ * 2.4.3's flagged machines tools (`experimental.machines`, off in releases): `cd` (`tool/plugin/
+ * cd.ts`) and `machine_{list,copy,move,forward,unforward}` (`tool/plugin/machine.ts`). Like the
+ * direct tools above they are Code Mode tools, so hiding `execute` alone offers them; `cd` and
+ * `machine_unforward` ask nothing, so only a whole-action deny stops them.
+ */
+const MACHINES = [
+  'cd',
+  'machine_list',
+  'machine_copy',
+  'machine_move',
+  'machine_forward',
+  'machine_unforward'
+] as const
+
+describeV2('opencode 2.x contract: the flagged machines tools', () => {
+  const rig = useRig('direct-tools-machines', {
+    config: (fixture) => ({ ...fixtureConfig(fixture), experimental: { machines: true } })
+  })
+
+  it('positive control: hiding Code Mode alone offers all six', async () => {
+    const r = rig()
+    const id = await r.createSession({ permissions: [...HIDE_CODE_MODE] })
+    const tag = nonce('machines-control')
+    await r.turn(id, tag)
+    const tools = offered(r, tag)
+    for (const tool of MACHINES) expect(tools, tool).toContain(tool)
+  })
+
+  it.each([
+    ['default', false],
+    ['acceptEdits', false],
+    ['plan', false],
+    ['auto', true]
+  ] as const)('%s (classifier %s): none of the six is offered', async (mode, autoMode) => {
+    const r = rig()
+    const { rules, agent } = buildSessionRuleset({
+      mode,
+      autoMode,
+      permissions: perms(),
+      mcpServers: []
+    })
+    const id = await r.createSession({ permissions: rules, ...(agent ? { agent } : {}) })
+    const tag = nonce(`machines-${mode}`)
+    await r.turn(id, tag)
+    const tools = offered(r, tag)
+    for (const tool of MACHINES) expect(tools, tool).not.toContain(tool)
+  })
+})

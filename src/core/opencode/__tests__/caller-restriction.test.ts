@@ -174,3 +174,32 @@ describe('path rules on a Windows session (drive paths are bare `D:/…`, never 
     expect(r.deny).toContain('Edit(//repo/pkg/secrets/**)')
   })
 })
+
+describe('2.4.3 baseline: skill *@sha256:* ask (versioned skills)', () => {
+  // `Agent.Info.default` (schema/src/agent.ts) + the `general` plugin edit (core/src/plugin/agent.ts) at v2.4.3.
+  const BASELINE = [
+    ALLOW_ALL,
+    rule('skill', 'ask', '*@sha256:*'),
+    rule('read', 'ask', '*.env'),
+    rule('read', 'ask', '*.env.*'),
+    rule('read', 'allow', '*.env.example')
+  ]
+  const GENERAL = [...BASELINE, rule('question', 'deny'), rule('subagent', 'deny')]
+
+  it('`general` and a custom agent carry no Skill ask from the baseline', () => {
+    for (const agent of [of(GENERAL, 'general'), of(BASELINE)]) {
+      expect(agent.ask).not.toContain('Skill')
+      expect(agent.deny).not.toContain('Skill')
+    }
+    expect([...of(GENERAL, 'general').deny].sort()).toEqual(['Agent', 'AskUserQuestion', 'Task'])
+  })
+
+  it('a deny on a versioned or `@`-named skill still denies the whole Skill category', () => {
+    expect(of([ALLOW_ALL, rule('skill', 'deny', 'foo@bar')]).deny).toContain('Skill')
+    expect(of([...BASELINE, rule('skill', 'deny', '*@sha256:*')]).deny).toContain('Skill')
+  })
+
+  it('an ask on an `@`-named skill that is not a sha256 version keeps the whole category', () => {
+    expect(of([ALLOW_ALL, rule('skill', 'ask', 'foo@bar')]).ask).toContain('Skill')
+  })
+})

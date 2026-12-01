@@ -767,6 +767,11 @@ describe('opencode target — lifecycle', () => {
       { action: 'automation_delete', resource: '*', effect: 'deny' },
       { action: 'opencode_list_mcp_events', resource: '*', effect: 'deny' },
       { action: 'machine_list', resource: '*', effect: 'deny' },
+      { action: 'machine_copy', resource: '*', effect: 'deny' },
+      { action: 'machine_move', resource: '*', effect: 'deny' },
+      { action: 'machine_forward', resource: '*', effect: 'deny' },
+      { action: 'machine_unforward', resource: '*', effect: 'deny' },
+      { action: 'cd', resource: '*', effect: 'deny' },
       { action: 'console_watch_*', resource: '*', effect: 'deny' },
       // Without `requireHandBack` (the dispatcher's own suites) a target is an ordinary session of the server.
       { action: 'claudeui_hand_back', resource: '*', effect: 'deny' },
