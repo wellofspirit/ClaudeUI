@@ -83,6 +83,18 @@ describe('usableAllowRules', () => {
     }
   )
 
+  it('CronCreate / ScheduleWakeup rules are classifier-bypassing (cli.js 2.1.333 zOn parity)', () => {
+    const r = usableAllowRules(
+      { allow: ['CronCreate', 'ScheduleWakeup(*)'] },
+      { classifyAllShell: false }
+    )
+    expect(r.usable).toEqual([])
+    expect(r.unusable.map((u) => u.reason)).toEqual([
+      'rule:classifier-bypassing',
+      'rule:classifier-bypassing'
+    ])
+  })
+
   it('the python -m dotted.module exception survives', () => {
     expect(usable('Bash(python -m mypkg.cli:*)')).toBe(true)
   })
