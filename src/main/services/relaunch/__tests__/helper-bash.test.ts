@@ -114,17 +114,20 @@ function fixture(opts: {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relaunch-helper-')))
   const state = path.join(root, 'state')
   fs.mkdirSync(state)
+  // Signed: these fakes are launched (fake-install.ts explains why macOS needs that).
   const install = makeFakeApp(
     path.join(root, 'ClaudeUI.app'),
     '1.0.0',
-    opts.installMode ?? 'healthy'
+    opts.installMode ?? 'healthy',
+    { sign: true }
   )
   const token = newToken()
   const files = jobFiles(state, token)
   const staged = siblingPath(install, 'update', '2.0.0', token, 'darwin')
   if (opts.staged && opts.staged !== 'missing')
     makeFakeApp(staged, '2.0.0', opts.staged === 'no-marker' ? 'healthy' : opts.staged, {
-      marker: opts.staged !== 'no-marker'
+      marker: opts.staged !== 'no-marker',
+      sign: true
     })
   const backup = backupPathFor(install, '1.0.0', token, 'darwin')
   const failed = failedPathFor(install, '2.0.0', token, 'darwin')

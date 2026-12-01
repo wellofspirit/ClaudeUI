@@ -4,8 +4,23 @@
  * running fake shows up as a process whose executable is under the install
  * (what the helper looks for). Its launch runs `fake.sh`, which records the
  * launch and, when healthy, writes a health record after a short delay.
+ *
+ * A fake that a test LAUNCHES must be made with `sign: true`: on macOS the
+ * finished bundle then gets a minimal Info.plist and an ad-hoc signature. The
+ * copied `/bin/bash` keeps Apple's signature, which expects a sealed bundle
+ * (`codesign --verify`: "code has no resources but signature indicates they
+ * must be present"). Files a process under a GUI app creates carry
+ * `com.apple.provenance` (an agent run from the ClaudeUI desktop app, for one),
+ * and Gatekeeper checks such a bundle when its executable runs: the broken
+ * signature read as "“ClaudeUI” is damaged and can't be opened", a dialog on the
+ * user's screen, and the launch never happened. CI runners create no
+ * provenance, so it only showed locally. The Info.plist lets codesign take a
+ * staged copy whose folder name does not end in `.app`. Nothing writes into a
+ * fake bundle after it is made, so the seal holds. Unsigned is the default:
+ * the service tests read a missing `_CodeSignature` as a build never signed.
  */
 
+import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { INSTALL_MARKER_PRODUCT } from '../../../../shared/install-marker'
@@ -35,8 +50,9 @@ export function makeFakeApp(
   /**
    * `markerVersion`: the version the install marker carries (default `version`; null: none).
    * `buildId`: the marker's build id (none by default).
+   * `sign`: sign it ad hoc on macOS, for a fake a test launches (see the file header).
    */
-  opts: { marker?: boolean; markerVersion?: string | null; buildId?: string } = {}
+  opts: { marker?: boolean; markerVersion?: string | null; buildId?: string; sign?: boolean } = {}
 ): string {
   const res = path.join(dir, 'Contents', 'Resources')
   fs.mkdirSync(path.join(dir, 'Contents', 'MacOS'), { recursive: true })
@@ -58,8 +74,20 @@ export function makeFakeApp(
         ...(opts.buildId ? { buildId: opts.buildId } : {})
       })
     )
+  if (opts.sign && process.platform === 'darwin') {
+    fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), FAKE_INFO_PLIST)
+    execFileSync('codesign', ['--force', '--sign', '-', dir], { stdio: 'pipe' })
+  }
   return dir
 }
+
+const FAKE_INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ClaudeUI</string>
+<key>CFBundleIdentifier</key><string>dev.claudeui.test.fake-install</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+`
 
 export const fakeLaunch = [
   '{app}/Contents/MacOS/ClaudeUI',
