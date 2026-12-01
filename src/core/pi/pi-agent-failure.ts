@@ -12,8 +12,8 @@
  *
  * PORTED PATTERNS. The message patterns below are copied from pi's own
  * classifiers so the host agrees with pi on what "retryable" means. Source
- * tree: `vendor/pi-src/packages/ai/src/utils/`, re-diffed at pi 1.6.0
- * (`src/shared/harness-manifests/pi.json#tested`; `overflow.ts` unchanged since 1.5.0). A pin bump must re-diff
+ * tree: `vendor/pi-src/packages/ai/src/utils/`, re-diffed at pi 1.7.0
+ * (`src/shared/harness-manifests/pi.json#tested`; `retry.ts` and `overflow.ts` last changed in 1.6.1). A pin bump must re-diff
  * `overflow.ts` and `retry.ts` against the three blocks marked PORTED.
  *
  * Pure: no I/O, no imports beyond the shared status parse.
@@ -33,14 +33,14 @@ export type PiAgentFailureInput =
   /** A `/cui-` prompt the runner refused to send. */
   | { kind: 'refused-command' }
 
-// ── PORTED from vendor/pi-src/packages/ai/src/utils/overflow.ts (pi 1.5.0) ──
+// ── PORTED from vendor/pi-src/packages/ai/src/utils/overflow.ts (pi 1.7.0) ──
 // OVERFLOW_PATTERNS, NON_OVERFLOW_PATTERNS and the Cerebras body-less case.
 // The silent-overflow cases (usage vs. context window) are not message
 // patterns and need the assistant message, so they are not ported.
 const OVERFLOW_PATTERNS: readonly RegExp[] = [
   /prompt (?:is )?too long/i, // Anthropic and z.ai token overflow
   /prompt exceeds max length/i, // z.ai CN endpoint token overflow
-  /request_too_large/i, // Anthropic request byte-size overflow (HTTP 413)
+  /(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i, // Anthropic request byte-size error code, not a longer identifier
   /input is too long for requested model/i, // Amazon Bedrock
   /exceeds the context window/i, // OpenAI (Completions & Responses API)
   /exceeds (?:the )?(?:model'?s )?maximum context length(?: of [\d,]+ tokens?|\s*\([\d,]+\))/i, // OpenAI-compatible proxies (LiteLLM)
@@ -79,7 +79,7 @@ const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /too many requests/i // Generic HTTP 429 style
 ]
 
-// ── PORTED from vendor/pi-src/packages/ai/src/utils/retry.ts (pi 1.6.0) ─────
+// ── PORTED from vendor/pi-src/packages/ai/src/utils/retry.ts (pi 1.7.0) ─────
 function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
   return new RegExp(patterns.join('|'), 'i')
 }
@@ -123,14 +123,29 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'servers are currently busy',
   'currently experiencing high demand',
   'model is at capacity',
+  // A request that waited too long in the provider's queue, e.g. sference's "waited 73.4s in
+  // queue, reaching this model's admission ceiling of 60s; retry after the hinted delay".
+  'admission ceiling',
   'rate.?limit',
   'too many requests',
+  // OpenAI 429 `slow_down` (Codex) and Alibaba Qwen throttle wording (#12240, #2952).
+  'rate increased too quickly',
   // Status codes must not be part of a longer word or number.
-  '(?<![a-z0-9])(?:429|500|502|503|504|520|524)(?![a-z0-9])',
+  // 520, 524 and 525 are Cloudflare's: an unknown error, a timeout, and a failed TLS
+  // handshake between Cloudflare and the provider's origin, usually while it restarts.
+  '(?<![a-z0-9])(?:429|500|502|503|504|520|524|525)(?![a-z0-9])',
   // Also matches "The service is temporarily unavailable" (#10965).
   'service.?(?:is.?)?(?:temporarily.?)?unavailable',
+  // Gateway wording such as "The provider is temporarily unavailable. Retry shortly." (#12227).
+  // "temporarily" is required: a plain "provider unavailable" is often a lasting routing error.
+  'provider.?(?:is.?)?temporarily.?unavailable',
   'server.?error',
   'internal.?error',
+  // Anthropic's internal error, which it sends as HTTP 500 before streaming and as an event
+  // without a status once the stream has started, e.g. {"type":"error","error":{"type":
+  // "api_error","message":"Unable to complete this request right now. Please try again."}}.
+  // Gateways that copy Anthropic's format use it for their own upstream failures as well.
+  '"type"\\s*:\\s*"api_error"',
 
   // Wrapper/provider text for transient upstream failures, including OpenRouter
   // "Provider returned error" responses (#2264) and gateway wording such as
@@ -152,8 +167,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'connection.?error',
   'connection.?refused',
   'connection.?lost',
-  // Gateway mid-stream drop relayed as an Anthropic-style `api_error` event,
-  // e.g. {"type":"error","error":{"type":"api_error","message":"Connection closed."}} (#12064).
+  // A gateway's mid-stream drop, e.g. "Connection closed." (#12064).
   'connection.?closed',
   'other side closed',
   'fetch failed',
@@ -189,10 +203,25 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'stream ended before message_stop',
   'stream ended before a terminal response event',
   'http2 request did not get a response',
+  // An OpenAI-compatible stream that ended with `finish_reason: "error"`, which OpenRouter
+  // sends when its provider fails mid-stream; see `mapStopReason` in openai-completions.ts.
+  'provider finish_reason: error',
+  // Mistral's `finish_reason: "error"` for a transient server failure; see `mapChatStopReason`
+  // in mistral-conversations.ts (#10487).
+  'provider stopped with: error',
+  // OpenRouter: "Provider returned an empty response", and its wrapper for a provider that
+  // gave up, e.g. "Upstream error from Relace: The model stopped before completing the response."
+  'returned an empty response',
+  'stopped before completing the response',
   'stream disconnected before completion',
   // Magpie gateway relaying a dropped upstream Anthropic stream, e.g.
   // "Claude Code's stream from Anthropic was cut short after the reply had begun" (#11879).
   'cut short after the reply had begun',
+  // Gateway mid-stream failures relayed as SSE `event: error` frames without a
+  // status code, e.g. "The provider ended the response before it was complete." (#12227).
+  'ended the response before it was complete',
+  'connection to the provider was reset',
+  'reported a failure while generating the response',
   // Node ERR_HTTP2_STREAM_CANCEL: the HTTP/2 session died before the request was
   // sent, e.g. after the Bedrock SDK's 5-minute session timeout (#10379).
   'pending stream has been canceled',
@@ -206,6 +235,8 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'you can retry your request',
   'try your request again',
   'please retry your request',
+  // recursive: "Unable to process request. Repeat the request later."
+  'repeat the request later',
 
   // gRPC based providers (e.g. NVIDIA NIM)
   'ResourceExhausted',

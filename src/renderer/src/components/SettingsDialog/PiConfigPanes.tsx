@@ -1189,13 +1189,6 @@ export function PiNetworkSection(): React.JSX.Element {
       />
       <AbsentDefaultToggleRow
         api={api}
-        path={['enableInstallTelemetry']}
-        label="Install telemetry"
-        helper="Anonymous version ping to pi.dev after installs and updates."
-        defaultOn={true}
-      />
-      <AbsentDefaultToggleRow
-        api={api}
         path={['enableAnalytics']}
         label="Analytics"
         helper="Opt-in usage analytics."

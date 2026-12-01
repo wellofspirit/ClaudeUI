@@ -178,7 +178,6 @@ describe('pi Configuration panes', () => {
     it('reads OFF when the key is absent and pi defaults it off', async () => {
       await renderPane(<PiNetworkSection />)
       expect(toggleFor('enableAnalytics').getAttribute('aria-pressed')).toBe('false')
-      expect(toggleFor('enableInstallTelemetry').getAttribute('aria-pressed')).toBe('true')
     })
 
     it('turning OFF a default-on key writes false at its NESTED leaf path', async () => {

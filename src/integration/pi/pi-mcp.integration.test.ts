@@ -301,7 +301,6 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
         PI_CODING_AGENT_DIR: agentDir,
         PI_OFFLINE: '1',
         PI_SKIP_VERSION_CHECK: '1',
-        PI_TELEMETRY: '0',
         CLAUDEUI_PI_BRIDGE_URL: bridge.url,
         CLAUDEUI_PI_BRIDGE_TOKEN: bridge.token,
         CLAUDEUI_PI_MCP: '1',

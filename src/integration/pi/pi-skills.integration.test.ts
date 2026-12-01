@@ -124,7 +124,6 @@ describe.skipIf(!LAUNCH)('pi + the shared Claude skill catalog (credential-free)
         PI_CODING_AGENT_DIR: agentDir,
         PI_OFFLINE: '1',
         PI_SKIP_VERSION_CHECK: '1',
-        PI_TELEMETRY: '0',
         CLAUDEUI_PI_BRIDGE_URL: bridge.url,
         CLAUDEUI_PI_BRIDGE_TOKEN: bridge.token,
         CLAUDEUI_PI_SKILLS: '1',

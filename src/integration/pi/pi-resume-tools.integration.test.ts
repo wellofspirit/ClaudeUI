@@ -104,7 +104,6 @@ describe.skipIf(!process.env.PI_INTEGRATION_TESTS || !launch)('pi resumed tool l
         env: {
           PI_CODING_AGENT_DIR: agentDir,
           PI_OFFLINE: '1',
-          PI_TELEMETRY: '0',
           PI_SKIP_VERSION_CHECK: '1',
           CLAUDEUI_PI_BRIDGE_URL: bridge.url,
           CLAUDEUI_PI_BRIDGE_TOKEN: bridge.token,

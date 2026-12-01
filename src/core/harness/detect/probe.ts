@@ -69,8 +69,7 @@ export function isolationEnv(id: HarnessId, probeDir: string): Record<string, st
       return {
         PI_CODING_AGENT_DIR: probeDir,
         PI_OFFLINE: '1',
-        PI_SKIP_VERSION_CHECK: '1',
-        PI_TELEMETRY: '0'
+        PI_SKIP_VERSION_CHECK: '1'
       }
   }
 }
