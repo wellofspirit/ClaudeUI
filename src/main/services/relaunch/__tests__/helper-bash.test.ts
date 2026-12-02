@@ -304,7 +304,15 @@ describe
       expect(versionOf(f.install)).toBe('1.0.0')
       expect(versionOf(f.failed)).toBe('2.0.0')
       expect(fs.existsSync(f.backup)).toBe(false)
-      const l = launches(f.launchesFile)
+      // The result lands as the old build is launched, before that launch records itself.
+      const l = await waitFor(
+        () => {
+          const seen = launches(f.launchesFile)
+          return seen.length >= 2 ? seen : null
+        },
+        5000,
+        'the old build to relaunch'
+      )
       expect(l.map((x) => x.version)).toEqual(['2.0.0', '1.0.0'])
       // The unhealthy new build was stopped (by pid); the old one runs.
       await waitFor(() => !alive(l[0].pid), 3000, 'the new build to stop')

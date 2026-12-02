@@ -77,6 +77,14 @@ export function makeFakeApp(
   if (opts.sign && process.platform === 'darwin') {
     fs.writeFileSync(path.join(dir, 'Contents', 'Info.plist'), FAKE_INFO_PLIST)
     execFileSync('codesign', ['--force', '--sign', '-', dir], { stdio: 'pipe' })
+    // macOS assesses a newly signed executable on its first run, which can take seconds; the
+    // helper's launch-check and health windows here are 1-4 s. Run it once now so the helper's
+    // launches start at once (the verdict is cached by code hash, which a rename keeps).
+    execFileSync(path.join(dir, 'Contents', 'MacOS', 'ClaudeUI'), ['-c', 'true'], {
+      stdio: 'pipe',
+      timeout: 30_000,
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }
+    })
   }
   return dir
 }
