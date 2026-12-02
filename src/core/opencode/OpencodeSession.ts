@@ -1420,7 +1420,11 @@ export class OpencodeSession extends BaseSession {
       // A move made while the feed was down never reached us as an event.
       // (A resume's first catch-up has just read the location itself.)
       if (this.locationReadAtResume) this.locationReadAtResume = false
-      else await this.adoptMissedMove(client)
+      else {
+        await this.adoptMissedMove(client)
+        // The children's moves may have been missed too (a resume's children were just listed).
+        this.childKeeper.relearnLocations()
+      }
       const outputs = await reconcileAfterReconnect(client, mapper)
       for (const output of outputs) this.dispatch(output)
       await this.adoptUnknownChildren()
@@ -1484,6 +1488,7 @@ export class OpencodeSession extends BaseSession {
     }
     if (event.type === 'session.created') this.childKeeper.onSessionCreated(event.data)
     else if (event.type === 'session.agent.selected') this.childKeeper.onAgentSelected(event.data)
+    else if (event.type === 'session.moved') this.childKeeper.onMoved(event.data)
     else if (isCatalogEvent(event)) {
       this.onCatalogUpdated(event)
       return

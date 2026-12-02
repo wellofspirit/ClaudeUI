@@ -143,7 +143,7 @@ describe('probeVersion isolation', () => {
       })
     }
     if (id === 'pi') {
-      expect(env).toMatchObject({ PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1', PI_TELEMETRY: '0' })
+      expect(env).toMatchObject({ PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' })
     }
   })
 

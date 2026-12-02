@@ -852,7 +852,10 @@ describe('isClassifierBypassingRule (cli.js ZIe parity)', () => {
     'Agent(Explore)',
     'Task(x)',
     'Monitor',
-    'AppifactRepl'
+    'AppifactRepl',
+    'CronCreate',
+    'CronCreate(*)',
+    'ScheduleWakeup'
   ])('%s bypasses', (rule) => {
     expect(isClassifierBypassingRule(rule)).toBe(true)
   })

@@ -13,15 +13,21 @@
  * - The deny check runs over the configured rules ONLY. After it, the
  *   project's SAVED allows (`/api/permission/saved`, the "always" table in the
  *   shared DB) are appended — so a saved allow outranks any session `ask`, but
- *   never a `deny`.
+ *   never a `deny`. Since 2.4.3 they are the `fallback` layer of `PermissionPolicy`
+ *   (`permission/policy.ts`): they settle an `ask` and never override a `deny` or an
+ *   `allow` of the configured rules.
  * - `PATCH /api/session/:id {permissions}` REPLACES the session's rules (1.x
  *   appended). A child session (the `subagent` tool) is created with the
  *   PARENT's whole session ruleset (`session.ts` create: `permissions ??
  *   parent.permissions`), a snapshot; the child's own agent rules come first.
- * - Tool visibility (`tool.ts` `whollyDisabled`): a tool is hidden from the
- *   model when the LAST rule whose action matches its permission id has
- *   `resource:"*"` and `effect:"deny"`. `edit`/`write`/`patch` share the id
- *   `edit`. Code Mode's `execute` is hidden the same way.
+ * - Tool visibility (`tool.ts` `PermissionPolicy.isActionDenied`, 2.4.3): over the flat
+ *   agent-then-session rules matching the tool's permission id, start from `{ask}`; a
+ *   universal-resource rule (`*`, `**`, `* *`) resets the reachable effects to its own,
+ *   any other rule adds its effect. The tool is hidden iff what is left is exactly
+ *   `{deny}` — a narrow deny after a `*` deny keeps it hidden, a narrow allow or ask
+ *   keeps it offered ({@link v2ToolHidden}; 2.2.x hid it only when the LAST matching
+ *   rule was a `*` deny). `edit`/`write`/`patch` share the id `edit`. Code Mode's
+ *   `execute` is hidden the same way.
  * - Since 2.2.0 (`tool.ts` `snapshot`) hiding `execute` does NOT hide the Code
  *   Mode tools: they are offered as DIRECT tools instead, and most of them
  *   carry no permission check at all — {@link DIRECT_TOOL_DENY_RULES}. The ones
@@ -344,7 +350,7 @@ export const HAND_BACK_ALLOW_RULE: V2Rule = rule(`${CLAUDEUI_MCP_SERVER}_hand_ba
  * whichever server, whenever it connected. The direct built-ins that contain
  * `_` are `external_directory` (re-stated by {@link autoModeGates}), ClaudeUI's
  * own `claudeui_*` tools (re-allowed), the `opencode_*` direct tools and (2.4.0+)
- * `automation_*`, `machine_list`, `generate_image`, `generate_video`: the first three
+ * `automation_*`, `machine_*`, `generate_image`, `generate_video`: the first three
  * {@link DIRECT_TOOL_DENY_RULES} denies after this catch-all (wholly, so they are hidden);
  * the media tools keep the catch-all's ask.
  */
@@ -409,8 +415,20 @@ export const DIRECT_TOOL_DENY_RULES: readonly V2Rule[] = [
   rule('automation_delete', 'deny'),
   // Its only use is an automation's MCP-event trigger (always registered, asks its own action).
   rule('opencode_list_mcp_events', 'deny'),
-  // The experimental machines tool (flag `machines`, off in releases).
+  // The experimental machines tools (flag `machines`, off in releases; 2.4.3 `tool/plugin/
+  // machine.ts`, `cd.ts`). EXACT ids again (a user MCP server may be named `machine`).
+  // `machine_list` lists the computers the server can work on. `machine_copy` / `machine_move`
+  // copy or move a file between two machines (move removes the source). `machine_forward`
+  // maps a loopback port on one machine to another. `machine_unforward` ends a forward and has
+  // NO permission check. `cd` changes the session's working directory, i.e. the directory
+  // ClaudeUI's path rules resolve against (it can leave the project, or reach a paired
+  // machine's or sandbox's), and its id has no `_`, so auto mode's `*_*` ask misses it.
   rule('machine_list', 'deny'),
+  rule('machine_copy', 'deny'),
+  rule('machine_move', 'deny'),
+  rule('machine_forward', 'deny'),
+  rule('machine_unforward', 'deny'),
+  rule('cd', 'deny'),
   rule('console_watch_*', 'deny')
 ]
 

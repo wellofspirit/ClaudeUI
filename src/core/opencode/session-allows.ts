@@ -22,10 +22,11 @@ import { wildcardMatch } from './wildcard'
  * Keyed by the ask's own `always` patterns (the owner's "Session approvals
  * keying"): opencode already computed them — for a shell call the arity prefix
  * plus ` *` per statement (`tool/shell.ts`: `git push origin feat` →
- * `git push *`), `["*"]` for edit / webfetch / MCP (`tool/edit.ts`,
- * `tool/webfetch.ts`, `session/tools.ts`), the directory globs for
- * `external_directory`. That is exactly what an `always` used to approve, so
- * the UX a click buys is unchanged; only where the memory lives moves.
+ * `git push *`), `["*"]` for edit / MCP (`tool/edit.ts`, `session/tools.ts`),
+ * `[origin, origin/*]` for webfetch (2.4.2, #66000: "Allow for session" covers
+ * that site only, not every URL; redirect hops are checked for deny only), the
+ * directory globs for `external_directory`. That is what an `always` approves,
+ * so the UX a click buys is unchanged; only where the memory lives moves.
  *
  * Scope: one instance per OpencodeSession (per ClaudeUI chat), covering that
  * chat's own asks and its task children's; nothing here ever reaches the

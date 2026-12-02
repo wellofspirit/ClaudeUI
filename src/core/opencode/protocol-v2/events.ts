@@ -32,6 +32,13 @@
  * (`packages/schema/src/job.ts`, left uncurated: ClaudeUI maps subagent work from session events)
  * and `Model.Info` gaining an optional `experimental.speed` (`model.ts`; `model.updated` carries no
  * data, so no curated payload changes).
+ * Reviewed at 2.4.3: `server.connected` data gains an optional `stream` id (typed below); the
+ * public union gains `experimental.push.updated` (`push.ts`, mobile push devices; on the bus) and
+ * `experimental.space.{resync,updated,deleted}` (sent only to a stream subscribed to that space,
+ * which ClaudeUI never is), both left uncurated; `Model.Type` gains `realtime`, `embedding` and
+ * `transcription`, `Agent.Info` an optional `instructions` and the baseline rule
+ * `skill *@sha256:* ask`, and `Skill.Info.content` / `Session.Inbox.Delivery` only descriptions
+ * (`model.updated`, `agent.updated` and `skill.updated` carry no data, so no curated payload changes).
  * Behaviour that is not in the shapes: a background compaction summary (2.3.2's
  * default) is billed as `session.usage.recorded {source:'compaction'}` when it
  * finishes, often while the session is idle, and `session.compaction.ended`
@@ -310,7 +317,10 @@ export interface OpencodeGoalState {
 
 /**
  * The first frame of every subscription. protocol/src/groups/event.ts builds it
- * from the shared fields only, so it has no `created`.
+ * from the shared fields only, so it has no `created`. Since 2.4.3 its data
+ * carries the stream's random id (`stream`, optional in the schema, always sent
+ * by the server), which addresses the stream in `experimental.space.subscribe`;
+ * ClaudeUI subscribes to no space and reads only the type.
  */
 export interface ServerConnectedEvent {
   readonly id: string
@@ -318,7 +328,7 @@ export interface ServerConnectedEvent {
   readonly created?: number
   readonly metadata?: { readonly [key: string]: unknown }
   readonly location?: { readonly directory: string }
-  readonly data: EmptyData
+  readonly data: { readonly stream?: string }
 }
 
 export type OpencodeEvent =

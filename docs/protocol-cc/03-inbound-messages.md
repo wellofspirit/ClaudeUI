@@ -38,6 +38,7 @@ A fourth pseudo-path queues vT-class system subtypes (`task_notification`, `task
 | `control_request`        | Control channel                                 | Per inbound subtype — see `08-control-inbound.md`                                         | §3.16                                      |
 | `control_response`       | Control channel                                 | One per inbound outbound control_request                                                  | §3.17                                      |
 | `control_cancel_request` | Control channel                                 | On abort of pending inbound control_request                                               | §3.18                                      |
+| `keep_alive`             | Control channel and the remote writers          | Liveness heartbeat; see the 2.1.333 note below (receivers ignore it)                      | §3.2 note, 06 §6.6                         |
 
 **2.1.326 schema diff (against 2.1.321, darwin-arm64):** the stdout message union (the schema whose
 `.describe()` starts "Every conversational and informational message the CLI emits") has the same
@@ -59,6 +60,46 @@ optional and none read by ClaudeUI (its parsers ignore unknown keys):
 - `control_cancel_request` (§3.18): `takes_late_allow` and `tool_use_id` (`@internal`, only from a
   remote session's worker). ClaudeUI's cancel path keys only on `request_id`.
 - `conversation_reset`: `user_message_from_human` (`@internal`, beside `user_message_uuid`).
+
+**2.1.333 (against 2.1.330, darwin-arm64 concats, read from the bundle, not probed):** two additions
+to the stdout set, both ignorable by ClaudeUI.
+
+- **`keep_alive`** `{"type":"keep_alive"}`, no other field. The schema (`Mu` @3538917) says either
+  side may send it, "the CLI emits it periodically, for example while a long-running control
+  request is in progress; receivers must ignore it". For the SDK `startup()` / `prewarm()` path, which
+  sets `CLAUDE_CODE_SDK_READS_STARTUP_MARKS`, the CLI also writes `keep_alive` lines with a
+  `startup_mark` field (the name of a start-up checkpoint passed) before the initialize response.
+  Emitters on the stdio stream (each is `enqueue({type:"keep_alive"})`):
+  - the 30 s heartbeat `Yc()` @44844794 (`setInterval(…,30000)`) held for the length of a
+    `fork_conversation`, `register_repo_root`, `add_directory` or `stage_file` request and an `mcp_call`
+    (handlers @44895853 to @44908230). Since 2.1.333 a `read_file` that sets `upload_if_larger: true`
+    with no `anchor` is held the same way (@44896890, `It().finally(Yc())`); 2.1.330 had no heartbeat
+    there.
+  - `pulseKeepAlive` of the print loop's park (`Zm(hc, CLAUDE_CODE_REMOTE)` @44820960 and @44830310, throttled to one per 30 s,
+    `sO=30000` @44155881), so only a remote (`CLAUDE_CODE_REMOTE`) session sends it, and the agent-team
+    inbox poll loop (`pulseKeepAlive` at the `poll` generator @44348047).
+  - **New in 2.1.333: `probeHost`.** After stdin has reached EOF and the loop is parked on background
+    work (`drain.inputClosed && n6s()` @44166639, `probeHost: Zm(hc, lo && !CLAUDE_CODE_REMOTE)` @44830925),
+    cli.js writes a `keep_alive` at most every 30 s to find out whether anything still reads its stdout.
+    "Host gone" is stdin EOF plus a stdout write error; the `claude -p` wind-down then stops the background
+    tasks after `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` (`W7n=600000`, i.e. 10 minutes, @7705628; `0` waits
+    forever; the stderr text "Nothing reads the output any more; stopping background tasks" @44164734).
+    `n6s()` is `qsa()>0 && S("tengu_lonely_heron",!0)` @7711757.
+    The remote writers have their own copies (`writeEvent({type:"keep_alive"})` in the session-worker
+    heartbeat @43065154, a bridge timer @43430939); they are not on a local stdio stream.
+
+  ClaudeUI: `claude-session.ts` handles unknown top-level types in its default arm and returns (the
+  `keep_alive` frame is swallowed, `startup_mark` included). It never ends the child's stdin while the
+  child lives, so the host-gone wind-down above cannot fire mid-session; a session that did close stdin
+  and kept background tasks would hit the 10-minute ceiling.
+
+- **`written_at`**: an RFC 3339 UTC string on most stdout messages (78 occurrences in the schema, 5 in
+  2.1.330; e.g. `init`, `assistant`, `task_*`), stamped when the process wrote the line, on its own clock.
+  Only on a message that bears no timestamp of its own. A result held back while background work
+  finishes carries the release time, and a message written twice carries each copy's time. Absent on a
+  line printed without the writer (the results of most failed starts and an internal error that ends
+  the session), on other transports and output formats, and from older emitters. ClaudeUI compares no
+  whole frames and reads none of it.
 
 ---
 

@@ -43,6 +43,21 @@ describe('OpencodeSessionAllows (ADR-085 S2)', () => {
     expect(allows.covers('edit', ['src/a.ts', '.env'], 'linux')).toBe(true)
   })
 
+  it("a webfetch allow (2.4.2's `[origin, origin/*]` save list) covers that site only", () => {
+    const allows = new OpencodeSessionAllows()
+    allows.add('webfetch', ['https://a.example', 'https://a.example/*'])
+    for (const url of ['https://a.example', 'https://a.example/', 'https://a.example/x?q=1#f'])
+      expect(allows.covers('webfetch', [url], 'linux'), url).toBe(true)
+    for (const url of [
+      'https://b.example/',
+      'https://a.example.evil.com/',
+      'https://a.example@evil.com/',
+      'https://a.example:8443/',
+      'http://a.example/'
+    ])
+      expect(allows.covers('webfetch', [url], 'linux'), url).toBe(false)
+  })
+
   it('matches case-insensitively on win32 only', () => {
     const allows = new OpencodeSessionAllows()
     allows.add('bash', ['git push *'])

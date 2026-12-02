@@ -46,6 +46,14 @@ and nothing to patch. This list is what past bumps forgot.
 
 ## Known rulings (not bugs)
 
+- (2.4.3) The `machines` flag's direct tools (`cd`, `machine_list|copy|move|forward|unforward`) are denied
+  by EXACT id; the `direct-tools` contract turns the flag on and needs its positive control (offered when
+  only `execute` is denied), or a renamed flag passes vacuously (owner, 2026-12-01).
+- (2.4.2) "Allow for session" on a web fetch covers that site only (`[origin, origin/*]`, #66000; owner,
+  2026-12-01).
+- (2.4.2) Moving a session moves its children and wakes each finished one; ClaudeUI follows each child's
+  own `session.moved`, and a wake that does no work is no run (ADR-097 §3, ADR-111 §3).
+
 - (2.4.1) The automation tools moved out of the `opencode` namespace (`automation_*`, on by default)
   and the image tool is `generate_image`: config files map the old name (`renamedTool`), session
   rules do not, so a rule naming `experimental_image_generate` is inert. Hide direct tools by

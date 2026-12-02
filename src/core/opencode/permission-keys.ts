@@ -20,7 +20,7 @@
  * | (none)                          | question              | question            | `*`                                                                       |
  * | (none)                          | opencode.<session\|worktree\|artifact\|automation\|schedule>.* | opencode_<tool> | `*` — wholly denied and hidden (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`); `worktree_remove` asks `edit`; `automation` is 2.3.2's rename of `schedule`, moved out of the namespace in 2.4.0 |
  * | (none)                          | experimental_image_generate (≤2.3.x), generate_image, generate_video (2.4.0+) | same | `providerID/modelID` (the model the call will bill); both also ask `webfetch` / `edit` for their URL / path inputs |
- * | (none)                          | automation_{create,list,pause,resume,delete}, machine_list, opencode_list_mcp_events (2.4.0+) | same | `*` — wholly denied and hidden by EXACT id (`DIRECT_TOOL_DENY_RULES`), never a glob |
+ * | (none)                          | automation_{create,list,pause,resume,delete}, opencode_list_mcp_events (2.4.0+); the flagged machine_{list,copy,move,forward,unforward} and cd (flag `machines`) | same | `*` — wholly denied and hidden by EXACT id (`DIRECT_TOOL_DENY_RULES`), never a glob |
  * | (none)                          | execute (Code Mode)   | (never asserted)    | visibility only — `whollyDisabled("execute")`                             |
  * | (none)                          | list/read_mcp_resource| opencode_list_mcp_resources / opencode_read_mcp_resource | server names / `server:uri` |
  *
@@ -109,7 +109,7 @@ export function v2ActionForV1Key(key: string): string | null {
  * `artifact.ts`, `schedule.ts`, `image-generate.ts`); `automation.ts` at v2.3.2
  * (the schedules renamed; the schedule ids stay for an older server); at v2.4.1
  * `automation.ts` (top-level `automation_*`), `video-generate.ts`, `image-generate.ts`
- * (`generate_image`), `machine.ts`, `opencode.ts` (`opencode_list_mcp_events`,
+ * (`generate_image`), `machine.ts` + `cd.ts` (the flagged `machine_*` and `cd`), `opencode.ts` (`opencode_list_mcp_events`,
  * `opencode_session_interrupt|search|read`).
  */
 export const V2_BUILTIN_ACTIONS: readonly string[] = [
@@ -166,7 +166,12 @@ export const V2_BUILTIN_ACTIONS: readonly string[] = [
   'opencode_session_interrupt',
   'opencode_session_search',
   'opencode_session_read',
-  'machine_list'
+  'machine_list',
+  'machine_copy',
+  'machine_move',
+  'machine_forward',
+  'machine_unforward',
+  'cd'
 ]
 
 /** True when some built-in action satisfies `matches` (e.g. a glob test). */

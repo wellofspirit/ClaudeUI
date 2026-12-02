@@ -51,6 +51,46 @@ describe('pi 1.5.0 failure compatibility', () => {
   )
 })
 
+describe('pi 1.7.0 failure compatibility', () => {
+  it.each([
+    [
+      'admission ceiling',
+      "waited 73.4s in queue, reaching this model's admission ceiling of 60s; retry after the hinted delay"
+    ],
+    ['slow_down throttle', 'Your rate increased too quickly. Slow down'],
+    ['Cloudflare 525', '525'],
+    ['Cloudflare 525 in a status line', 'status (525)'],
+    ['provider temporarily unavailable', 'The provider is temporarily unavailable. Retry shortly.'],
+    [
+      'Anthropic api_error',
+      '{"type":"error","error":{"type":"api_error","message":"Unable to complete this request right now. Please try again."}}'
+    ],
+    ['OpenRouter finish_reason', 'Provider finish_reason: error'],
+    ['Mistral finish_reason', 'Provider stopped with: error'],
+    ['OpenRouter empty response', 'Provider returned an empty response'],
+    [
+      'OpenRouter wrapped give-up',
+      'Upstream error from Relace: The model stopped before completing the response.'
+    ],
+    ['gateway SSE ended', 'The provider ended the response before it was complete.'],
+    ['gateway SSE reset', 'The connection to the provider was reset.'],
+    ['gateway SSE failure', 'The provider reported a failure while generating the response.'],
+    ['recursive repeat', 'Unable to process request. Repeat the request later.']
+  ])('treats %s as resumable', (_name, message) => {
+    expect(classify(message)).toBe('transient')
+  })
+
+  it('keeps 525 word-bounded', () => {
+    expect(classify('req_5250xyz')).toBe('permanent')
+  })
+
+  it('plugin_request_too_large is not an overflow, a bare request_too_large still is', () => {
+    expect(classify('500 {"error":{"type":"plugin_request_too_large"}}')).toBe('transient')
+    expect(classify('500 {"error":{"type":"request_too_large"}}')).toBe('permanent')
+    expect(classify('{"type":"request_too_large"}')).toBe('permanent')
+  })
+})
+
 describe('classifyPiAgentFailure (ADR-089 S1b) — one case per rule, first match wins', () => {
   it('1. a context overflow is permanent (several providers)', () => {
     for (const m of [

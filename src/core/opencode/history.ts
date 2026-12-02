@@ -23,6 +23,8 @@
  *   `<subagent … state="…">` report to its parent (2.3.0: one per idle round,
  *   `running` while its own background work still runs): the run's card says it;
  *   the turn it woke shows as the assistant rows that follow;
+ * - a child's move-only wake (a root move wakes each child: a `location-switched` + `idle`
+ *   pair with no assistant row) ends no run: `lastWorkIdle`;
  * - a subagent call's child transcript goes under `subagentMessages[callID]`
  *   (grandchildren under the child's own call), with one terminal
  *   `TaskNotification` per call.
@@ -32,7 +34,13 @@
  */
 import type { ChatMessage, ContentBlock, TaskNotification } from '../../shared/types'
 import { goalSyntheticID, goalSyntheticNote } from './opencode-goal'
-import { SUPERSEDED_SUMMARY, taskSummary, tokenTotal, type RunUsage } from './subagent-run'
+import {
+  lastWorkIdle,
+  SUPERSEDED_SUMMARY,
+  taskSummary,
+  tokenTotal,
+  type RunUsage
+} from './subagent-run'
 import type {
   Session_Message_Assistant,
   Session_Message_Info,
@@ -121,7 +129,7 @@ export function assistantChatMessage(row: Session_Message_Assistant): ChatMessag
 function childOutcome(
   rows: readonly Session_Message_Info[] | undefined
 ): TaskNotification['status'] {
-  const idle = rows?.findLast((row) => row.type === 'idle')
+  const idle = rows && lastWorkIdle(rows)
   if (idle?.type !== 'idle') return 'unfinished'
   return idle.outcome === 'succeeded'
     ? 'completed'
@@ -389,9 +397,7 @@ function runUsage(
     if (row.tokens !== undefined && row.cost !== undefined) totalTokens += tokenTotal(row.tokens)
     for (const part of row.content) if (part.type === 'tool') uses.add(part.id)
   }
-  const end = background
-    ? (rows.findLast((row) => row.type === 'idle')?.time.created ?? supersededAt)
-    : tool.time.completed
+  const end = background ? (lastWorkIdle(rows)?.time.created ?? supersededAt) : tool.time.completed
   if (end === undefined) return undefined
   return {
     totalTokens,

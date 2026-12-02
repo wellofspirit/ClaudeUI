@@ -8,7 +8,7 @@
  *
  * THE ONE RULE 2.x IMPOSES (`core/src/config/plugin/agent.ts` `decode`): a
  * file whose front matter has ANY key outside the 2.x agent keys
- * (`V2_AGENT_KEYS`: model, variant, request, system, description, mode,
+ * (`V2_AGENT_KEYS`: name, model, variant, request, system, description, mode,
  * hidden, color, steps, disabled, permissions) is decoded as a 1.x agent, and
  * a 1.x agent sends every key it does not know to the model REQUEST BODY. So a
  * 2.x file must carry 2.x keys only, and a mixed file is worse than either.
@@ -267,6 +267,16 @@ function parseMatter(text: string): matter.GrayMatterFile<string> | null {
   }
 }
 
+/**
+ * A markdown agent's front-matter `name` when it is a non-empty string: opencode 2.4.3+
+ * takes it as the agent's id instead of the file's path (`config/plugin/agent.ts`, #67051).
+ * Same safe parser as the editor (JavaScript front matter is refused).
+ */
+export function frontmatterAgentName(text: string): string | undefined {
+  const name = (parseMatter(text)?.data as JsonRecord | undefined)?.name
+  return typeof name === 'string' && name !== '' ? name : undefined
+}
+
 // ─── Front matter → the 2.x agent ────────────────────────────────────────────
 
 /**
@@ -278,6 +288,9 @@ function nativeAgentOf(data: JsonRecord, body: string): { entry: JsonRecord; leg
   if (isLegacyAgentFrontmatter(data)) {
     const entry = migrateAgentV1({ ...data, prompt: body })
     delete entry.system
+    // 2.4.3 takes a markdown agent's id from a string `name` whichever way it decodes the
+    // file, so the migration keeps it (migrateAgentV1 also serves JSON entries, which have none).
+    if (typeof data.name === 'string') entry.name = data.name
     return { entry, legacy: true }
   }
   const entry: JsonRecord = { ...data }
@@ -766,6 +779,9 @@ export function saveAgent(input: OpencodeAgentInput, cwd?: string): void {
   const md = parsed ? nativeAgentOf(parsed.data as JsonRecord, parsed.content).entry : null
   const json = source.name in BUILTIN_AGENTS ? readJsonAgent(source.name, source.scope, cwd) : null
   const entry = applyInput(layered(json, md), input)
+  // A front-matter `name` is the agent's id (2.4.3+): a rename must not carry the old one,
+  // or opencode would keep the old id under the new file name.
+  if (source.name !== input.name) delete entry.name
 
   const targetPath = moving
     ? agentFilePath(path.join(baseDir, 'agents'), input.name)

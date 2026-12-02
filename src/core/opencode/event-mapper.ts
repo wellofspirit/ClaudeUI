@@ -83,7 +83,7 @@ import {
 } from './content'
 import { goalSyntheticID, goalSyntheticNote, type GoalSyntheticPayload } from './opencode-goal'
 import { callsByChild, type OpencodeChildRows } from './history'
-import { SUPERSEDED_SUMMARY, taskSummary, tokenTotal } from './subagent-run'
+import { lastWorkIdle, SUPERSEDED_SUMMARY, taskSummary, tokenTotal } from './subagent-run'
 
 // --- Outputs ----------------------------------------------------------------
 
@@ -416,6 +416,13 @@ interface SessionState {
   endedWithoutIdle: boolean
   /** The terminal notification for the current call went out. */
   notified: boolean
+  /**
+   * A child's execution started and has done no work yet (no step, text, reasoning, tool call
+   * or ask): a move-only wake looks exactly like this (opencode 2.4.2+ moves a root's children
+   * with it and wakes each one, `session.moved` only). The run is not reopened, nor a latched
+   * child interrupted, until the first work event; an end with no work reports nothing new.
+   */
+  quietWake: boolean
   readonly messages: Map<string, MessageState>
   readonly tools: Map<string, ToolState>
   readonly idleSeen: Set<string>
@@ -444,6 +451,7 @@ function newSession(id: string, owner?: string): SessionState {
     declined: new Map(),
     endedWithoutIdle: false,
     notified: false,
+    quietWake: false,
     messages: new Map(),
     tools: new Map(),
     idleSeen: new Set(),
@@ -545,6 +553,20 @@ function turnStart(
   let start = idle.time.created
   for (let i = end - 1; i >= 0 && rows[i].type !== 'idle'; i--) start = rows[i].time.created
   return start
+}
+
+/** An assistant row created at or after `since`: the execution that began then did work. */
+function workSince(rows: readonly Session_Message_Info[], since: number | undefined): boolean {
+  return rows.some((row) => row.type === 'assistant' && row.time.created >= (since ?? 0))
+}
+
+/** Events that show an execution doing work (not merely woken): see `SessionState.quietWake`. */
+function isWorkEvent(type: string): boolean {
+  return (
+    /^session\.(step|text|reasoning|tool)\./.test(type) ||
+    type === 'permission.asked' ||
+    type === 'form.created'
+  )
 }
 
 function compactionUsage(
@@ -678,6 +700,7 @@ export class OpencodeEventMapper {
 
   private apply(s: SessionState, event: OpencodeEvent, out: Out): void {
     const own = s === this.own
+    if (s.quietWake && isWorkEvent(event.type)) this.workBegan(s, out)
     switch (event.type) {
       case 'session.step.started': {
         const { assistantMessageID, model, started } = event.data
@@ -841,8 +864,7 @@ export class OpencodeEventMapper {
         s.armedStop = undefined
         s.endedWithoutIdle = false
         if (own) out.push({ kind: 'turn-start' })
-        else if (this.latched.has(s.id)) out.push({ kind: 'reinterrupt', sessionID: s.id })
-        else this.reopenRun(s, out)
+        else s.quietWake = true
         return
       case 'session.execution.succeeded':
         this.endExecution(s, { outcome: 'succeeded' }, event.created, event.id, out)
@@ -1236,8 +1258,10 @@ export class OpencodeEventMapper {
       this.children.set(childID, child)
     }
     child.parentID = this.sessionOfCall(tool)
-    // A new call takes the child over: the user's earlier Stop is spent.
+    // A new call takes the child over: the user's earlier Stop is spent, and what runs now
+    // is that call's own round, not a move-only wake.
     this.latched.delete(childID)
+    child.quietWake = false
     // opencode lets a `sessionID` call STEER a child that is still running (it
     // joins the child's job): the earlier call is then never told its child
     // ended — settle its card now, or its task record would hold the parent
@@ -1308,13 +1332,32 @@ export class OpencodeEventMapper {
   }
 
   /**
+   * The first work of a child's execution (`quietWake`): only now is it a real round. A
+   * latched (user-stopped) child is interrupted again, a finished run is reopened. `ended`:
+   * the execution is already over (a re-read), so there is nothing left to interrupt.
+   */
+  private workBegan(s: SessionState, out: Out, ended = false): void {
+    s.quietWake = false
+    if (this.latched.has(s.id)) {
+      if (!ended) out.push({ kind: 'reinterrupt', sessionID: s.id })
+    } else this.reopenRun(s, out)
+  }
+
+  /**
    * A child whose run already ended started executing again under the SAME call
    * (nothing re-linked it): opencode woke it for its own background work's notice
    * (a shell, a grandchild), or someone prompted it directly. Since 2.3.0 the
    * child reports every such round to its parent, so the run is live again —
    * its card runs, it holds the idle timer — until its next end notifies it once
    * more, under the same run index (the reducer folds the two). Cold history
-   * reads the same run: its segment's last idle row, last text and every step.
+   * reads the same run: its segment's last idle row that closes work, last text
+   * and every step.
+   *
+   * Only a wake that DOES work reopens it (`workBegan`, at the first step, text,
+   * tool call or ask): opencode 2.4.2+ also wakes every finished child when its
+   * root moves, for the `session.moved` alone (no prompt, no assistant row, a
+   * clean end), and upstream reports nothing for that. A no-work end that
+   * fails is reported, so it reopens at its end.
    */
   private reopenRun(s: SessionState, out: Out, idleUntilWoken = false): void {
     if (s === this.own || !s.owner || !s.notified) return
@@ -1356,7 +1399,7 @@ export class OpencodeEventMapper {
     this.reportsSeen.add(id)
     if (report.state !== 'running' || this.seeding || this.latched.has(report.childID)) return
     const child = this.children.get(report.childID)
-    if (child && !child.running) this.reopenRun(child, out, true)
+    if (child && (!child.running || child.quietWake)) this.reopenRun(child, out, true)
   }
 
   /**
@@ -1371,8 +1414,12 @@ export class OpencodeEventMapper {
     const out: Out = []
     for (const id of sessions) {
       const s = this.children.get(id)
-      if (!s?.owner || s.running || s.notified) continue
-      if (this.runs.get(s.owner)?.stopped) this.notifyTask(s.id, s.owner, 'stopped', out)
+      if (!s?.owner || s.notified) continue
+      const run = this.runs.get(s.owner)
+      // Executing is left to its own end — unless it is only a move-only wake of a run that
+      // sits idle (re-armed): nothing will end that run but this.
+      if (s.running && !(s.quietWake && run?.idleUntilWoken)) continue
+      if (run?.stopped) this.notifyTask(s.id, s.owner, 'stopped', out)
     }
     return out
   }
@@ -1701,6 +1748,8 @@ export class OpencodeEventMapper {
     durationMs: number,
     out: Out
   ): void {
+    const quiet = s.quietWake
+    s.quietWake = false
     s.running = false
     s.declined.clear()
     s.armedStop = undefined
@@ -1720,6 +1769,18 @@ export class OpencodeEventMapper {
     if (s !== this.own) {
       const status: TaskNotification['status'] =
         outcome === 'succeeded' ? 'completed' : outcome === 'failed' ? 'failed' : 'stopped'
+      // An execution that did no work and ended clean, on a run that already had its round
+      // (it ended, or a `running` report re-armed it), is a move-only wake (`quietWake`):
+      // upstream reports nothing for it, and neither do we (a re-armed run keeps its idle
+      // hold). A failed or interrupted one it does report, and so is a run's first round.
+      const run = s.owner ? this.runs.get(s.owner) : undefined
+      if (
+        quiet &&
+        (run?.notified || run?.idleUntilWoken) &&
+        (outcome === 'succeeded' || (outcome === 'interrupted' && reason === 'shutdown'))
+      )
+        return
+      if (quiet && !this.latched.has(s.id)) this.reopenRun(s, out)
       // The child's end is its run's terminal notification (every run is a background one).
       if (s.owner) this.notifyTask(s.id, s.owner, status, out, this.childText(s, s.owner))
       return
@@ -2318,9 +2379,27 @@ export class OpencodeEventMapper {
       if (!s.running) {
         // A whole turn ran inside the gap (for a child whose run ended: a later round of it).
         s.running = true
-        s.turnStartedAt = turnStart(rows, last)
+        // From the first idle of the current call's rounds: a real round and a later move-only
+        // wake can both sit inside one gap.
+        const first =
+          s === this.own
+            ? last
+            : (unseen.find((row) => this.ownerAt(s, row.time.created) === s.owner) ?? last)
+        s.turnStartedAt = turnStart(rows, first)
         if (s === this.own) out.push({ kind: 'turn-start' })
-        else if (!this.latched.has(s.id)) this.reopenRun(s, out)
+        else s.quietWake = true
+      }
+      // The rows say whether the rounds did work (a move-only wake stores no assistant row)
+      // and which idle closes it, as cold history reads them (`lastWorkIdle`).
+      if (s !== this.own && s.quietWake && workSince(rows, s.turnStartedAt))
+        this.workBegan(s, out, true)
+      if (s !== this.own && s.turnStartedAt !== undefined) {
+        const since = s.turnStartedAt
+        last =
+          lastWorkIdle(
+            rows.filter((row) => row.time.created >= since),
+            false
+          ) ?? last
       }
       this.at = last.time.created
       // The stored row keeps the outcome, not the error: take the step's, if one failed.
@@ -2348,9 +2427,19 @@ export class OpencodeEventMapper {
         s.armedStop = undefined
         s.turnStartedAt = Date.now()
         if (s === this.own) out.push({ kind: 'turn-start' })
-        else if (this.latched.has(s.id)) out.push({ kind: 'reinterrupt', sessionID: s.id })
-        else this.reopenRun(s, out)
+        else {
+          // Executing now: the rows after the last idle say whether it has worked yet.
+          s.quietWake = true
+        }
       }
+      // Executing now: the rows after the last idle say whether it has worked yet (a live
+      // `started` may have been seen with every work event inside the gap).
+      if (
+        s !== this.own &&
+        s.quietWake &&
+        workSince(rows, rows.findLast((row) => row.type === 'idle')?.time.created ?? 0)
+      )
+        this.workBegan(s, out)
       return
     }
     if (active || !s.running) return

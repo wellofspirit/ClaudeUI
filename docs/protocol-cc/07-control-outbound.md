@@ -165,6 +165,31 @@ unknown-subtype.
   `comparison_fork: true` in `system/turn_handoff_available`; a dry run that compares a rebuilt first
   request of a turn with the one it sent.
 
+### 2.1.333 host → CLI additions (`@internal`, not sent by ClaudeUI)
+
+Three more `@internal` requests (schema, 2.1.333 darwin-arm64 concat, read from the bundle, not probed;
+they join the "Control requests a client sends to drive the loop" union). An older CLI answers
+unknown-subtype. `decide_held_peer_message` and `set_peer_delivery` are accepted only on stdin from the host
+that started the process and refused over a remote transport. ClaudeUI sends none of them.
+
+- **`set_host_prompt_open`** `{open: boolean}` (schema `Coi` @3404425): the session waits on a prompt that
+  the host draws by itself, such as an approval inside one of the host's own tools (`true`), or no longer
+  does (`false`). While `true` and Remote Control is on, the session is reported as waiting, with nothing
+  to answer remotely. `true` lasts 90 s, so the host repeats it while the prompt stays open.
+  Acknowledged with an empty success.
+- **`decide_held_peer_message`** `{hold_id, decision: "deliver" | "drop", always?: {scope: "mine" | "anyone", made_in: "prompting" | "bypass"}}`
+  (schema `Toi` @3405166): a person's answer to a held message from another session; `hold_id` comes from
+  the `peer_message_hold` frame (04, 15 §15.2.3). `always` goes only with `deliver`. Result
+  `{outcome: "delivered" | "waiting" | "denied" | "refused" | "dropped" | "not-decidable" | "gone", always_deliver}`.
+- **`set_peer_delivery`** `{shows_held_messages?, session?: {scope, made_in, session_id} | null, account?}`
+  (schema `voi` @3406272): what the host knows about delivering messages from other sessions. With
+  `shows_held_messages: true`, held frames carry a preview and a hold on mismatched permission modes lasts
+  until answered (unless `dialogExpiry` is set). `session` and `account` carry the person's "always
+  deliver" choice for one conversation or for their own sessions; a field left out stays as it was.
+  Result `{always_deliver}`.
+
+The CLI → host side gained `ui_view` (08 §8.10).
+
 ---
 
 ### `interrupt`
@@ -1126,6 +1151,14 @@ Replace the entire dynamic MCP server set.
   "sdkMcpServers": ["claude-ui"]    // NAMES only — our harness appends this
 }
 ```
+
+**2.1.333:** optional `connect_in_background: true` (`@internal`, schema @3380640, handler @36375358).
+The answer does not wait for the servers to connect: it names them under `pending`, and `mcp_status` tells
+how each one ends. The next turn waits for them until 5 s after the last such answer, once per process.
+The answer still waits for every server of the request when a blocking hook or the permission prompt tool
+runs on a server the request names, or when the request names more stdio servers than are started at once,
+or a server whose tool names could be those of another server the session has. ClaudeUI does not set it
+(its `setMcpServers` waits for the connections).
 
 **Response (success):**
 

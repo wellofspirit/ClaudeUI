@@ -2,6 +2,37 @@
 
 Per-bump compatibility assessments for pi, newest first. A bump's assessment is written here; the wire reference is in [README.md](README.md).
 
+## 1.6.0 → 1.7.0 compatibility assessment (2026-12-01)
+
+No RPC command, event or field was added or removed: `docs/rpc.md`, `docs/session-format.md`
+(session JSONL stays v3) and `modes/rpc/rpc-types.ts` are byte-identical. `cli/args.ts` and the
+mixed `--tools` rule are unchanged, so the plain `send_message` appended to `--tools` is fine (the
+name guard lives in `src/core/agents/agent-defs.ts`).
+
+- **Retry patterns** (`packages/ai/src/utils/retry.ts`, identical at v1.6.1 and v1.7.0): new
+  retryable patterns (`admission ceiling`, `rate increased too quickly`, status 525,
+  `provider.?(?:is.?)?temporarily.?unavailable`, `"type":"api_error"`, `provider finish_reason: error`,
+  `provider stopped with: error`, `returned an empty response`, `stopped before completing the response`,
+  `ended the response before it was complete`, `connection to the provider was reset`,
+  `reported a failure while generating the response`, `repeat the request later`), all ported into
+  `src/core/pi/pi-agent-failure.ts`. Mistral's text changed to `Provider stopped with: error`, so a
+  mirror left at 1.6.0 would have classified its transient failures as permanent. `overflow.ts`:
+  `request_too_large` is now word-bounded, so `plugin_request_too_large` is not an overflow; ported.
+- **`enableInstallTelemetry` and `PI_TELEMETRY` removed**: pi deleted the setting, the install ping
+  and the env var. ClaudeUI removed the Settings "Install telemetry" toggle (and its search keyword)
+  and `PI_TELEMETRY` from the probe env and the four gated pi suites. `enableAnalytics` stays.
+- **Attribution headers** to OpenRouter, NVIDIA and OpenCode are now always sent; the removed toggle
+  used to gate them too.
+- **`models.json` errors** are now a stderr warning in RPC mode (ClaudeUI debug-logs stderr; no
+  parser change).
+- **Additive**: bash `fullOutputError` and `Usage.imageOutput`.
+- **Windows shutdown** now reaps bash process trees on stdin EOF.
+- **Copilot Claude models** can cache-warm; the existing usage ledger path records it.
+- **Release assets:** same six names; every archive matched `SHA256SUMS`.
+- **Gated suite:** 25 of 25 in 10 files, no skip, on the darwin-arm64 1.7.0 managed-store binary,
+  model calls on `openai-codex/gpt-5.6-luna`, with the 1.5.1 credential recipe below (the `!command`
+  now names the 1.7.0 binary). The real `auth.json`'s sha256 was unchanged after the run.
+
 ## 1.5.2 → 1.6.0 compatibility assessment (2026-11-23)
 
 `git diff v1.5.2..v1.6.0`. No RPC command, event or field was added or removed; `docs/rpc.md`,
@@ -232,7 +263,7 @@ list — is the same one measured on 1.1.0.
 `git diff v1.0.4..v1.1.0`. Of the contracts ClaudeUI consumes:
 
 - **RPC, session files, extension runner:** `packages/coding-agent/src/modes/rpc/` and `core/session-manager.ts` are unchanged; `extensions/types.ts` only gains the two additive fields below. No command, event or hook is added, removed or reshaped.
-- **`--tools` modifier entries (behaviour change):** `--tools` now accepts `+name`/`-name` entries that adjust the default selection (`settings-manager.ts` `getToolListError`, `cli/args.ts`). A list is either all plain names/patterns or _only_ modifiers; a mix is an error and pi exits 1 at startup (`Error: --tools: tool names cannot be mixed with +name or -name entries`, confirmed on the 1.1.0 binary). `--exclude-tools` is not validated. ClaudeUI's host-run subagents always append plain `send_message` to a definition's `--tools` list, so a `-foo`/`+foo` entry in an agent file would have failed every launch. `TOOL_NAME_RE` (`src/core/pi/pi-agent-registry.ts`) therefore rejects a leading `+` or `-` (warned and ignored like any other non-tool-name entry; `-` stays legal inside a name). The same rule applies to `disallowedTools` (`--exclude-tools`) for consistency: there the entry could only ever have matched nothing.
+- **`--tools` modifier entries (behaviour change):** `--tools` now accepts `+name`/`-name` entries that adjust the default selection (`settings-manager.ts` `getToolListError`, `cli/args.ts`). A list is either all plain names/patterns or _only_ modifiers; a mix is an error and pi exits 1 at startup (`Error: --tools: tool names cannot be mixed with +name or -name entries`, confirmed on the 1.1.0 binary). `--exclude-tools` is not validated. ClaudeUI's host-run subagents always append plain `send_message` to a definition's `--tools` list, so a `-foo`/`+foo` entry in an agent file would have failed every launch. `TOOL_NAME_RE` (`src/core/agents/agent-defs.ts`) therefore rejects a leading `+` or `-` (warned and ignored like any other non-tool-name entry; `-` stays legal inside a name). The same rule applies to `disallowedTools` (`--exclude-tools`) for consistency: there the entry could only ever have matched nothing.
 - **Ported classifiers:** `retry.ts` gained `server_busy` and `servers are currently busy` (retried instead of ending the turn); `overflow.ts` is unchanged. `src/core/pi/pi-agent-failure.ts` is re-synced to 1.1.0 and classifies both as transient.
 - **Standalone binary and `.env`:** the Bun-compiled binary no longer loads `.env`, `.env.local` and `.env.development` from the launch directory into pi's environment (upstream `1ffb6bd62`, #10473). The 1.0.4 standalone did, so a project `.env` could change pi's behaviour inside ClaudeUI; this is why the floor moved to 1.1.0.
 - **Additive wire fields (typed in `pi-protocol.ts`, optional, not consumed):** `agent_settled.aborted` (an abort was requested during the run; `agent-session.ts` `_emitAgentSettled`), `tool_execution_end.durationMs` (`packages/agent/src/types.ts`) and `durationMs` on assistant messages (`AssistantMessageEventStream`, monotonic, absent on legacy and deferred results) and `toolResult` messages. Absent on older pi, so all are optional.

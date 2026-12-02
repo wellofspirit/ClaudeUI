@@ -160,6 +160,30 @@ describe('darwin resource case-fold', () => {
     ).toBe(false)
   })
 
+  it('2.4.3 hiding (`PermissionPolicy.isActionDenied`): hidden iff the effects left after the last universal rule are {deny}', () => {
+    const hidden = (
+      rules: { action: string; resource: string; effect: 'allow' | 'ask' | 'deny' }[]
+    ) => v2ToolHidden(rules, 'shell', 'linux')
+    const d = (resource: string) => ({ action: 'shell', resource, effect: 'deny' as const })
+    const a = (resource: string) => ({ action: 'shell', resource, effect: 'allow' as const })
+    const k = (resource: string) => ({ action: 'shell', resource, effect: 'ask' as const })
+    expect(hidden([d('*')])).toBe(true)
+    // `**` and `* *` are universal too (2.4.2 only knew a literal `*`).
+    expect(hidden([d('**')])).toBe(true)
+    expect(hidden([d('* *')])).toBe(true)
+    // A narrow deny after the `*` deny keeps it hidden (old rule: offered).
+    expect(hidden([d('*'), d('rm *')])).toBe(true)
+    // A narrow allow or ask after it keeps it offered.
+    expect(hidden([d('*'), a('git *')])).toBe(false)
+    expect(hidden([d('*'), k('git *')])).toBe(false)
+    // A later universal rule resets; an earlier one is overridden.
+    expect(hidden([a('*'), d('rm *'), d('*')])).toBe(true)
+    expect(hidden([d('*'), a('*')])).toBe(false)
+    // No universal rule: the initial `ask` stays reachable, so a narrow deny alone never hides.
+    expect(hidden([d('rm *')])).toBe(false)
+    expect(hidden([])).toBe(false)
+  })
+
   it('linux stays case-sensitive; win32 folds everything', () => {
     expect(verdict('read', '/users/me/x', 'linux')).toBe('ask')
     expect(verdict('shell', 'git status', 'linux')).toBe('ask')

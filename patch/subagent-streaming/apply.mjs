@@ -140,13 +140,14 @@ function findSessionIdFn(off, label) {
  * Since 2.1.330 Patch E's chunk (the background runner) no longer yields SDK frames itself, so it
  * holds no `session_id:X()` next to `parent_tool_use_id`. The getter is the bootstrap state's
  * `function W(){let e=F();if(e?.session)return e.session.id;return e?.sessionId??S.id}` (2.1.326:
- * `G`), defined exactly once in the bundle. Returns its name when `chunk` defines it, else the
+ * `G`; 2.1.333 calls the state accessor optionally, `let e=k?.()`), defined exactly once in the
+ * bundle. Returns its name when `chunk` defines it, else the
  * local alias of `chunk`'s own import of its export; `{ error }` when either is missing or
  * ambiguous — never a bundle-wide name.
  */
 function sessionGetterInScope(chunk) {
   const defRe = new RegExp(
-    `function (${V})\\(\\)\\{let (${V})=${V}\\(\\);if\\(\\2\\?\\.session\\)return \\2\\.session\\.id;` +
+    `function (${V})\\(\\)\\{let (${V})=${V}(?:\\?\\.)?\\(\\);if\\(\\2\\?\\.session\\)return \\2\\.session\\.id;` +
       `return \\2\\?\\.sessionId\\?\\?${V}\\.id\\}`,
     'g'
   )

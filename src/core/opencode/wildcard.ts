@@ -1,5 +1,6 @@
 import type { OpencodeAction, OpencodePermissionRule } from './permission-compiler'
 import {
+  actionHiddenByRules,
   foldsResourceCase,
   wildcardMatch as sharedWildcardMatch
 } from '../../shared/opencode-wildcard'
@@ -177,20 +178,16 @@ export function evaluateV2Call(
 }
 
 /**
- * 2.x `whollyDisabled` (`core/src/tool.ts`): is a tool whose permission id is
- * `action` hidden from the model? The last rule whose action glob matches
- * decides: hidden iff it is `resource:"*"` + `deny`. (`edit`, `write` and
- * `patch` all use the id `edit`; MCP tools `<server>_<tool>`.)
+ * 2.x tool hiding (`core/src/permission/policy.ts` `isActionDenied`, v2.4.3): is a
+ * tool whose permission id is `action` hidden from the model? Hidden iff the effects
+ * still reachable after the last universal rule are exactly `{deny}`
+ * ({@link actionHiddenByRules}). (`edit`, `write` and `patch` all use the id `edit`;
+ * MCP tools `<server>_<tool>`.)
  */
 export function v2ToolHidden(
   rules: readonly V2RuleShape[],
   action: string,
   platform: NodeJS.Platform = process.platform
 ): boolean {
-  for (let i = rules.length - 1; i >= 0; i--) {
-    const rule = rules[i]
-    if (wildcardMatch(action, rule.action, platform))
-      return rule.resource === '*' && rule.effect === 'deny'
-  }
-  return false
+  return actionHiddenByRules(rules, action, platform)
 }

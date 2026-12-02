@@ -19,43 +19,44 @@ Exception: `session_state_changed` has no `session_id`/`uuid` (raw emit, not thr
 
 ## 4.1 Quick catalog
 
-| Subtype                    | Gate                                             | Emitter path                     |
-| -------------------------- | ------------------------------------------------ | -------------------------------- |
-| `init`                     | Always (first turn)                              | Main generator                   |
-| `status`                   | Varies per variant                               | Main generator / control channel |
-| `task_notification`        | Always                                           | vT queue                         |
-| `task_started`             | Always                                           | vT queue                         |
-| `task_updated`             | Always                                           | vT queue                         |
-| `task_progress`            | Always                                           | vT queue                         |
-| `compact_boundary`         | On conversation compaction                       | Main generator                   |
-| `api_retry`                | On API error + auto-retry                        | Main generator                   |
-| `queued_command_consumed`  | Retired with patch `queue-control` (§4.10)       | —                                |
-| `hook_started`             | `--include-hook-events`                          | Hook subscriber                  |
-| `hook_progress`            | `--include-hook-events`                          | Hook subscriber                  |
-| `hook_response`            | `--include-hook-events`                          | Hook subscriber                  |
-| `bridge_state`             | `remote_control` active                          | Control channel                  |
-| `session_state_changed`    | `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`        | Direct emit                      |
-| `notification`             | Error conditions                                 | vT queue                         |
-| `memory_recall`            | Memory feature returns results                   | Main generator                   |
-| `plugin_install`           | `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1`              | Main generator                   |
-| `post_turn_summary`        | @internal background summarizer                  | Main generator                   |
-| `model_refusal_fallback`   | On unless `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK` | Main generator (§4.20)           |
-| `model_fallback`           | Fallback model configured + availability error   | Main generator (§4.21)           |
-| `thinking_tokens`          | Thinking deltas during streaming                 | Main generator (§4.22)           |
-| `commands_changed`         | Mid-session slash-command list change            | stream-json module (§4.23)       |
-| `elicitation_complete`     | MCP URL-mode elicitation completes               | stream-json module (§4.24)       |
-| `permission_denied`        | Tool call auto-denied without prompt             | Control channel (§4.25)          |
-| `permission_allowed`       | Not emitted — retired patch `automode-verdict`   | — (§4.25)                        |
-| `mirror_error`             | Transcript-mirror write failure                  | SessionStore mirror (§4.26)      |
-| `dev_intent`               | Resumed transcript shows iOS-app work            | Dev-intent fold (§4.28)          |
-| `session_title_changed`    | Session has / gets a user-set name (2.1.285)     | Title subscription (§4.29)       |
-| `per_turn_effort_changed`  | Server refused per-turn effort (2.1.285)         | Request retry path (§4.30)       |
-| `instruction_size_warning` | Instruction files exceed size limits (2.1.289)   | Main generator (§4.31)           |
-| `permission_check_status`  | Auto-mode permission check past ~4 s (2.1.293)   | SDK event queue (§4.32)          |
-| `peer_message_hold`        | Peer message parked/released/dropped             | Receive policy (15 §15.2.3)      |
-| `late_allow_not_run`       | Cloud worker refused a late Allow (2.1.326)      | Worker print loop (§4.33)        |
-| `shell_cwd`                | Host hook matcher opted in (2.1.330)             | Bash/PowerShell call end (§4.34) |
-| `task_list_statuses`       | Schema only in 2.1.330 (no emitter found)        | — (§4.35)                        |
+| Subtype                    | Gate                                                            | Emitter path                     |
+| -------------------------- | --------------------------------------------------------------- | -------------------------------- |
+| `init`                     | Always (first turn)                                             | Main generator                   |
+| `status`                   | Varies per variant                                              | Main generator / control channel |
+| `task_notification`        | Always                                                          | vT queue                         |
+| `task_started`             | Always                                                          | vT queue                         |
+| `task_updated`             | Always                                                          | vT queue                         |
+| `task_progress`            | Always                                                          | vT queue                         |
+| `compact_boundary`         | On conversation compaction                                      | Main generator                   |
+| `api_retry`                | On API error + auto-retry                                       | Main generator                   |
+| `queued_command_consumed`  | Retired with patch `queue-control` (§4.10)                      | —                                |
+| `hook_started`             | `--include-hook-events`                                         | Hook subscriber                  |
+| `hook_progress`            | `--include-hook-events`                                         | Hook subscriber                  |
+| `hook_response`            | `--include-hook-events`                                         | Hook subscriber                  |
+| `bridge_state`             | `remote_control` active                                         | Control channel                  |
+| `session_state_changed`    | `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`                       | Direct emit                      |
+| `notification`             | Error conditions                                                | vT queue                         |
+| `memory_recall`            | Memory feature returns results                                  | Main generator                   |
+| `plugin_install`           | `CLAUDE_CODE_SYNC_PLUGIN_INSTALL=1`                             | Main generator                   |
+| `post_turn_summary`        | @internal background summarizer                                 | Main generator                   |
+| `model_refusal_fallback`   | On unless `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`                | Main generator (§4.20)           |
+| `model_fallback`           | Fallback model configured + availability error                  | Main generator (§4.21)           |
+| `thinking_tokens`          | Thinking deltas during streaming                                | Main generator (§4.22)           |
+| `commands_changed`         | Mid-session slash-command list change                           | stream-json module (§4.23)       |
+| `elicitation_complete`     | MCP URL-mode elicitation completes                              | stream-json module (§4.24)       |
+| `permission_denied`        | Tool call auto-denied without prompt                            | Control channel (§4.25)          |
+| `permission_allowed`       | Not emitted — retired patch `automode-verdict`                  | — (§4.25)                        |
+| `mirror_error`             | Transcript-mirror write failure                                 | SessionStore mirror (§4.26)      |
+| `dev_intent`               | Resumed transcript shows iOS-app work                           | Dev-intent fold (§4.28)          |
+| `session_title_changed`    | Session has / gets a user-set name (2.1.285)                    | Title subscription (§4.29)       |
+| `per_turn_effort_changed`  | Server refused per-turn effort (2.1.285)                        | Request retry path (§4.30)       |
+| `instruction_size_warning` | Instruction files exceed size limits (2.1.289)                  | Main generator (§4.31)           |
+| `permission_check_status`  | Auto-mode permission check past ~4 s (2.1.293)                  | SDK event queue (§4.32)          |
+| `peer_message_hold`        | Peer message parked/released/dropped                            | Receive policy (15 §15.2.3)      |
+| `late_allow_not_run`       | Cloud worker refused a late Allow (2.1.326)                     | Worker print loop (§4.33)        |
+| `shell_cwd`                | Host hook matcher opted in (2.1.330)                            | Bash/PowerShell call end (§4.34) |
+| `task_list_statuses`       | Schema only in 2.1.330 (no emitter found)                       | — (§4.35)                        |
+| `ui_audio`                 | Plugin clip played; an attached UI client draws Audio (2.1.333) | Audio player (§4.36)             |
 
 Subtypes that exist in the SDK schema union but are **not** emitted on the SDK stdout wire are cataloged in §4.27.
 
@@ -76,6 +77,14 @@ Subtypes that exist in the SDK schema union but are **not** emitted on the SDK s
 - `informational`: `saved_files` and `saved_from` (`@internal`; on the `connector_files` line when a connector saved files on this computer).
 - `peer_message_hold`: `outcome` gains `denied`, and a new `reason` (`rate-limited`, `duplicate`, `hop-loop`, `hop-runaway`, `queue-full`, `unverified`) says which check dropped the message.
 - `turn_handoff_available`: `comparison_fork: true` (cloud workers, 07 §7.3). `ui_invalidate`: `unhooked` (`@internal`).
+
+**2.1.333 additive fields (schema diff against 2.1.330, darwin-arm64 concats, read from the bundle, not probed; none consumed by ClaudeUI):**
+
+- `init` (schema @2991362, 45 to 50 keys; the new ones are all `@internal`): `code_mode` (`true` when Claude Desktop's Code tab runs this turn in Code Mode; absent otherwise), `sandbox_enabled` (`true`, `false` or `"unknown"`: whether this process runs its shell commands in the command sandbox as the frame is built; omitted from the redacted init sent over the Remote Control bridge and by the hosted worker, and absent means no claim, never off), `mcp_servers_denied_by_name` and `mcp_servers_left_out_by_lock` (each `[{name, scope: "user" | "project" | "local"}]`, only in a session Claude Desktop's Code tab started: servers the app's `deniedMcpServers` refuses by name, and servers that managed settings' `strictPluginOnlyCustomization` on MCP keeps from loading) and `written_at` (03 §3.2). `capabilities` can list `host_keeps_route_v1` (only when the spawn env sets `CLAUDE_CODE_HOST_KEEPS_ROUTE`, @2504777), `inline_paste_blocks_tagged_v1` (behind the flag `tengu_virtual_pancake`, @5926875), `mcp_call_soft_error_result_v1` (with `mcp_call_result_not_for_model_v1`, on a local non-redacting transport, @23201141) and `panel_mode_leaves_asks_v1` (@23201884). ClaudeUI keys no capability on any of them.
+- `task_notification`: `waiting_on_agents: true` (`@internal`, sent only as `true`, with `status: "completed"`): the subagent has not ended. It finished a turn and waits for agents it started or resumed, `summary` is not its result, and its owner gets no `<task-notification>` message for this turn. The wait ends at the task's next `task_started` or `<task-notification>`, or at a `task_updated` with `status: "killed"`. None of these comes if Claude Code exits meanwhile (emitters @4260811 and @20589718). ClaudeUI treats this frame as the task's completion, as it did before the field existed.
+- `task_updated.patch.review_warning` (`@internal`): `{kind: "flagged" | "refused" | "unavailable", text}`, auto mode's warning on the finished work of a background subagent's run (`run_id`). It comes alone in its patch (schema @3075029; `text` can quote a model's words about the agent's transcript, so show it as untrusted plain text).
+- `informational`: new tags and a new notice, below (§4.27).
+- New subtype `ui_audio` (§4.36).
 
 ---
 
@@ -1128,15 +1137,18 @@ cli.js builds the permission function from `--permission-prompt-tool`. With `std
 
 Upstream added a machine-readable code beside `decision_reason`. It is set for a few specific reasons and absent otherwise, including for every ordinary classifier verdict:
 
-| Code                                 | When                                                                                                                                   |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `classifier_transcript_too_long`     | the classifier transcript exceeded its context window (`classifier` with `noVerdict`, or `other` / `safetyCheck` with the same reason) |
-| `outside_reads_blocked`              | `permissions.blockReadsOutsideWorkingDirectories` refused a read                                                                       |
-| `memory_paused`                      | memory access blocked by `/pause-memory`                                                                                               |
-| `auto_mode_no_check_in_session`      | (2.1.319, `cli.js@char2955325`) auto mode ran no permission check in this session                                                      |
-| `auto_mode_stop_no_check_in_session` | (2.1.319) auto mode stopped the turn with no check in the session                                                                      |
-| `auto_mode_stop_no_result_for_calls` | (2.1.319) auto mode stopped the turn with no result for the pending calls                                                              |
-| `auto_mode_stop_no_verdict`          | (2.1.319) auto mode stopped the turn after responses with no safety verdict (pairs with `result.stopped_by_permission_check`, 03 §3.7) |
+| Code                                 | When                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `classifier_transcript_too_long`     | the classifier transcript exceeded its context window (`classifier` with `noVerdict`, or `other` / `safetyCheck` with the same reason)           |
+| `outside_reads_blocked`              | `permissions.blockReadsOutsideWorkingDirectories` refused a read                                                                                 |
+| `memory_paused`                      | memory access blocked by `/pause-memory`                                                                                                         |
+| `auto_mode_no_check_in_session`      | (2.1.319, `cli.js@char2955325`) auto mode ran no permission check in this session                                                                |
+| `auto_mode_stop_no_check_in_session` | (2.1.319) auto mode stopped the turn with no check in the session                                                                                |
+| `auto_mode_stop_no_result_for_calls` | (2.1.319) auto mode stopped the turn with no result for the pending calls                                                                        |
+| `auto_mode_stop_no_verdict`          | (2.1.319) auto mode stopped the turn after responses with no safety verdict (pairs with `result.stopped_by_permission_check`, 03 §3.7)           |
+| `plan_ask_no_auto_mode_verdict`      | (2.1.333, `can_use_tool` only) plan mode asks, because the auto-mode check that plan mode started itself gave no verdict on the call (08 §8.3)   |
+| `wide_removal`                       | (2.1.333, `can_use_tool`) a Bash or Monitor command removes the filesystem root, the home folder or a top-level path other than `/tmp` (08 §8.3) |
+| `workflow_first_run`                 | (2.1.333) Claude Desktop's one-time prompt before the first Workflow tool call; the SDK host's own hook sets it (08 §8.3)                        |
 
 For `subcommandResults` it is taken from the subcommands, with `outside_reads_blocked` taking precedence.
 
@@ -1222,6 +1234,18 @@ The SDK schema union (region `~7060000–7100000` in 2.1.170) declares more subt
 If one of these is observed on stdout in a future CLI version, promote it to a numbered section.
 
 `voice_call_talk` (2.1.326) is the transcript (JSONL) form of a `user` message or `queued_command` attachment whose `origin.kind` is `voice-call`. Its shape is `{type:"system", subtype:"voice_call_talk", level:"info", isMeta:true, msgV:1, content, blocks?, fold?, origin}`. `fold` keeps the original attachment's fields so that a reader can rebuild it. The builder is `j()` @3467102 in the 2.1.326 darwin-arm64 concat; the writer `ddr()` is @3466047 and the reader `cdr()`, which turns the row back into its `user` / `attachment` form, is @3466605. It is not a member of the stdout message union. Only a host that sends voice-call messages (Claude Desktop) produces these rows, and ClaudeUI sends none. `session-history.ts` drops `system` rows other than `compact_boundary` and the two fallback subtypes, so a Desktop session's voice talk is simply absent from ClaudeUI's cold load.
+
+### `informational` tags (2.1.333 reading)
+
+`informational` (`{type:"system", subtype:"informational", content, level: "info" | "notice" | "suggestion" | "warning", tag?, tool_use_id?, prevent_continuation?, prompt_submit_outcome?, uuid, session_id}`, builder `mq` @43520890) carries a `tag` in the emitters below (whether each frame reaches an SDK host's stdout depends on the writer in use; not traced for every tag). Tags in the 2.1.333 bundle, against 2.1.330's four (`account_skills_refused_in_sandbox`, `connector_files`, `permission_rule_not_saved`, `settings_not_in_effect`):
+
+- `permission_rule_not_saved` (`level: "warning"`): an "Always allow" rule was applied for the session only. The `content` is one of three texts, `holds_secret` ("The rule looks like it contains a secret, so it isn't saved to settings."), `scan_failed` ("The rule couldn't be checked for secrets, …") or `tracked_by_git` ("Git tracks .claude/settings.local.json, so the rule isn't saved there."), each beginning "Allowed for this session only." (`Lad` @7586448, emitter @15173173). The tag and the same three texts are already in 2.1.330 (@11943425); 2.1.333's emitter `vKi(e, n)` additionally calls an optional second sink `n?.(…)` with the same text, which is the change the 2.1.333 changelog describes ("SDK hosts not being told when some Always allow rules could not be saved").
+- `conversation_not_saved` (new): `level: "warning"`, "Part of this session couldn't be saved because <cause>. <Run /compact | Once that's over, run /compact>. If the session closes first, even on its own, /compact can't save it, and resuming can leave out earlier messages." Written once at the end of a turn when part of the session could not be stored (@44141979; the causes' texts begin @44141000).
+- `prompt_as_file` (new): `level: "notice"`, "Your message was too long to send to Claude in full, so it was saved to a file for Claude to read." (@23532558, emitter `Rg()` @23535316). The prompt-too-long path saved the person's message to a file and sent Claude its path (`{type:"prompt_as_file", promptUuid, path, characters, hasCopiesBehind?}` attachment, @23535061).
+
+2.1.332 also adds a notice for a resumed session whose earlier messages were not loaded: "Earlier messages in this session weren't loaded. Claude won't see them, so repeat anything it still needs." (`AKi` @13888746, a `warning`-level message pushed at resume with `persist: false`). The bundle shows the text and that it is not persisted; whether it reaches stdout as an `informational` frame was not traced.
+
+ClaudeUI drops `informational` frames today (`claude-session.ts`, `system` arm without a case for it), so none of these reaches the UI; the permission and storage warnings are the ones a user would want (a follow-up, not done here).
 
 ---
 
@@ -1409,3 +1433,15 @@ It is sent only to a host that asked for it in `initialize.hooks`: a `PostToolUs
 ```
 
 Per the schema it is sent during turns and after their results whenever a status changes. It sets the tasks it names, a task it leaves out keeps its last status, and a later `TaskUpdate` result that changes a status wins. The schema is `fY` @2877051 in the 2.1.330 darwin-arm64 concat. No emitter was found there, only the stdout filters and the cloud worker's held-result logic, which read it. ClaudeUI does not consume it; unknown subtypes are no-ops.
+
+## 4.36 `ui_audio`
+
+**Added in 2.1.333, `@internal`.** Sound from a plugin's `$.audio.play`, forwarded to an attached UI client that draws `Audio`. Header `CC={type:"system",subtype:"ui_audio"}` @44615730, player class `PC`.
+
+```jsonc
+{ "type": "system", "subtype": "ui_audio", "play_id": "<uuid>", "op": "start", "plugin": "…", "clip_id": "…", "hash": "…", "bytes": 12345, "duration_ms": 900, "loop": false, "gain": 1 }
+{ "type": "system", "subtype": "ui_audio", "play_id": "<uuid>", "op": "piece", "clip_id": "…", "index": 0, "of": 3, "data": "<base64>" }
+{ "type": "system", "subtype": "ui_audio", "play_id": "<uuid>", "op": "stop" }
+```
+
+The clip is a PCM WAV of at most 1 MiB (8, 16, 24 or 32 bits, mono or stereo, 8 to 192 kHz); the client asks for the pieces it does not have (a `ui_render` of component `Theme` with an `instance_id` starting `clip:`) and sends at most four pieces per request. The frame is sent only when `hasViewer()` holds: the session streams rows, and some attached client (`kC()`) declared that it draws `Audio` in its `ui_attach`; otherwise the CLI plays the clip on this computer itself (`fFl`) and writes nothing. ClaudeUI attaches no UI client, so it never receives the frame, and unknown subtypes are no-ops in its parser.
