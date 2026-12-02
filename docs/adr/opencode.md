@@ -132,7 +132,8 @@ tools as `<server>_<tool>`. Dead 1.x keys are dropped.
   on every parent re-apply, on `session.agent.selected` and on the child's own `session.moved`; a child whose location
   is not the root's current one gets the deny-all ruleset instead (changed 2026-12-01: opencode 2.4.2 moves a session's
   children with it, so the host follows each child's own move and re-learns every child's location after a reconnect,
-  rather than keeping the location it first learned); `evaluateChildCall` is the host's backstop; a PATCH that
+  rather than keeping the location it first learned; a child running through the move stays deny-all until its own
+  move lands, so its first step after it most likely has no tools, accepted as fail closed); `evaluateChildCall` is the host's backstop; a PATCH that
   fails twice interrupts the child and refuses its asks (fail closed). The plugin additionally evaluates a child's agent
   rules alone on every call (below), because a deny the agent carves itself cannot be restored by any child ruleset.
   Code in `child-rulesets.ts` is shared by chats and dispatch targets.

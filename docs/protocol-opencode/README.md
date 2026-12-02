@@ -539,7 +539,10 @@ projectID, subpath}`. One feed sees it, because `/api/event` is cross-location.
   it gets its agent's rules again, anywhere else it keeps deny-all and its asks are refused on
   the host side. A child opencode did not move (another workspace, a failed move) stays
   deny-all. A running child is deny-all between the root's re-root and its own move (its next
-  step boundary), so its tool calls in that window are refused: fail closed. The catch-up after
+  step boundary), so its tool calls in that window are refused: fail closed. Accepted residual
+  (owner, 2026-12-01): its first step after the move most likely starts before the re-PATCH that
+  follows its `session.moved` lands, so that step is offered no tools and the child may end its
+  run there (before 2.4.2 it stayed deny-all for the rest of the run; #298). The catch-up after
   a reconnect forgets every child's location and re-reads it.
 - **The move-only wake of a finished child** reopens no run and sends no second notification:
   the mapper reopens a finished child's run (or interrupts a user-stopped child again) only at

@@ -17,7 +17,9 @@
  * root's children with it (same workspace, recursively) and each child announces
  * its own `session.moved`, which `onMoved` follows; a child opencode did not move
  * keeps its true location and stays deny-all. Until a running child's move lands
- * (its next step boundary) it is deny-all too: fail closed.
+ * (its next step boundary) it is deny-all too: fail closed. Accepted residual
+ * (owner, 2026-12-01): its first step after the move most likely starts before the
+ * re-PATCH that `onMoved` sends, so that step is offered no tools.
  *
  * PATCHes are serialized per child and read the parent's rules after every
  * await, so the last one to land is always the newest. A PATCH that fails

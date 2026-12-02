@@ -187,6 +187,8 @@ We currently don't send keep_alive. It's documented here for completeness.
 
 **2.1.330 re-check** (pristine darwin-arm64 concat, read from the bundle, not probed): the branch is @34668945, the allowlist `re=new Set(["CLAUDE_CODE_SESSION_ACCESS_TOKEN","CLAUDE_CODE_OAUTH_TOKEN","CLAUDE_CODE_SESSIONS_OAUTH_TOKEN"])` @34647972 (same three keys) and the `response:{applied:…}` answer @34671312. The branch body is structurally identical to 2.1.326's (only minified names differ), so the behaviour below is unchanged.
 
+**2.1.333 re-check** (pristine darwin-arm64 concat, read from the bundle, not probed): the branch is @43274891 (a second `.type==="update_environment_variables"` test @44955744 is the print loop in `chunk-707wpy3m.js`, which skips the frame with `continue`), the allowlist @43250834 (same three keys) and the `response:{applied:…}` answer @43277256. A token diff of the handler with minified names masked shows no change, so the behaviour below is unchanged.
+
 ### Shape
 
 ```json
