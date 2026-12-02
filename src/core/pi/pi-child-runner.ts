@@ -103,7 +103,9 @@ export function defaultChildEnv(bridge: { url: string; token: string }): NodeJS.
     // No bridged MCP catalog unless the consumer's env asks for it (ADR-096).
     CLAUDEUI_PI_MCP: '',
     // Likewise no Claude skill catalog.
-    CLAUDEUI_PI_SKILLS: ''
+    CLAUDEUI_PI_SKILLS: '',
+    // Goal mode (ADR-123) is a root session's: no `/goal` or `pause_goal` in a child.
+    CLAUDEUI_PI_GOAL: ''
   }
 }
 

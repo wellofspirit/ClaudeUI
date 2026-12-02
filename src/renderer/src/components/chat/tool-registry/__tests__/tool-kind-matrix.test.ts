@@ -113,7 +113,16 @@ const OPENCODE_TOOLS = [
   'invalid'
 ]
 
-const PI_TOOLS = ['find', 'ls', 'exit_plan', 'agent', 'send_message', 'task_stop', 'list_models']
+const PI_TOOLS = [
+  'find',
+  'ls',
+  'exit_plan',
+  'agent',
+  'send_message',
+  'task_stop',
+  'list_models',
+  'pause_goal'
+]
 
 const NOT_OURS = [
   'mcp__github__create_issue',
@@ -303,6 +312,7 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "send_message": - | unknown | unknown | detail | detail
       "task_stop": - | unknown | unknown | note | note
       "list_models": - | unknown | unknown | note | note
+      "pause_goal": - | unknown | unknown | note | note
       "mcp__github__create_issue": mcp | mcp | mcp | mcp | mcp
       "mcp__some-server__tool": mcp | mcp | mcp | mcp | mcp
       "mcp__claude-ui__dispatch_agent": mcp | mcp | mcp | mcp | mcp
@@ -468,6 +478,7 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "send_message": send_message | send_message | send_message
       "task_stop": task_stop | task_stop | task_stop
       "list_models": list_models | list_models | Models
+      "pause_goal": pause_goal | pause_goal | pause_goal
       "mcp__github__create_issue": mcp__github__create_issue | mcp__github__create_issue | mcp__github__create_issue
       "mcp__some-server__tool": mcp__some-server__tool | mcp__some-server__tool | mcp__some-server__tool
       "mcp__claude-ui__dispatch_agent": mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent

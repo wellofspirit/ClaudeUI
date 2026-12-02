@@ -213,14 +213,18 @@ export const PI_AUTO_ALLOW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
   'create_mockup',
   'show_mockup',
   // Read-only: lists the models an `agent` call may name (a deny rule still wins).
-  'list_models'
+  'list_models',
+  // Goal mode (ADR-123): a bridge tool that runs in the extension and only pauses the goal. Not a
+  // hosted tool (no /hosted-tool counterpart, so it is not in PI_HOSTED_TOOL_NAMES and gets no grant).
+  'pause_goal'
 ])
 
 /**
  * EVERY tool registered via `pi.registerTool()` in the bridge extension that
  * executes over `/hosted-tool` (M4a+b, plus ADR-088's `agent`) —
- * PI_AUTO_ALLOW_HOSTED_TOOLS above is a STRICT SUBSET (the three auto-allowed
- * ones; `dispatch_agent` and `agent` get normal gating instead, see
+ * PI_AUTO_ALLOW_HOSTED_TOOLS above is a STRICT SUBSET of it, except for the
+ * bridge-local `pause_goal` (ADR-123), which runs in the extension, never over
+ * `/hosted-tool`, and so needs no grant (`dispatch_agent` and `agent` get normal gating instead, see
  * PI_AUTO_ALLOW_HOSTED_TOOLS' doc comment for why — `agent`'s gate is
  * PiSession's spawn-call rung, ADR-089 Q1). PiSession's
  * gateToolCall wrapper checks THIS superset — not the auto-allow set — to

@@ -63,6 +63,7 @@ import type { HarnessId, HarnessInstallProgress } from '../../../shared/harness-
 import type { VoicePackStatus } from '../../../shared/voice-pack'
 import type { SessionLinksPayload } from '../../../shared/session-links'
 import type { ContextPressureBanner } from '../../../shared/context-pressure'
+import type { GoalState } from '../../../shared/goal'
 import type { ItemStreamDelta, ItemStreamOpen, ItemStreamSeal } from './item-stream'
 
 export interface SyncEventMap {
@@ -260,6 +261,8 @@ export interface SyncEventMap {
   'session:dispatch-result-held': (routingId: string, data: { name: string }) => void
   /** The context-pressure banner of a session (slice 4): a replace; `null` clears it. */
   'session:context-pressure': (routingId: string, banner: ContextPressureBanner | null) => void
+  /** The goal-mode state of a session (ADR-123): a replace; `null` when no goal is set. */
+  'session:goal': (routingId: string, goal: GoalState | null) => void
 
   // -------------------------------------------------------------------------
   // Per-session config

@@ -207,6 +207,11 @@ const SYNC_CHANNEL_SPECS = {
     canonical: true,
     why: 'Context-pressure banner above a session’s composer (slice 4): a replace of one small object, null to clear. Canonical so that an answer on any client clears it on every client and a late joiner reads it from the snapshot; it is carried on PerSessionSnapshot as `contextPressure`.'
   },
+  'session:goal': {
+    cls: 'replicated',
+    canonical: true,
+    why: 'Goal-mode state of a session (ADR-123): a replace of one small object, null when no goal is set. Canonical so every client shows the goal tab and a late joiner reads it from the snapshot; it is carried on PerSessionSnapshot as `goal`.'
+  },
   'session:approval-request': {
     cls: 'replicated',
     canonical: true,

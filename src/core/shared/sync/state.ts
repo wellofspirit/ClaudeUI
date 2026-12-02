@@ -38,6 +38,7 @@ import type {
 } from '../../../shared/remote-protocol'
 import type { SessionLinkInfo } from '../../../shared/session-links'
 import type { ContextPressureBanner } from '../../../shared/context-pressure'
+import type { GoalState } from '../../../shared/goal'
 import { DEFAULT_SANDBOX } from '../../../shared/types/engine-config'
 import type { ClaudeSandboxState } from '../../../shared/types/engine-config'
 import { resolveClaudeCapabilities } from '../../../shared/model-capabilities'
@@ -63,6 +64,8 @@ export interface CanonicalSessionState {
    * so that either answer clears it on every client and a late joiner sees it.
    */
   contextPressure: ContextPressureBanner | null
+  /** Goal-mode state (ADR-123), or null when no goal is set. Conversation state: a clear drops it. */
+  goal: GoalState | null
   taskNotifications: TaskNotification[]
   activeTasks: Record<string, ActiveTask>
   taskProgressMap: Record<string, TaskProgress>
@@ -162,6 +165,7 @@ export function emptySession(routingId: string, cwd = ''): CanonicalSessionState
     queue: [],
     heldCount: 0,
     contextPressure: null,
+    goal: null,
     taskNotifications: [],
     activeTasks: {},
     taskProgressMap: {},

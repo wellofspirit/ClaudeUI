@@ -14,6 +14,8 @@
 import type { ChatMessage } from '../../shared/types'
 import type { PiImageContent, PiTextContent } from './pi-protocol'
 import { piAgentDeliveryDetails } from './pi-delivery'
+import { GOAL_ENTRY_TYPE, parseGoalMessageDetails } from './pi-goal'
+import { GOAL_SET_NOTE_TITLE, goalCheckNoteTitle } from '../../shared/goal'
 import {
   AGENT_NOTE_FRAGMENT_LABEL,
   agentNoteMessage,
@@ -51,8 +53,33 @@ export function piCustomMessageText(content: PiCustomMessageInput['content']): s
     .join('\n')
 }
 
-/** A `display: true` custom message with text → its system row; anything else → null. */
+/**
+ * The goal loop's hidden traffic (ADR-123): a `claudeui-goal` custom message becomes a compact
+ * goal row whatever its `display` flag. Ids derive from pi's own, so a live replay and a cold load
+ * agree: a check keeps its entry id, a kickoff has none live and is keyed by the goal's `setAt`.
+ */
+function piGoalNote(input: PiCustomMessageInput): ChatMessage | null {
+  const d = parseGoalMessageDetails(input.details)
+  if (!d) return null
+  return {
+    id: d.kind === 'kickoff' ? `goal-set-${d.setAt}` : input.id,
+    role: 'system',
+    content: [
+      d.kind === 'kickoff'
+        ? { type: 'context_note', title: GOAL_SET_NOTE_TITLE, fragments: [{ text: d.objective }] }
+        : {
+            type: 'context_note',
+            title: goalCheckNoteTitle(d.check),
+            fragments: [{ text: d.reason }]
+          }
+    ],
+    timestamp: input.timestamp
+  }
+}
+
+/** A `display: true` custom message with text (or a goal message) → its system row; anything else → null. */
 export function piCustomMessageToChat(input: PiCustomMessageInput): ChatMessage | null {
+  if (input.customType === GOAL_ENTRY_TYPE) return piGoalNote(input)
   // Not-displayed (or a missing flag) stays hidden, as history always did.
   if (!input.display) return null
   const text = piCustomMessageText(input.content)

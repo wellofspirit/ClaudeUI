@@ -26,7 +26,8 @@ import type {
   PiToolExecutionPartialResult,
   PiUsage
 } from './pi-protocol'
-import { piCustomMessageToChat } from './pi-custom-message'
+import { piCustomMessageToChat, type PiCustomMessageInput } from './pi-custom-message'
+import { GOAL_ENTRY_TYPE, parseGoalMessageDetails } from './pi-goal'
 import { piAgentDeliveryDetails } from './pi-delivery'
 import { isPiAuthStatus, piErrorStatusCode } from './pi-error-status'
 import { piAssistantBlock, piToolResultBlock } from './pi-blocks'
@@ -473,6 +474,11 @@ export function mapPiEvent(ev: PiEvent, state: PiMapperState): PiMapperOutput[] 
         // deliveries are recognised by customType + details, never by text;
         // their `agent_delivery` is what confirms a delivery (the RPC ack of
         // the /cui-deliver prompt does not, P-S4).
+        // A goal check row comes from its `entry_appended` (keyed by the entry id): ignore a
+        // message echo of it so the row cannot appear twice.
+        const goalDetails =
+          msg.customType === GOAL_ENTRY_TYPE ? parseGoalMessageDetails(msg.details) : null
+        if (goalDetails?.kind === 'check') return [{ kind: 'ignore' }]
         const message = piCustomMessageToChat({
           id: uuid(),
           customType: msg.customType,
@@ -589,8 +595,10 @@ export function mapPiEvent(ev: PiEvent, state: PiMapperState): PiMapperOutput[] 
 
     // pi 1.5.1 persists each successful prompt-cache warm as a UsageEntry and
     // emits it here, even between runs. Other entry types stay ignored.
-    case 'entry_appended':
-      return mapUsageEntry((ev as { entry?: unknown }).entry, state.sessionId)
+    case 'entry_appended': {
+      const entry = (ev as { entry?: unknown }).entry
+      return mapGoalEntry(entry) ?? mapUsageEntry(entry, state.sessionId)
+    }
 
     // agent_end, turn_start/turn_end, tool_execution_start/end
     // (start carries nothing new — the arguments are already in the
@@ -611,6 +619,29 @@ function piUsageTokens(usage: PiUsage): PiUsageTokens {
     cacheWrite: usage.cacheWrite,
     ...(usage.reasoning != null ? { reasoning: usage.reasoning } : {})
   }
+}
+
+/**
+ * A goal continuation (`agent_before_settle` draft) reaches the RPC client only as an
+ * `entry_appended` event, never as a message (ADR-123): its row is built here, keyed by the
+ * entry id so the cold load of the same entry agrees. Anything else → null.
+ */
+function mapGoalEntry(entry: unknown): PiMapperOutput[] | null {
+  const e = entry as
+    | { type?: unknown; id?: unknown; customType?: unknown; content?: unknown; details?: unknown }
+    | null
+    | undefined
+  if (!e || e.type !== 'custom_message' || e.customType !== GOAL_ENTRY_TYPE) return null
+  if (typeof e.id !== 'string') return [{ kind: 'ignore' }]
+  const message = piCustomMessageToChat({
+    id: e.id,
+    customType: e.customType,
+    content: e.content as PiCustomMessageInput['content'],
+    display: false,
+    details: e.details,
+    timestamp: Date.now()
+  })
+  return message ? [{ kind: 'message', message }] : [{ kind: 'ignore' }]
 }
 
 /** A `{type:'usage'}` session entry → its ledger output; anything else, or a malformed one, → ignore. */

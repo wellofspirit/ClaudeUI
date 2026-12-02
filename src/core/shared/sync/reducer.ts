@@ -50,6 +50,7 @@ import type { ClaudeSandboxState } from '../../../shared/types/engine-config'
 import type { FoldedChannel } from './channels'
 import type { EmitArgs, WireArgs } from './events'
 import { parseContextPressureBanner } from '../../../shared/context-pressure'
+import { parseGoalState } from '../../../shared/goal'
 import { engineMeta } from '../../../shared/engine-meta'
 import { emptySession, type CanonicalSessionState, type CanonicalState } from './state'
 
@@ -1287,6 +1288,16 @@ const FOLDS: FoldHandlers = {
     const data = event.args[1]
     if (!routingId || typeof data?.count !== 'number' || !state.sessions[routingId]) return state
     return withSession(state, routingId, () => ({ heldCount: Math.max(0, data.count!) }))
+  },
+
+  'session:goal': (state, event) => {
+    const routingId = routingIdOf(event)
+    if (!routingId || !state.sessions[routingId]) return state
+    const data = event.args[1]
+    // null clears; anything else must be a well-formed goal, or the event is ignored.
+    const goal = data === null ? null : parseGoalState(data)
+    if (data !== null && goal === null) return state
+    return withSession(state, routingId, () => ({ goal }))
   },
 
   // -----------------------------------------------------------------------

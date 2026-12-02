@@ -988,3 +988,72 @@ describe('PiBridgeHost — POST /skills (shared Claude skill catalog)', () => {
     expect(await (await fetch(`${url}/mcp-servers`, init)).json()).toEqual({ servers: {} })
   })
 })
+
+describe('PiBridgeHost — POST /goal/* (goal mode, ADR-123)', () => {
+  let host: PiBridgeHost | null = null
+  afterEach(() => {
+    host?.dispose()
+    host = null
+  })
+
+  const post = (
+    url: string,
+    token: string | null,
+    route: string,
+    body: string
+  ): Promise<Response> =>
+    fetch(`${url}/goal/${route}`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        'content-type': 'application/json'
+      },
+      body
+    })
+
+  it.each(['command', 'settle', 'verdict', 'pause', 'restore'])(
+    'hands /goal/%s to the goal handler with its parsed body and answers its result',
+    async (route) => {
+      const seen: Array<[string, Record<string, unknown>]> = []
+      host = new PiBridgeHost(async () => ({ behavior: 'allow' }), undefined, {
+        goal: async (r, body) => {
+          seen.push([r, body])
+          return { echoed: r }
+        }
+      })
+      const { url, token } = await host.start()
+      const res = await post(url, token, route, JSON.stringify({ args: 'x' }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ echoed: route })
+      expect(seen).toEqual([[route, { args: 'x' }]])
+    }
+  )
+
+  it('needs the bearer token, a JSON object body, and a handler that does not throw', async () => {
+    let fail = false
+    host = new PiBridgeHost(async () => ({ behavior: 'allow' }), undefined, {
+      goal: () => {
+        if (fail) throw new Error('boom')
+        return {}
+      }
+    })
+    const { url, token } = await host.start()
+    expect((await post(url, null, 'settle', '{}')).status).toBe(401)
+    expect((await post(url, 'wrong', 'settle', '{}')).status).toBe(401)
+    expect((await post(url, token, 'settle', 'not json')).status).toBe(400)
+    expect((await post(url, token, 'settle', '[1]')).status).toBe(400)
+    expect((await post(url, token, 'settle', '')).status).toBe(200)
+    fail = true
+    expect((await post(url, token, 'settle', '{}')).status).toBe(500)
+    expect(
+      (await fetch(`${url}/goal/settle`, { headers: { authorization: `Bearer ${token}` } })).status
+    ).toBe(404)
+    expect((await post(url, token, 'unknown', '{}')).status).toBe(404)
+  })
+
+  it('without a goal handler the routes are 404 (the extension then fails open)', async () => {
+    host = new PiBridgeHost(async () => ({ behavior: 'allow' }))
+    const { url, token } = await host.start()
+    expect((await post(url, token, 'settle', '{}')).status).toBe(404)
+  })
+})

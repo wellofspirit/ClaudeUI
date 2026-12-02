@@ -248,7 +248,9 @@ export function buildPiSubagentChildEnv(
     // The parent's Claude skill catalog (shared catalog), served by the child's own bridge host.
     CLAUDEUI_PI_SKILLS: '1',
     // The parent's MCP catalog (ADR-096), served by the child's own bridge host.
-    CLAUDEUI_PI_MCP: '1'
+    CLAUDEUI_PI_MCP: '1',
+    // Goal mode (ADR-123) is the root session's: no `/goal` or `pause_goal` in a subagent.
+    CLAUDEUI_PI_GOAL: ''
   }
 }
 

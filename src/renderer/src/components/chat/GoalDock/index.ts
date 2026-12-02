@@ -1,0 +1,1 @@
+export { GoalDock } from './GoalDock'

@@ -1057,6 +1057,7 @@ import type { ClaudeSandboxState } from './types/engine-config'
 import type { StreamEventFrame } from '../core/shared/sync/stream'
 import type { SessionLinkInfo } from './session-links'
 import type { ContextPressureBanner } from './context-pressure'
+import type { GoalState } from './goal'
 import type { ItemStreamFrame, ItemStreams } from '../core/shared/sync/item-stream'
 
 export type WsClientMessage =
@@ -1153,6 +1154,8 @@ export interface PerSessionSnapshot {
   /** The context-pressure banner above this session's composer (slice 4); `null` when none,
    *  and absent from an older server. */
   contextPressure?: ContextPressureBanner | null
+  /** The goal-mode state (ADR-123); `null` when no goal is set, absent from an older server. */
+  goal?: GoalState | null
   taskNotifications: TaskNotification[]
   /** Started-but-not-finished tasks (task_started with no task_notification
    *  yet) — without this a remote client that connects or resyncs mid-task

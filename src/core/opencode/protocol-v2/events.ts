@@ -19,7 +19,7 @@
  * location}.ts` and `packages/protocol/src/groups/event.ts`.
  *
  * Only what ClaudeUI maps (spike §5 table) is listed. Anything else on the
- * feed (worktree.*, config.updated, rpc.*, …) fails `isOpencodeEvent` and is
+ * feed (worktree.*, config.updated, other rpc.*, …) fails `isOpencodeEvent` and is
  * the consumer's to ignore. Reviewed at 2.3.0 and left uncurated on purpose:
  * `session.step.first-token` (durable, a step's first-token time only),
  * `session.usage.recorded` (durable; `source` now also `generate` — the
@@ -295,6 +295,24 @@ export interface EphemeralEventData {
   'command.updated': EmptyData
   'skill.updated': EmptyData
   'plugin.updated': EmptyData
+  /**
+   * The native goal plugin (`packages/core/src/plugin/goal.ts`, state in
+   * `packages/schema/src/goal.ts`): `goal` is null once cleared. The only `rpc.*` event curated;
+   * ephemeral, so a reader re-fetches `opencode.goal/get` after every (re)connect.
+   */
+  'rpc.opencode.goal.changed': Session & { readonly goal: OpencodeGoalState | null }
+}
+
+/** `packages/schema/src/goal.ts` State (the fields ClaudeUI reads). */
+export interface OpencodeGoalState {
+  readonly id: string
+  readonly objective: string
+  readonly status: 'active' | 'paused' | 'complete'
+  readonly reason?: string
+  readonly rounds: number
+  readonly maxRounds: number
+  readonly stalls?: number
+  readonly updatedAt: number
 }
 
 /**
@@ -382,7 +400,8 @@ export const EVENT_DURABILITY: { readonly [Type in OpencodeEventType]: 'durable'
   'agent.updated': 'ephemeral',
   'command.updated': 'ephemeral',
   'skill.updated': 'ephemeral',
-  'plugin.updated': 'ephemeral'
+  'plugin.updated': 'ephemeral',
+  'rpc.opencode.goal.changed': 'ephemeral'
 }
 
 /** The catalog events a long-lived client refreshes on (see `EphemeralEventData`). */

@@ -23,6 +23,7 @@ import {
 import { cwdToProjectKey } from '../../../shared/project-key'
 import { liveProjectMembers, projectScope } from '../../../shared/worktree-fold'
 import type { ContextPressureBanner } from '../../../shared/context-pressure'
+import type { GoalState } from '../../../shared/goal'
 import {
   anthropicAuthState,
   chatgptAuthFromRegistry,
@@ -998,6 +999,10 @@ export interface PerSessionState {
   /** The context-pressure banner above this session's composer (slice 4), replicated
    *  from main — `null` when there is none. */
   contextPressure: ContextPressureBanner | null
+  /** Goal-mode state (ADR-123), replicated from main — `null` when no goal is set. */
+  goal: GoalState | null
+  /** View-only: the `setAt` of the goal whose tab the user dismissed. Not synced, not sealed. */
+  goalDismissedFor: number | null
   draftText: string
   /** Per-session unsent attachments (mirrors draftText). Scoped so a file added
    *  in session A can never be sent from B, and is restored on return to A. */
@@ -1102,6 +1107,8 @@ export const EMPTY_SESSION_STATE: PerSessionState = {
   queuedItems: [],
   heldCount: 0,
   contextPressure: null,
+  goal: null,
+  goalDismissedFor: null,
   draftText: '',
   draftAttachments: [],
   selectedModel: 'default',

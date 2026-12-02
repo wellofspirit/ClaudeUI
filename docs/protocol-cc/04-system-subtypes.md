@@ -1213,23 +1213,23 @@ Emitted when `SessionStore.append()` rejects or times out for a transcript-mirro
 
 The SDK schema union (region `~7060000–7100000` in 2.1.170) declares more subtypes than the wire emits. The main generator's `case "system"` forwards exactly four internal system messages — `compact_boundary`, `api_error`→`api_retry`, `model_refusal_fallback`, `model_fallback` — and the emitter switch explicitly `break`s (drops) others, e.g. `api_metrics`. The subtypes below are mapped from internal `SystemMessage`s for the **transcript-mirror channel** (desktop LocalSessionManager / SessionStore), so they can appear in session JSONL transcripts but should not be expected on stdout in SDK mode:
 
-| Subtype                | Internal meaning                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| `task_summary`         | Mid-turn progress line from the debounced classifier; `detail` null on idle clear          |
-| `informational`        | Generic loop text banner (`level`: info/notice/suggestion/warning; `prevent_continuation`) |
-| `permission_retry`     | Tool execution retried after permission-mode change allowed denied commands                |
-| `stop_hook_summary`    | Stop/SubagentStop hook execution summary at turn end                                       |
-| `memory_saved`         | Memory subsystem wrote `written_paths`                                                     |
-| `agents_killed`        | Background agents terminated (e.g. on interrupt)                                           |
-| `away_summary`         | Summary of what happened while the user was away                                           |
-| `thinking`             | Rendered thinking text (not the token estimate — that's §4.22)                             |
-| `file_snapshot`        | Snapshot of session files (plan, todo) captured for rewind                                 |
-| `scheduled_task_fire`  | Scheduled (cron) task fired                                                                |
-| `api_metrics`          | Per-turn TTFT + output-tokens/sec line (distinct from top-level `api_metrics` message)     |
-| `local_command_output` | Output from a local slash command (e.g. `/usage`)                                          |
-| `files_persisted`      | Attachment-file persistence results                                                        |
-| `session_metadata`     | 2.1.285: `metadata.artifacts` from the same `notifyMetadataChanged` path as `task_summary` |
-| `voice_call_talk`      | 2.1.326: a voice-call message's **stored transcript row** (see below)                      |
+| Subtype                | Internal meaning                                                                                                                                                                                                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `task_summary`         | Mid-turn progress line from the debounced classifier; `detail` null on idle clear                                                                                                                                                                                              |
+| `informational`        | Generic loop text banner (`level`: info/notice/suggestion/warning; `prevent_continuation`). **Also emitted on stdout** (print mapper near line 17565: `{type:"system",subtype:"informational",content,level,session_id}`, no uuid); `/goal` pause notices ride it (16-goal.md) |
+| `permission_retry`     | Tool execution retried after permission-mode change allowed denied commands                                                                                                                                                                                                    |
+| `stop_hook_summary`    | Stop/SubagentStop hook execution summary at turn end                                                                                                                                                                                                                           |
+| `memory_saved`         | Memory subsystem wrote `written_paths`                                                                                                                                                                                                                                         |
+| `agents_killed`        | Background agents terminated (e.g. on interrupt)                                                                                                                                                                                                                               |
+| `away_summary`         | Summary of what happened while the user was away                                                                                                                                                                                                                               |
+| `thinking`             | Rendered thinking text (not the token estimate — that's §4.22)                                                                                                                                                                                                                 |
+| `file_snapshot`        | Snapshot of session files (plan, todo) captured for rewind                                                                                                                                                                                                                     |
+| `scheduled_task_fire`  | Scheduled (cron) task fired                                                                                                                                                                                                                                                    |
+| `api_metrics`          | Per-turn TTFT + output-tokens/sec line (distinct from top-level `api_metrics` message)                                                                                                                                                                                         |
+| `local_command_output` | Output from a local slash command (e.g. `/usage`)                                                                                                                                                                                                                              |
+| `files_persisted`      | Attachment-file persistence results                                                                                                                                                                                                                                            |
+| `session_metadata`     | 2.1.285: `metadata.artifacts` from the same `notifyMetadataChanged` path as `task_summary`                                                                                                                                                                                     |
+| `voice_call_talk`      | 2.1.326: a voice-call message's **stored transcript row** (see below)                                                                                                                                                                                                          |
 
 If one of these is observed on stdout in a future CLI version, promote it to a numbered section.
 

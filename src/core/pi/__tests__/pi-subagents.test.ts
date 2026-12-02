@@ -322,7 +322,9 @@ describe('buildPiSubagentChildEnv', () => {
       // ADR-096: the parent's MCP catalog, served by the child's own bridge host.
       CLAUDEUI_PI_MCP: '1',
       // The parent's Claude skill catalog, likewise.
-      CLAUDEUI_PI_SKILLS: '1'
+      CLAUDEUI_PI_SKILLS: '1',
+      // ADR-123: goal mode is the root session's.
+      CLAUDEUI_PI_GOAL: ''
     })
     const cannot = buildPiSubagentChildEnv(
       { url: 'u', token: 't' },

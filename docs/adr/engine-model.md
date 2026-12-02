@@ -193,6 +193,36 @@ aborted the turn: a per-agent Stop, `task_stop`, the interrupt cascade, a dispat
 output still settles the turn but is not streamed as a row; `draining` is cleared by the next `sendTurn`, so a
 resumed run is unaffected. opencode: a child's outcome is the subagent call's own terminal notification, not a banner (ADR-111 §3, opencode.md).
 
+## Goal mode: one goal state, each engine's own loop, pi's judge in the bridge (ADR-123)
+
+`/goal <condition>` keeps a session working until an independent judge says the condition holds. Every engine reports
+one engine-neutral `GoalState` (`src/shared/goal.ts`), synced per session as `session:goal`; the composer's goal tab
+renders it and branches only on its `actions`, never on the engine.
+
+- **Claude** runs its own `/goal` (a session Stop hook judged by cli.js). Its goal state never reaches stdout in a
+  headless session, so ClaudeUI derives it without patching cli.js: the `Goal set:` local-command frame, one
+  `Stop hook feedback:` synthetic user frame per not-met check, the `system/informational` "Goal paused" notices,
+  and, when a turn ends, the last `goal_status` attachment in the session transcript (met, failed, iterations,
+  duration, tokens). cli.js's limit stands: 8 consecutive not-met checks in one turn pause the goal
+  (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` is not changed, because it applies to every Stop hook, not only goals).
+- **pi** has no goal mode, so the ClaudeUI bridge adds one that mirrors Claude's: the `goal` command, a `pause_goal`
+  tool and an `agent_before_settle` handler. The judge is the session's own model, called by the bridge through
+  `ctx.modelRegistry` with its own judge system prompt and the transcript passed as data, no tools. The judge
+  is independent of the agent, even though this means the agent's prompt cache isn't reused. The verdicts are met, not
+  met (the reason goes back to the agent as a hidden message and the run continues) and impossible. There's the same
+  limit of 8 consecutive not-met checks per user message, a 30-second judge timeout, and one retry on an error before the
+  goal pauses. The host owns the state machine, the prompts and the verdict parsing; the bridge runs the model call
+  and writes `claudeui-goal` custom entries, from which a resumed session restores its goal.
+- **opencode** runs its built-in goal plugin unchanged (its own caps: 50 rounds, 3 stalls, a 30-minute wait). ClaudeUI
+  reads it through the `opencode.goal` RPC and its `changed` event.
+
+The tab's actions reuse existing paths, with no new command or capability. Stop interrupts a running turn and sends
+`/goal clear`, and Pause and Resume send `/goal pause` and `/goal resume` where the engine has them. Dismissing a
+finished goal is view-only. The judge's spend is recorded like the auto-mode judge's (`origin: 'judge'`).
+
+Rejected: judging pi in place on the agent's own request prefix to reuse its cache. That would make the agent grade
+its own work under its own system prompt.
+
 ## Retired
 
 - ADR-016 — Provider abstraction: ISession / BaseSession / ProviderRegistry — superseded by ADR-018; the seam lives on as `EngineRegistry`.

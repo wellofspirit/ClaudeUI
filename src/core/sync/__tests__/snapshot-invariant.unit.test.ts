@@ -170,6 +170,11 @@ const EXTRA_EVENTS: PoolEvent[] = [
   ['session:held-changed', 'rid', { count: 2 }],
   ['session:context-pressure', 'rid', { kind: 'ask', percent: 90 }],
   ['session:context-pressure', 'rid', null],
+  [
+    'session:goal',
+    'rid',
+    { objective: 'ship it', status: 'active', checks: 1, setAt: 1000, actions: ['stop'] }
+  ],
   ['session:auth-required', 'rid', { providerId: 'anthropic', message: 'expired' }],
   ['provider:auth-resolved', { providerId: 'anthropic' }],
   ['session:directories-changed', [{ path: '/repo', sessions: [] }]],

@@ -378,6 +378,7 @@ function freshClient(): Record<string, ReturnType<typeof vi.fn>> {
       delivery: body.delivery
     })),
     runCommand: vi.fn(async () => {}),
+    rpc: vi.fn(async (): Promise<unknown> => null),
     cancelInbox: vi.fn(async () => {}),
     setInboxDelivery: vi.fn(async () => {}),
     listInbox: vi.fn(async () => []),
@@ -1008,6 +1009,39 @@ describe('dispatch', () => {
     expect(after).not.toContain('session:queue-changed')
   })
 
+  it('goal synthetic items become compact rows: a kickoff, then numbered checks per goal (D9)', async () => {
+    session = makeSession()
+    await startTurn()
+    const goalSyn = (id: string, payload: Record<string, unknown>): ReturnType<typeof event> =>
+      event('session.inbox.enqueued', {
+        sessionID: SID,
+        inboxID: id,
+        item: { type: 'synthetic', payload, delivery: 'steer' }
+      })
+    const meta = { source: 'goal', goalID: 'g1' }
+    h.feed.push(
+      goalSyn('msg_k', { text: 'long kickoff', description: 'Goal: ship it', metadata: meta }),
+      goalSyn('msg_c1', { text: 'Not yet: tests fail', metadata: meta }),
+      goalSyn('msg_c1', { text: 'Not yet: tests fail', metadata: meta }),
+      goalSyn('msg_c2', { text: 'Not yet: lint fails', metadata: meta }),
+      goalSyn('msg_other', { text: 'plain reminder', metadata: { source: 'plan' } })
+    )
+    await flush()
+    const rows = payloads('session:message').filter((m) => String(m.id).startsWith('msg_'))
+    expect(rows.map((m) => m.id)).toEqual(['msg_k', 'msg_c1', 'msg_c2'])
+    expect(rows.map((m) => (m.content as Array<{ title: string }>)[0].title)).toEqual([
+      'Goal set',
+      'Goal round 1',
+      'Goal round 2'
+    ])
+    expect((rows[0].content as Array<{ fragments: unknown }>)[0].fragments).toEqual([
+      { text: 'ship it' }
+    ])
+    expect((rows[2].content as Array<{ fragments: unknown }>)[0].fragments).toEqual([
+      { text: 'Not yet: lint fails' }
+    ])
+  })
+
   it('a user prompt another client posted is painted; ours never twice', async () => {
     session = makeSession()
     await startTurn('mine')
@@ -1030,6 +1064,169 @@ describe('dispatch', () => {
     const ids = payloads('session:message').map((m) => m.id)
     expect(ids).not.toContain(ourId)
     expect(ids).toContain('msg_foreign')
+  })
+})
+
+// ─── Goal (ADR-123) ─────────────────────────────────────────────────────────
+
+describe('opencode goal state', () => {
+  const wire = (extra: Record<string, unknown> = {}) => ({
+    id: 'goal_1',
+    objective: 'ship it',
+    status: 'active',
+    rounds: 2,
+    maxRounds: 50,
+    boot: 'b',
+    updatedAt: 5_000,
+    ...extra
+  })
+  const goals = () => payloads('session:goal')
+  const changed = (goal: unknown, sessionID = SID) =>
+    event('rpc.opencode.goal.changed', { sessionID, goal })
+
+  it('reads the goal on the feed connect and maps it', async () => {
+    h.client.rpc.mockResolvedValue(wire({ reason: 'tests missing' }))
+    session = makeSession()
+    await startTurn()
+    expect(h.client.rpc).toHaveBeenCalledWith('opencode.goal', 'get', { sessionID: SID })
+    expect(sent.filter(([c]) => c === 'session:goal').map(([, , d]) => d)).toEqual([
+      {
+        objective: 'ship it',
+        status: 'active',
+        checks: 2,
+        maxChecks: 50,
+        reason: 'tests missing',
+        setAt: 5_000,
+        actions: ['stop', 'pause']
+      }
+    ])
+  })
+
+  it('emits nothing for a session with no goal', async () => {
+    session = makeSession()
+    await startTurn()
+    expect(goals()).toEqual([])
+  })
+
+  it('follows changed events: paused, then complete (met, endedAt), keeping setAt; null clears', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(
+      changed(wire()),
+      changed(wire({ status: 'paused', reason: 'Paused by the user', updatedAt: 6_000 })),
+      changed(wire({ status: 'complete', reason: 'done', updatedAt: 7_000 })),
+      changed(null)
+    )
+    await flush()
+    expect(goals().map((g) => (g ? [g.status, g.setAt, g.endedAt, g.actions] : null))).toEqual([
+      ['active', 5_000, undefined, ['stop', 'pause']],
+      ['paused', 5_000, undefined, ['stop', 'resume']],
+      ['met', 5_000, 7_000, []],
+      null
+    ])
+  })
+
+  it('a new goal id is a new goal (new setAt); an unchanged state is not re-emitted', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(changed(wire()), changed(wire()), changed(wire({ id: 'goal_2', updatedAt: 9_000 })))
+    await flush()
+    expect(goals().map((g) => g?.setAt)).toEqual([5_000, 9_000])
+  })
+
+  it("ignores another session's event", async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(changed(wire(), 'ses_child'))
+    await flush()
+    expect(goals()).toEqual([])
+  })
+
+  it('re-reads the goal after a feed reconnect (the event is ephemeral)', async () => {
+    session = makeSession()
+    await startTurn()
+    h.client.rpc.mockResolvedValue(wire({ status: 'complete', updatedAt: 8_000 }))
+    h.feed.push(connected(true))
+    await flush()
+    expect(h.client.rpc).toHaveBeenCalledTimes(2)
+    expect(goals().map((g) => g?.status)).toEqual(['met'])
+  })
+
+  it('a failing read leaves the session working', async () => {
+    h.client.rpc.mockRejectedValue(new Error('no such rpc'))
+    session = makeSession()
+    await startTurn()
+    expect(goals()).toEqual([])
+    expect(h.client.prompt).toHaveBeenCalled()
+  })
+
+  describe('the /goal command', () => {
+    const refusal = (message: string) =>
+      new OpencodeApiError('session.command', 500, {
+        _tag: 'CommandExecutionError',
+        command: 'goal',
+        message
+      })
+    const notes = () => payloads('session:message').filter((m) => m.role === 'system')
+    const foreignRow = () =>
+      h.feed.push(
+        event('session.inbox.enqueued', {
+          sessionID: SID,
+          inboxID: 'msg_foreign',
+          item: { type: 'user', payload: { text: 'from the TUI' }, delivery: 'steer' }
+        }),
+        event('session.inbox.delivered', { sessionID: SID, inboxID: 'msg_foreign' })
+      )
+
+    beforeEach(() => {
+      h.client.commands.mockResolvedValue([
+        { name: 'review', description: 'Review' },
+        { name: 'goal', description: 'Goal' }
+      ])
+    })
+
+    it('a refusal shows its message as a note and posts no prompt; the session ends idle', async () => {
+      h.client.runCommand.mockRejectedValue(refusal('No active goal to pause.'))
+      session = makeSession()
+      await startTurn('/goal pause')
+      expect(h.client.prompt).not.toHaveBeenCalled()
+      expect(notes().at(-1)?.content).toEqual([
+        { type: 'context_note', title: '/goal', fragments: [{ text: 'No active goal to pause.' }] }
+      ])
+      expect(session.willQueue).toBe(false)
+    })
+
+    it('other command failures still fall back to the typed text as a prompt', async () => {
+      h.client.runCommand.mockRejectedValue(
+        new OpencodeApiError('session.command', 404, {
+          _tag: 'CommandNotFoundError',
+          command: 'goal'
+        })
+      )
+      session = makeSession()
+      await startTurn('/goal pause')
+      expect(h.client.prompt.mock.calls[0][1].text).toBe('/goal pause')
+    })
+
+    it('a /goal leaves no pending echo, so a later foreign user row is painted', async () => {
+      session = makeSession()
+      await startTurn('/goal pause')
+      expect(h.client.runCommand).toHaveBeenCalledWith(
+        SID,
+        expect.objectContaining({ name: 'goal', text: 'pause' })
+      )
+      foreignRow()
+      await flush()
+      expect(payloads('session:message').map((m) => m.id)).toContain('msg_foreign')
+    })
+
+    it('another command still swallows its own expansion row', async () => {
+      session = makeSession()
+      await startTurn('/review the diff')
+      foreignRow()
+      await flush()
+      expect(payloads('session:message').map((m) => m.id)).not.toContain('msg_foreign')
+    })
   })
 })
 

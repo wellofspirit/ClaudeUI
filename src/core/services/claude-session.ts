@@ -47,6 +47,22 @@ import { agentNoteMessage, peerRowParts, sessionMessageNote } from './agent-note
 import { BoundedSet } from './bounded-set'
 import { findPeerRow, type PeerRow } from './claude-peer-row'
 import {
+  stopHookFeedbackText,
+  applyGoalCommand,
+  applyGoalInformational,
+  applyGoalStatusRow,
+  applyStopHookFeedback,
+  applyUserSend,
+  goalCheckNote,
+  goalFeedbackReason,
+  goalCommandText,
+  goalFromStatusRow,
+  RESUME_GOAL_TAIL,
+  readLastGoalStatus,
+  type GoalChange
+} from './claude-goal'
+import type { GoalState } from '../../shared/goal'
+import {
   buildCrossSessionEnvelope,
   envelopeName,
   sanitizeWrapperKey,
@@ -519,6 +535,8 @@ export class ClaudeSession extends BaseSession {
   private lastContextLength = 0
   /** Epoch ms when the currently in-flight turn started; null while idle. */
   private turnStartedAtMs: number | null = null
+  /** The `/goal` state derived from frames and the transcript (claude-goal.ts); null = none. */
+  private goal: GoalState | null = null
   /** The spawn-time seed of the accumulators from the resume transcript; null once settled. */
   private resumeSeed: Promise<void> | null = null
 
@@ -604,6 +622,16 @@ export class ClaudeSession extends BaseSession {
         if (this.resumeSeed === seed) this.resumeSeed = null
       })
       this.resumeSeed = seed
+    }
+
+    // A resumed conversation's goal (cli.js restores an active one) is the last goal_status row.
+    if (this.resumeSessionId && !this.forkSession) {
+      const resumed = this.resumeSessionId
+      void readLastGoalStatus(this.transcriptPathFor(resumed), RESUME_GOAL_TAIL).then((row) => {
+        if (this.disposed || this.goal) return
+        const goal = goalFromStatusRow(row)
+        if (goal) this.setGoal(goal)
+      })
     }
 
     // The agents this conversation already spawned (ADR-073 §5). Forks too,
@@ -721,6 +749,8 @@ export class ClaudeSession extends BaseSession {
     // A fresh run reactivates a session a prior cancel() retired — re-enable the
     // finally's status emit / idle-timer re-arm (see the `cancelled` field doc).
     this.cancelled = false
+
+    if (prompt !== null && !nonUser) this.applyGoal(applyUserSend(this.goal))
 
     // null prompt = spawn-only mode (for voice server, etc.)
     // Just ensure the SDK process is running without sending a message.
@@ -1389,6 +1419,39 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
   // branch stays small and focused on a single wire event.
   // ---------------------------------------------------------------------------
 
+  private setGoal(next: GoalState | null): void {
+    if (JSON.stringify(next) === JSON.stringify(this.goal)) return
+    this.goal = next
+    this.send('session:goal', next)
+  }
+
+  private applyGoal(change: GoalChange): void {
+    if (change !== undefined) this.setGoal(change)
+  }
+
+  /**
+   * A turn ended with a goal live: its outcome is the last `goal_status` row cli.js wrote,
+   * which can trail the `result` by a moment, so the read retries. No row (an interrupted
+   * turn, a pause) leaves the goal as the frames put it.
+   */
+  private settleGoalFromTranscript(): void {
+    const goal = this.goal
+    const sessionId = this.sessionId
+    if (!goal || !sessionId || (goal.status !== 'active' && goal.status !== 'paused')) return
+    void (async () => {
+      for (const delay of [0, 300, 1200]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+        if (this.disposed || this.goal?.setAt !== goal.setAt) return
+        const row = await readLastGoalStatus(this.transcriptPathFor(sessionId))
+        const change = row ? applyGoalStatusRow(this.goal, row, Date.now()) : undefined
+        if (change !== undefined) {
+          this.setGoal(change)
+          return
+        }
+      }
+    })()
+  }
+
   /** The main agent is working: flip the idle session to running (status, turn clock, status line). */
   private beginMainTurn(): void {
     // A Stop hides only the stopped turn's own teardown error (its `result` came
@@ -1574,6 +1637,10 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
     const parentToolUseId = this.resolveTaskOwner(msg.parent_tool_use_id ?? undefined)
     const isSidechain = !!parentToolUseId
 
+    // `/goal` prints its reply as an assistant frame; the frame still renders as before.
+    const goalText = goalCommandText(msg as unknown as Record<string, unknown>)
+    if (goalText !== null) this.applyGoal(applyGoalCommand(this.goal, goalText, Date.now()))
+
     // cli.js surfaces API failures (401/auth, rate_limit, overloaded, …) as a
     // synthetic "assistant" frame. On disk the frame is flagged
     // `isApiErrorMessage`, but the SDK stdout frame omits that field and instead
@@ -1714,6 +1781,11 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
         this.permissionMode = newMode
         this.send('session:permission-mode', newMode)
       }
+      return
+    }
+    if ((msg.subtype as string) === 'informational') {
+      const content = (msg as unknown as { content?: unknown }).content
+      if (typeof content === 'string') this.applyGoal(applyGoalInformational(this.goal, content))
       return
     }
     if ((msg.subtype as string) === 'peer_message_hold') {
@@ -2430,6 +2502,7 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
     })
     this.sendStatus()
     this.resetInactivityTimer()
+    this.settleGoalFromTranscript()
 
     // Cancel any pending debounced update — we'll send one immediately.
     if (this.statusLineTimer) {
@@ -3622,6 +3695,31 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
 
     const routingId = this.resolveTaskOwner(msg.parent_tool_use_id as string | undefined)
     const content = messageParam.content
+
+    // A goal's not-met verdict (the judge's reason fed back to the model): a check and a
+    // compact timeline row, numbered by the goal's checks after the increment. On stdout the
+    // frame is `isSynthetic` with one text block (the transcript stores a string).
+    const feedback = stopHookFeedbackText(content)
+    const reason =
+      feedback !== null && this.goal?.status === 'active'
+        ? goalFeedbackReason(feedback, this.goal.objective)
+        : null
+    if (reason !== null) {
+      this.applyGoal(applyStopHookFeedback(this.goal, reason))
+      const goal = this.goal as GoalState | null
+      const note = goalCheckNote({
+        id:
+          typeof msg.uuid === 'string' && msg.uuid
+            ? msg.uuid
+            : `goal-check-${goal?.setAt}-${goal?.checks}`,
+        check: goal?.checks ?? 1,
+        reason,
+        timestamp: Date.now()
+      })
+      this.upsertMessage(note)
+      this.send('session:message', note)
+      return
+    }
 
     // Case 1: Array content — extract tool_result blocks
     if (Array.isArray(content)) {

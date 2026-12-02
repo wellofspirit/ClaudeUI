@@ -48,6 +48,9 @@ export function piToolKind(toolName: string): ToolKind {
     // The bridge's `list_models` (read-only; a one-line note row).
     case 'list_models':
       return 'note'
+    // Goal mode (ADR-123): the bridge's locally-run `pause_goal`; it only pauses the goal.
+    case 'pause_goal':
+      return 'note'
     default:
       return 'unknown'
   }

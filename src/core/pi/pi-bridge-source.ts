@@ -232,12 +232,20 @@
  *    offered at spawn, the pi toggle on and a model resolving; a kind that is Off is not registered),
  *    over the same `/hosted-tool` exchange. Their descriptions and schemas are the shared module's
  *    (media-tools-description.ts), interpolated into this string at module load and pinned by test.
+ *  - v30 (ADR-123) ADDED goal mode in its OWN block, gated on CLAUDEUI_PI_GOAL=1 + the bridge creds: the `goal`
+ *    command, the `pause_goal` tool, and `agent_before_settle` / `session_start` handlers. The bridge is
+ *    transport only: the host (pi-goal.ts) decides; this block runs the command, the judge model call and the
+ *    session entries. Its five exchanges are plain JSON posts (/goal/command, /goal/settle, /goal/verdict,
+ *    /goal/pause, /goal/restore) through bridgeExchange (no new fetch site), each bounded by an AbortSignal.
+ *    Every failure fails OPEN for the goal (the agent simply stops), never closed: the goal is not a gate.
+ *    The goal command awaits the host before pi.sendMessage; that is not the cui-deliver race (one typed
+ *    command, no back-to-back deliveries).
  */
 
 import { MEDIA_TOOL_NAMES, type MediaKind } from '../../shared/media-generation'
 import { MEDIA_TOOL_DESCRIPTIONS, mediaToolSchema } from '../../shared/media-tools-description'
 
-export const PI_BRIDGE_VERSION = '29'
+export const PI_BRIDGE_VERSION = '30'
 
 function mediaSpec(kind: MediaKind, label: string): Record<string, unknown> {
   return {
@@ -390,7 +398,7 @@ export default function (pi) {
   // closed with a DOMException. \`baseUrl\` is the FULL exchange URL (callers
   // build it, keeping the bridgeUrl + '/<route>' literals at the call site);
   // the follow-up polls go to baseUrl + '/wait' with just the toolCallId.
-  var bridgeExchange = async function (baseUrl, body, toolCallId) {
+  var bridgeExchange = async function (baseUrl, body, toolCallId, signal) {
     var url = baseUrl;
     var payload = body;
     for (;;) {
@@ -400,7 +408,8 @@ export default function (pi) {
           authorization: 'Bearer ' + bridgeToken,
           'content-type': 'application/json'
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: signal
       });
       if (!res.ok) {
         // The status has to survive up to the caller, whose fail-closed text
@@ -799,6 +808,204 @@ export default function (pi) {
       return { block: true, reason: 'ClaudeUI approval service unreachable (' + errorClass + ')' };
     }
   });
+
+  // Goal mode (bridge v30, ADR-123): \`/goal <condition>\` keeps the agent working until an independent judge
+  // says the condition holds. Its OWN gate (CLAUDEUI_PI_GOAL=1) on top of the bridge creds. The host
+  // (pi-goal.ts) owns the state and the policy; this block is transport: it runs the command, the judge model
+  // call (pi's modelRegistry holds the provider auth) and writes the session entries. Every failure here fails
+  // OPEN for the goal (nothing is returned, the agent stops): a goal is not a gate, and a stuck settle would
+  // hang the session. Every host call is bounded.
+  if (process.env.CLAUDEUI_PI_GOAL === '1' && bridgeUrl && bridgeToken) {
+    var GOAL_ENTRY = 'claudeui-goal';
+
+    var goalPost = async function (route, body, timeoutMs) {
+      var ac = new AbortController();
+      var timer = setTimeout(function () { ac.abort(); }, timeoutMs);
+      try {
+        return await bridgeExchange(bridgeUrl + route, body, '', ac.signal);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    var goalText = function (content) {
+      if (typeof content === 'string') return content;
+      if (!Array.isArray(content)) return '';
+      return content
+        .map(function (part) {
+          if (!part) return '';
+          if (part.type === 'text') return String(part.text || '');
+          if (part.type === 'image') return '[image]';
+          return '';
+        })
+        .filter(function (t) { return t.length > 0; })
+        .join('\\n');
+    };
+
+    var goalClip = function (text, max) {
+      return text.length > max ? text.slice(0, max) + ' ...[truncated]' : text;
+    };
+
+    // The judge's view of the conversation: user and assistant text, tool calls (name and arguments), tool
+    // results clipped; no thinking, no system prompt. Only the TAIL that fits budgetChars is kept.
+    var goalTranscript = function (messages, budgetChars) {
+      var lines = [];
+      (Array.isArray(messages) ? messages : []).forEach(function (m) {
+        if (!m) return;
+        if (m.role === 'user') {
+          var u = goalText(m.content);
+          if (u) lines.push('User: ' + u);
+        } else if (m.role === 'assistant') {
+          var parts = Array.isArray(m.content) ? m.content : [];
+          var said = parts
+            .filter(function (p) { return p && p.type === 'text' && p.text; })
+            .map(function (p) { return p.text; })
+            .join('\\n');
+          if (said) lines.push('Assistant: ' + said);
+          parts.forEach(function (p) {
+            if (!p || p.type !== 'toolCall') return;
+            var args = '';
+            try { args = JSON.stringify(p.arguments); } catch (e) { args = ''; }
+            lines.push('Assistant called ' + p.name + ' with ' + goalClip(args || '{}', 2000));
+          });
+        } else if (m.role === 'toolResult') {
+          lines.push('Tool result (' + (m.toolName || 'tool') + (m.isError ? ', error' : '') + '): ' + goalClip(goalText(m.content), 2000));
+        }
+      });
+      var kept = [];
+      var used = 0;
+      for (var i = lines.length - 1; i >= 0; i--) {
+        if (used + lines[i].length + 2 > budgetChars && kept.length > 0) {
+          kept.unshift('[earlier conversation omitted]');
+          break;
+        }
+        used += lines[i].length + 2;
+        kept.unshift(lines[i]);
+      }
+      return kept.join('\\n\\n').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    };
+
+    var goalJudge = async function (ctx, judge, transcript) {
+      var ac = new AbortController();
+      var timedOut = false;
+      var timer = setTimeout(function () { timedOut = true; ac.abort(); }, 30000);
+      try {
+        var stream = ctx.modelRegistry.streamSimple(
+          ctx.model,
+          {
+            systemPrompt: judge.systemPrompt,
+            messages: [{
+              role: 'user',
+              content: [{ type: 'text', text: '<transcript>\\n' + transcript + '\\n</transcript>\\n\\n' + judge.condition }],
+              timestamp: Date.now()
+            }]
+          },
+          { reasoning: 'low', signal: ac.signal }
+        );
+        var msg = await stream.result();
+        var text = (Array.isArray(msg.content) ? msg.content : [])
+          .filter(function (p) { return p && p.type === 'text'; })
+          .map(function (p) { return p.text; })
+          .join('');
+        return {
+          text: text,
+          usage: msg.usage,
+          stopReason: msg.stopReason,
+          errorMessage: msg.errorMessage,
+          provider: msg.provider,
+          modelId: msg.model,
+          timedOut: timedOut
+        };
+      } catch (err) {
+        return { text: '', errorMessage: err && err.message ? String(err.message) : 'Error', timedOut: timedOut };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    pi.registerCommand('goal', {
+      description: 'Keep working until a condition holds: /goal <condition>, /goal to see it, /goal clear to stop.',
+      handler: async function (args, ctx) {
+        var reply;
+        try {
+          reply = await goalPost('/goal/command', { args: String(args || '') }, 10000);
+        } catch (err) {
+          if (ctx && ctx.ui && ctx.ui.notify) ctx.ui.notify('ClaudeUI could not set the goal (host unreachable).', 'warning');
+          return;
+        }
+        if (reply && reply.persist) pi.appendEntry(GOAL_ENTRY, reply.persist);
+        if (reply && typeof reply.kickoff === 'string' && reply.kickoff) {
+          pi.sendMessage({ customType: GOAL_ENTRY, content: reply.kickoff, display: false, details: reply.kickoffDetails }, { triggerTurn: true });
+        }
+      }
+    });
+
+    pi.registerTool({
+      name: 'pause_goal',
+      label: 'Pause goal',
+      description: 'Only applies while a /goal is active; with no active goal it does nothing. Pause the active /goal when you are genuinely blocked on something only the user can provide or decide. Give the reason. Do not use it because the work is hard or unfinished.',
+      parameters: {
+        type: 'object',
+        properties: {
+          reason: { type: 'string', description: 'What you need from the user' }
+        },
+        required: ['reason']
+      },
+      execute: async function (toolCallId, params) {
+        try {
+          var paused = await goalPost('/goal/pause', { reason: String((params && params.reason) || '') }, 10000);
+          if (paused && paused.persist) pi.appendEntry(GOAL_ENTRY, paused.persist);
+          return { content: [{ type: 'text', text: (paused && paused.text) || 'The goal is paused.' }] };
+        } catch (err) {
+          return { content: [{ type: 'text', text: 'ClaudeUI could not pause the goal.' }], isError: true };
+        }
+      }
+    });
+
+    pi.on('agent_before_settle', async function (event, ctx) {
+      try {
+        // An aborted or failed run is not judged: the goal stays as it is.
+        if (!event || event.outcome !== 'completed') return undefined;
+        var settle = await goalPost('/goal/settle', {}, 10000);
+        if (!settle || !settle.judge) return undefined;
+        var judge = settle.judge;
+        var transcript = goalTranscript(event.context && event.context.llmMessages, Number(judge.budgetChars) || 400000);
+        var verdict = null;
+        for (var attempt = 0; attempt < 3; attempt++) {
+          var outcome = await goalJudge(ctx, judge, transcript);
+          verdict = await goalPost('/goal/verdict', outcome, 10000);
+          if (!verdict || verdict.retry !== true) break;
+        }
+        if (!verdict) return undefined;
+        var entries = [];
+        if (verdict.persist) entries.push({ type: 'custom', customType: GOAL_ENTRY, data: verdict.persist });
+        var carryOn = verdict.continue === true && typeof verdict.message === 'string' && verdict.message.length > 0;
+        if (carryOn) entries.push({ type: 'custom_message', customType: GOAL_ENTRY, content: verdict.message, display: false, details: verdict.messageDetails });
+        return carryOn ? { entries: entries, continue: true } : { entries: entries };
+      } catch (err) {
+        return undefined;
+      }
+    });
+
+    // The goal survives a restart and a resume: the last entry on the branch is the state.
+    pi.on('session_start', async function (_event, ctx) {
+      try {
+        var branch = ctx.sessionManager.getBranch();
+        var stored = null;
+        for (var i = branch.length - 1; i >= 0; i--) {
+          var entry = branch[i];
+          if (entry && entry.type === 'custom' && entry.customType === GOAL_ENTRY) {
+            stored = entry.data === undefined ? null : entry.data;
+            break;
+          }
+        }
+        // No entry on the branch (a /clear or a new session) is a report too: no goal.
+        await goalPost('/goal/restore', { state: stored }, 5000);
+      } catch (err) {
+        // Fail open: no goal is restored.
+      }
+    });
+  }
 
   // Trust is the spawn's, not this extension's: every pi spawn ClaudeUI makes
   // passes --approve (pi-locate.ts's PI_APPROVE_ARGS), so pi never reaches its

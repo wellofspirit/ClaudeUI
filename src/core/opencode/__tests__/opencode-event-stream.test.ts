@@ -143,6 +143,16 @@ describe('decodeOpencodeEvent', () => {
     expect(
       decodeOpencodeEvent({ data: JSON.stringify({ type: 'rpc.claudeui', data: {} }) })
     ).toBeNull()
+    expect(
+      decodeOpencodeEvent({ data: JSON.stringify({ type: 'rpc.opencode.other', data: {} }) })
+    ).toBeNull()
+    // The goal plugin's event is the one `rpc.*` ClaudeUI reads.
+    const goalChanged = {
+      id: 'e',
+      type: 'rpc.opencode.goal.changed',
+      data: { sessionID: 'ses_1', goal: null }
+    }
+    expect(decodeOpencodeEvent({ data: JSON.stringify(goalChanged) })).toEqual(goalChanged)
     expect(decodeOpencodeEvent({ data: 'not json' })).toBeNull()
     expect(decodeOpencodeEvent({ data: '"text"' })).toBeNull()
     expect(decodeOpencodeEvent({ data: JSON.stringify({ data: {} }) })).toBeNull()

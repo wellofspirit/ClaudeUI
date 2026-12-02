@@ -5,7 +5,7 @@ The pi engine (`pi --mode rpc`, LF-framed JSONL over stdio): the session, its RP
 ## What lives here
 
 - `src/core/pi/PiSession.ts`: the session (very large: grep the regions listed below); `src/core/pi/PiRpcClient.ts` the RPC client; `src/core/pi/pi-protocol.ts` hand-written wire types; `src/core/pi/pi-locate.ts` the binary.
-- `src/core/pi/PiBridgeHost.ts`: per-session loopback HTTP host (`/tool-call`, `/hosted-tool`, `/skills`, `/mcp-servers`); `src/core/pi/pi-bridge-source.ts`: the extension source as one string.
+- `src/core/pi/PiBridgeHost.ts`: per-session loopback HTTP host (`/tool-call`, `/hosted-tool`, `/skills`, `/mcp-servers`, and the goal-mode `/goal/*` JSON routes); `src/core/pi/pi-bridge-source.ts`: the extension source as one string; `src/core/pi/pi-goal.ts`: goal mode (ADR-123), the pure state machine, judge prompt and verdict parser behind `/goal` (the bridge only transports; `PiSession.handleGoalRoute` wires it).
 - `src/core/pi/event-mapper.ts` (live events), `src/core/pi/history.ts` (stored entries to messages), `src/core/pi/pi-blocks.ts` (the content-block factory both build through; `src/core/pi/__tests__/history-parity.test.ts` holds them equal), `src/core/pi/pi-custom-message.ts`, `src/core/pi/message-cost.ts`, `src/core/pi/usage-row.ts`, `src/core/pi/history-status-line.ts`.
 - `src/core/pi/permission-engine.ts`: name trap, the rule ladder every engine shares, not pi-only. Outside importers: `src/core/opencode/` (`OpencodeSession.ts`; `host-precheck.ts` takes the plan-mode shell oracle), the dispatcher and the pi and opencode dispatch targets in `src/core/services/`, `src/core/shared/tool-review.ts`.
 - `src/core/pi/pi-path-scope.ts` (path containment), `src/core/pi/pi-scratchpad.ts`, `src/core/pi/hosted-grants.ts` (one-shot `/hosted-tool` grants).
@@ -33,11 +33,11 @@ The pi engine (`pi --mode rpc`, LF-framed JSONL over stdio): the session, its RP
 **A change to the bridge extension source**
 
 1. `src/core/pi/pi-bridge-source.ts`: edit the string, then bump `PI_BRIDGE_VERSION` [nothing forces the bump; `pi-bridge-source.test.ts` pins the number, so update it with the bump].
-2. `src/core/pi/PiBridgeHost.ts` is the only reader of the constant (`writeBridgeExtension` writes a version-keyed directory); a new exchange route needs `ROUTES`, `PiBridgeRoute` and a branch in `dispatchBody` [nothing: an unhandled route falls to the hosted-tool branch], with a case in `PiBridgeHost.test.ts`.
+2. `src/core/pi/PiBridgeHost.ts` is the only reader of the constant (`writeBridgeExtension` writes a version-keyed directory); a new long-poll exchange route needs `ROUTES`, `PiBridgeRoute` and a branch in `dispatchBody` (a plain JSON route like `/goal/*` goes in `GOAL_ROUTES` and the `goal` handler option instead) [nothing: an unhandled route falls to the hosted-tool branch], with a case in `PiBridgeHost.test.ts`.
 
 ## Invariants
 
-- The bridge extension source has no imports and fails closed (the rules are in the header of `src/core/pi/pi-bridge-source.ts`).
+- The bridge extension source has no imports and fails closed (the rules are in the header of `src/core/pi/pi-bridge-source.ts`); the one exception is its goal block, which fails open on purpose (a goal is not a gate: a failure ends the goal check and the agent stops).
 - `PiSession.run` reads `isProcessing` only after `await ensureStarted()`: two runs during spawn would otherwise both send a bare `prompt` that pi rejects while streaming.
 - The ladder reads a tool's kind from `piToolKind` in `src/shared/pi-tool-kinds.ts` (re-exported by `src/core/pi/permission-engine.ts`), the same function the renderer's `PiEngineToolMap.ts` uses; a hosted tool's kind is its row in `src/shared/hosted-tools.ts`. A kind that moves is a permission change: `tool-kind-matrix.test.ts` pins every known name.
 - Path containment (`pi-path-scope.ts`), scratchpads (`pi-scratchpad.ts`) and the judge path are Critical areas (ADR-026): run their specs and ask for the exit review.

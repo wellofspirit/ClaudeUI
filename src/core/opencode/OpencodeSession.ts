@@ -50,7 +50,9 @@ import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { opencodeServerManager, OpencodePermissionGuardError } from './OpencodeServerManager'
 import type { ServerConnection } from './OpencodeServerManager'
-import { OpencodeClient, type PermissionReply } from './OpencodeClient'
+import { isOpencodeApiError, OpencodeClient, type PermissionReply } from './OpencodeClient'
+import { parseOpencodeGoal, toGoalState } from './opencode-goal'
+import type { GoalState } from '../../shared/goal'
 import { isCatalogEvent, type CatalogEvent, type OpencodeEvent } from './protocol-v2/events'
 import type { Agent_Info, Form_Answer, Model_Ref, Session_Info } from './protocol-v2/openapi'
 import {
@@ -200,6 +202,9 @@ import { editClearsAgentControl } from './agent-control-gate'
 import { collectClaudeMcpForOpencode } from './claude-mcp-bridge'
 import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../pi/permission-engine'
 import { OPENCODE_SIDE_QUESTION_TITLE } from '../../shared/dispatch-session'
+
+/** `/goal <arg>` that starts no turn when it succeeds (the other forms kick off a synthetic one). */
+const GOAL_NO_TURN_ARGS: ReadonlySet<string> = new Set(['pause', 'clear'])
 
 const DEFAULT_MODEL = 'opencode/mimo-v2.5-free'
 
@@ -390,6 +395,9 @@ export class OpencodeSession extends BaseSession {
   private posting = new Map<string, Promise<void>>()
   /** Commands posted (`runCommand` takes no id): their expansion's user row is ours too. */
   private pendingCommandEchoes = 0
+  /** The goal last sent as `session:goal`, and when its id was first seen (its `setAt`). */
+  private goal: GoalState | null = null
+  private goalSeen: { id: string; setAt: number } | null = null
   /** Posts go out one at a time, in call order (a queued item never overtakes its turn's prompt). */
   private postChain: Promise<void> = Promise.resolve()
   /** The inbox may hold ClaudeUI items nothing stands behind (after a teardown or a resume). */
@@ -914,38 +922,42 @@ export class OpencodeSession extends BaseSession {
     const slash = text.match(/^\/(\S+)\s*([\s\S]*)$/)
     const isCommand = !!slash && this.knownCommandNames.has(slash[1])
     if (slash && isCommand) {
-      this.pendingCommandEchoes++
+      const name = slash[1]
+      const args = (slash[2] ?? '').trim()
+      // The goal plugin's kickoff is a synthetic message and its pause / clear write no row at
+      // all, so no user row echoes a `/goal`: counting one would swallow a foreign row later.
+      const echoes = name !== 'goal'
+      if (echoes) this.pendingCommandEchoes++
       try {
         await client.runCommand(sessionID, {
-          name: slash[1],
-          text: (slash[2] ?? '').trim(),
+          name,
+          text: args,
           ...(files.length > 0 ? { files } : {}),
           delivery
         })
-        // `runCommand` takes no inbox id, so no `delivered` event will ever name a queued item
-        // that was a command: the accepted command is its delivery.
-        const itemId = this.inboxToItem.get(inboxID)
-        if (itemId) {
-          const item = this.queue.pending().find((candidate) => candidate.itemId === itemId)
-          if (item) {
-            // As `onInbox` does on delivery: the judge's transcript gets the user's word.
-            this.messageHistory.push({
-              id: `steer-${itemId}`,
-              role: 'user',
-              content: this.userMessageContent(item.text, this.queuedUploads(item)),
-              timestamp: Date.now()
-            })
-          }
-          this.inboxToItem.delete(inboxID)
-          this.itemToInbox.delete(itemId)
-          if (this.queue.consumeById(itemId)) this.queue.emit()
-        }
+        this.settleCommandItem(inboxID, true)
+        if (name === 'goal' && GOAL_NO_TURN_ARGS.has(args.toLowerCase())) this.settleNoTurn()
         return
       } catch (err) {
-        this.pendingCommandEchoes--
+        if (echoes) this.pendingCommandEchoes--
+        // The command ran and refused (goal's usage text, "No active goal to pause."): its
+        // message is the answer. Posting the typed text as a prompt would make the model reply.
+        if (isOpencodeApiError(err, 'session.command') && err.is('CommandExecutionError')) {
+          this.settleCommandItem(inboxID, false)
+          this.rememberAndSend({
+            id: uuid(),
+            role: 'system',
+            content: [
+              { type: 'context_note', title: `/${name}`, fragments: [{ text: err.error.message }] }
+            ],
+            timestamp: Date.now()
+          })
+          this.settleNoTurn()
+          return
+        }
         logger.warn(
           'OpencodeSession',
-          `runCommand(${slash[1]}) failed, sending the text as a prompt: ${errText(err)}`
+          `runCommand(${name}) failed, sending the text as a prompt: ${errText(err)}`
         )
       }
     }
@@ -958,6 +970,37 @@ export class OpencodeSession extends BaseSession {
       ...(files.length > 0 ? { files } : {}),
       delivery
     })
+  }
+
+  /**
+   * `runCommand` takes no inbox id, so no `delivered` event will ever name a queued item that was
+   * a command: the accepted (or refused) command is its delivery.
+   */
+  private settleCommandItem(inboxID: string, accepted: boolean): void {
+    const itemId = this.inboxToItem.get(inboxID)
+    if (!itemId) return
+    const item = this.queue.pending().find((candidate) => candidate.itemId === itemId)
+    if (item && accepted) {
+      // As `onInbox` does on delivery: the judge's transcript gets the user's word.
+      this.messageHistory.push({
+        id: `steer-${itemId}`,
+        role: 'user',
+        content: this.userMessageContent(item.text, this.queuedUploads(item)),
+        timestamp: Date.now()
+      })
+    }
+    this.inboxToItem.delete(inboxID)
+    this.itemToInbox.delete(itemId)
+    if (this.queue.consumeById(itemId)) this.queue.emit()
+  }
+
+  /** A command that starts no turn (`/goal pause`, a refusal) leaves the session idle, not "running". */
+  private settleNoTurn(): void {
+    if (!this.isProcessing || this.mapper?.running) return
+    this.isProcessing = false
+    this.sendStatus()
+    this.resetInactivityTimer()
+    void this.flushQueuedItems()
   }
 
   /** `text` as the shared Claude skill it types, expanded; unchanged when it types none. */
@@ -1024,6 +1067,8 @@ export class OpencodeSession extends BaseSession {
   /** Take an opencode session as this chat's (fresh mapper). */
   private adoptSession(info: Session_Info): void {
     this.openSessionId = info.id
+    this.goalSeen = null
+    this.applyGoal(null)
     this.currentAgent = info.agent ?? null
     this.appliedModelKey = info.model ? this.modelKey(info.model) : null
     this.mapper = new OpencodeEventMapper({
@@ -1342,6 +1387,8 @@ export class OpencodeSession extends BaseSession {
             await this.catchUp(client)
           }
           ready()
+          // The goal event is ephemeral: nothing replays what a gap (or a resume) hid.
+          await this.refreshGoal(client)
           continue
         }
         if (item.kind === 'disconnected') {
@@ -1410,8 +1457,35 @@ export class OpencodeSession extends BaseSession {
     this.onMoved(dir)
   }
 
+  /** `opencode.goal/get` for this session, applied; a server without the plugin leaves the goal as is. */
+  private async refreshGoal(client: OpencodeClient): Promise<void> {
+    const sessionID = this.openSessionId
+    if (!sessionID) return
+    try {
+      const out = await this.locationClient().rpc('opencode.goal', 'get', { sessionID })
+      if (this.openSessionId === sessionID && this.client === client) this.applyGoal(out)
+    } catch (err) {
+      logger.debug('OpencodeSession', `reading the goal failed: ${errText(err)}`)
+    }
+  }
+
+  /** A wire goal (or null / garbage: none) as this session's `GoalState`, emitted when it changed. */
+  private applyGoal(raw: unknown): void {
+    const wire = parseOpencodeGoal(raw)
+    if (wire && this.goalSeen?.id !== wire.id)
+      this.goalSeen = { id: wire.id, setAt: wire.updatedAt }
+    const next = wire && this.goalSeen ? toGoalState(wire, this.goalSeen.setAt) : null
+    if (JSON.stringify(next) === JSON.stringify(this.goal)) return
+    this.goal = next
+    this.send('session:goal', next)
+  }
+
   /** Raw hooks the mapper does not cover, then every mapper output. */
   private handleEvent(event: OpencodeEvent): void {
+    if (event.type === 'rpc.opencode.goal.changed') {
+      if (event.data.sessionID === this.openSessionId) this.applyGoal(event.data.goal)
+      return
+    }
     if (event.type === 'session.created') this.childKeeper.onSessionCreated(event.data)
     else if (event.type === 'session.agent.selected') this.childKeeper.onAgentSelected(event.data)
     else if (event.type === 'session.moved') this.childKeeper.onMoved(event.data)

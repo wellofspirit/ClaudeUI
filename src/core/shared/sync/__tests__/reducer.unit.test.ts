@@ -2810,3 +2810,42 @@ describe('reducer — session:link-changed (parent/child links, slice 1b)', () =
     expect(s.sessionLinks).toEqual(payload.links)
   })
 })
+
+describe('reducer — session:goal (goal mode, ADR-123)', () => {
+  const goal = {
+    objective: 'all tests pass',
+    status: 'active',
+    checks: 2,
+    setAt: 1000,
+    actions: ['stop']
+  } as const
+
+  it('replaces the goal, clears on null, replicates in the snapshot, and reads none from an older server', () => {
+    const shown = fold([created(), ['session:goal', 'rid', goal]])
+    expect(shown.sessions['rid'].goal).toEqual(goal)
+    expect(fromSnapshot(toSnapshot(shown, 1)).sessions['rid'].goal).toEqual(goal)
+    const cleared = fold([['session:goal', 'rid', null]], shown)
+    expect(cleared.sessions['rid'].goal).toBeNull()
+    const { goal: _omitted, ...older } = toSnapshot(cleared, 1).sessions['rid']
+    void _omitted
+    expect(
+      fromSnapshot({ ...toSnapshot(cleared, 1), sessions: { rid: older } }).sessions['rid'].goal
+    ).toBeNull()
+  })
+
+  it('ignores a malformed goal and keeps the one it had', () => {
+    const shown = fold([created(), ['session:goal', 'rid', goal]])
+    const after = fold([['session:goal', 'rid', { objective: 'x', status: 'bogus' }]], shown)
+    expect(after.sessions['rid'].goal).toEqual(goal)
+  })
+
+  it('goes with a cleared conversation', () => {
+    const shown = fold([created(), ['session:goal', 'rid', goal]])
+    const cleared = fold([['session:conversation-cleared', 'rid', {}]], shown)
+    expect(cleared.sessions['rid'].goal).toBeNull()
+  })
+
+  it('is a replicated canonical channel', () => {
+    expect(channelSpec('session:goal')).toMatchObject({ cls: 'replicated', canonical: true })
+  })
+})
