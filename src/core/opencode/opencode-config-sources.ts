@@ -32,7 +32,9 @@
  *    (`config/plugin/agent.ts:22-26,176-186`). A markdown agent's id is its
  *    path relative to that dir, `/`-separated, minus the leading
  *    `agent|agents|mode|modes/` and the `.md` (`agent.ts:188-193`), so
- *    `agents/sub/x.md` is `sub/x`. The built-ins are always included.
+ *    `agents/sub/x.md` is `sub/x` — unless (2.4.3+) its front matter has a
+ *    string `name`, which is the id instead; both are counted (the name read
+ *    from the file's first 16 KiB). The built-ins are always included.
  *
  * Residuals (what only exists at runtime, or is not worth mirroring):
  *  - wellknown / remote config (`config.ts` `loadWellknown`) and anything an
@@ -54,7 +56,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { parse as jsoncParse, type ParseError } from 'jsonc-parser'
-import { OPENCODE_BUILTIN_AGENT_NAMES } from './opencode-agents'
+import { OPENCODE_BUILTIN_AGENT_NAMES, frontmatterAgentName } from './opencode-agents'
 import { opencodeConfigDir } from './opencode-config'
 
 /** One config document at most (a bigger one is not read). */
@@ -275,7 +277,34 @@ function markdownIds(
         .replace(/^(agent|agents|mode|modes)\//, '')
         .replace(/\.md$/, '')
       if (id !== '') out.push(id)
+      // 2.4.3+: a string front-matter `name` is the id instead (#67051). Both are counted, so
+      // a Claude agent of either name is skipped rather than injected over the user's agent.
+      const named = frontmatterNameOf(full)
+      if (named !== undefined && named !== id) out.push(named)
     }
+  }
+}
+
+/** Front matter lives at the top: only this much of a markdown agent is read for its `name`. */
+const MAX_FRONTMATTER_BYTES = 16 * 1024
+
+/** A markdown agent's front-matter `name`, from its first bytes only; undefined on any doubt. */
+function frontmatterNameOf(file: string): string | undefined {
+  let fd: number | undefined
+  try {
+    fd = fs.openSync(file, 'r')
+    const buf = Buffer.alloc(MAX_FRONTMATTER_BYTES)
+    const read = fs.readSync(fd, buf, 0, buf.length, 0)
+    return frontmatterAgentName(buf.subarray(0, read).toString('utf8'))
+  } catch {
+    return undefined
+  } finally {
+    if (fd !== undefined)
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // already closed or gone
+      }
   }
 }
 

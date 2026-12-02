@@ -267,6 +267,16 @@ function parseMatter(text: string): matter.GrayMatterFile<string> | null {
   }
 }
 
+/**
+ * A markdown agent's front-matter `name` when it is a non-empty string: opencode 2.4.3+
+ * takes it as the agent's id instead of the file's path (`config/plugin/agent.ts`, #67051).
+ * Same safe parser as the editor (JavaScript front matter is refused).
+ */
+export function frontmatterAgentName(text: string): string | undefined {
+  const name = (parseMatter(text)?.data as JsonRecord | undefined)?.name
+  return typeof name === 'string' && name !== '' ? name : undefined
+}
+
 // ─── Front matter → the 2.x agent ────────────────────────────────────────────
 
 /**
