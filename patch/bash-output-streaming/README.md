@@ -6,10 +6,10 @@ Live Bash command output never reaches the stream-json consumer until the comman
 
 `vendor/claude-cli/cli.js` — the vendored Claude Code bundle (`bun-claude`).
 
-| Component            | Version                                                                                         |
-| -------------------- | ----------------------------------------------------------------------------------------------- |
-| Original discovery   | SDK 0.2.97 → 0.2.105 / bundled `cli.js` 2.1.97 → 2.1.105                                        |
-| Last verified anchor | **2.1.330** (chunked bundle — see "Bundle shape" below; Part A re-anchored 2.1.321 and 2.1.330) |
+| Component            | Version                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Original discovery   | SDK 0.2.97 → 0.2.105 / bundled `cli.js` 2.1.97 → 2.1.105                                                                                                          |
+| Last verified anchor | **2.1.333** (chunked bundle — see "Bundle shape" below; Part A re-anchored 2.1.321 and 2.1.330; 2.1.333 applies unchanged on all three platforms, live suite 9/9) |
 
 Unpatched (Anthropic's own binary), Bash output still reaches the consumer only through the CLI's own
 `progress` messages, from ~2 s after the command starts; the app has no `bash_output` frames to draw.

@@ -755,6 +755,76 @@ describe('opencode 2.x agent files', () => {
     })
   })
 
+  // opencode 2.4.3 (#67051): a string `name` in front matter is the agent's id.
+  it('a 2.x file with a front-matter `name` is not legacy, and a save keeps the name', () => {
+    writeAgentFile(
+      agentsDir(),
+      'reviewer',
+      [
+        '---',
+        'name: code-reviewer',
+        'description: Reviews',
+        'mode: subagent',
+        '---',
+        'Review.'
+      ].join('\n')
+    )
+    const detail = readAgent('reviewer', 'global')!
+    expect(detail.legacy).toBeUndefined()
+    saveAgent({
+      name: 'reviewer',
+      scope: 'global',
+      mode: detail.mode,
+      description: 'Reviews code',
+      prompt: detail.prompt
+    })
+    const data = frontmatter(path.join(agentsDir(), 'reviewer.md'))
+    expect(isLegacyAgentFrontmatter(data)).toBe(false)
+    expect(data).toMatchObject({ name: 'code-reviewer', description: 'Reviews code' })
+  })
+
+  it('migrating a 1.x file keeps its front-matter `name` (2.4.3 reads it as the id either way)', () => {
+    writeAgentFile(
+      agentsDir(),
+      'old',
+      [
+        '---',
+        'name: legacy-id',
+        'description: Old',
+        'mode: subagent',
+        'tools:',
+        '  bash: false',
+        '---',
+        'Body.'
+      ].join('\n')
+    )
+    const detail = readAgent('old', 'global')!
+    expect(detail.legacy).toBe(true)
+    saveAgent({ name: 'old', scope: 'global', mode: detail.mode, prompt: detail.prompt })
+    const data = frontmatter(path.join(agentsDir(), 'old.md'))
+    expect(isLegacyAgentFrontmatter(data)).toBe(false)
+    expect(data.name).toBe('legacy-id')
+  })
+
+  it('a rename drops the front-matter `name`, so the new file name is the id', () => {
+    writeAgentFile(
+      agentsDir(),
+      'reviewer',
+      ['---', 'name: code-reviewer', 'mode: subagent', '---', 'Review.'].join('\n')
+    )
+    const detail = readAgent('reviewer', 'global')!
+    saveAgent({
+      name: 'auditor',
+      scope: 'global',
+      mode: detail.mode,
+      prompt: detail.prompt,
+      previous: { name: 'reviewer', scope: 'global' }
+    })
+    expect(fs.existsSync(path.join(agentsDir(), 'reviewer.md'))).toBe(false)
+    const data = frontmatter(path.join(agentsDir(), 'auditor.md'))
+    expect(data.name).toBeUndefined()
+  })
+
   it('saving a 1.x file migrates it whole: hand-added keys survive in their 2.x place', () => {
     writeAgentFile(
       agentsDir(),

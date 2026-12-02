@@ -17,8 +17,9 @@
  * match = ask. Only ever TIGHTENS: deny and ask rules only, never an allow, and
  * a deny with no exact Claude-form equivalent becomes a whole-category deny —
  * never dropped, except a built-in with no Claude-form category (2.4.0's `generate_image` /
- * `generate_video`): every target still asks for it. An ask with no equivalent is kept when it maps to a category,
- * and `external_directory` asks are not mapped (every target already gates
+ * `generate_video`): every target still asks for it, and the one ask on a versioned skill
+ * (`skill *@sha256:*`, 2.4.3's baseline: Claude and pi skills have no versions). An ask
+ * with no equivalent is kept when it maps to a category, and `external_directory` asks are not mapped (every target already gates
  * access outside its workspace: its scope is the user's additional
  * directories plus its dispatcher's directory, ADR-108 as amended).
  */
@@ -107,9 +108,15 @@ function exactHost(resource: string): string | undefined {
  * Claude-form rules for one narrow (resource ≠ `*`) rule of `action`; a
  * resource with no exact equivalent maps to the whole category.
  */
-function narrowRules(action: string, resource: string, cwd: string): string[] {
+function narrowRules(action: string, resource: string, cwd: string, tier: Tier): string[] {
   const whole = [...(ACTION_TOOLS[action] ?? [])]
   switch (action) {
+    case 'skill':
+      // 2.4.3's baseline `skill *@sha256:* ask` (every built-in agent) guards a
+      // content-addressed version of a skill; Claude and pi skills are never versioned,
+      // so it has no counterpart there. Only this ask: a deny (or any other narrow skill
+      // resource, `@` is legal in a plain skill name) keeps the whole category.
+      return tier === 'ask' && resource.includes('@sha256:') ? [] : whole
     case 'shell': {
       const first = resource.trim().split(/\s+/)[0] ?? ''
       // A resource whose program is itself a glob has no Bash(...) form.
@@ -212,7 +219,9 @@ export function callerRestrictionFromAgent(
       for (const action of builtins)
         add(
           tier,
-          rule.resource === '*' ? ACTION_TOOLS[action] : narrowRules(action, rule.resource, cwd)
+          rule.resource === '*'
+            ? ACTION_TOOLS[action]
+            : narrowRules(action, rule.resource, cwd, tier)
         )
       // ClaudeUI's own hosted tools are not the target's.
       const mcpShaped =

@@ -3871,7 +3871,7 @@ export const SECTIONS: Section[] = [
         key: 'piNetwork',
         label: 'Network & telemetry',
         keywords:
-          'pi httpProxy transport sse websocket cached httpIdleTimeoutMs websocketConnectTimeoutMs enableInstallTelemetry enableAnalytics proxy telemetry analytics',
+          'pi httpProxy transport sse websocket cached httpIdleTimeoutMs websocketConnectTimeoutMs enableAnalytics proxy telemetry analytics',
         render: () => <PiNetworkSection />
       }
     ]

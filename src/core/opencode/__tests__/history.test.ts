@@ -367,6 +367,43 @@ ${'x'.repeat(150)}
     })
   })
 
+  it('a root move’s move-only wake of the child (a `location-switched` + `idle` pair, no assistant row) ends no run', () => {
+    const rows = [
+      assistant('msg_a', 1, [
+        {
+          type: 'tool',
+          id: 'call_1',
+          name: 'subagent',
+          state: {
+            status: 'completed',
+            input: { background: true },
+            content: [{ type: 'text', text: 'working in the background' }],
+            metadata: { sessionID: 'ses_c', status: 'running' }
+          },
+          time: { created: 1, ran: 2, completed: 3 }
+        }
+      ])
+    ]
+    const child = [
+      assistant('msg_c', 4, [{ type: 'text', text: 'all done' }], { cost: 0.01, tokens: TOKENS }),
+      idle('i', 50),
+      { id: 'msg_loc', type: 'location-switched', time: { created: 900 } },
+      idle('i_move', 901)
+    ] as unknown as Session_Message_Info[]
+    // Timed to the idle that closed the work (50), not the wake's (901): what live sends.
+    const [note] = convertOpencodeHistory(rows, new Map([['ses_c', child]])).taskNotifications
+    expect(note).toMatchObject({
+      status: 'completed',
+      summary: 'all done',
+      usage: { durationMs: 48 }
+    })
+    // A wake that FAILED is reported live, so it still ends the run.
+    const failedWake = [...child.slice(0, 2), idle('i_fail', 901, 'failed')]
+    expect(
+      convertOpencodeHistory(rows, new Map([['ses_c', failedWake]])).taskNotifications[0]
+    ).toMatchObject({ status: 'failed', usage: { durationMs: 899 } })
+  })
+
   it.each([
     [{ type: 'aborted', message: 'Tool execution aborted (sessionID: ses_c)' }, 'stopped'],
     [{ type: 'tool.execution', message: 'Subagent failed (sessionID: ses_c): boom' }, 'failed']

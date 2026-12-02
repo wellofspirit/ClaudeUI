@@ -12,6 +12,15 @@
  * ChildRulesetKeeper.refusal} is the host's backstop for an ask that comes
  * before the PATCH (or that the agent carves itself).
  *
+ * A child's location decides whether the root's rules govern it: they name the
+ * root's directory, so a child elsewhere gets deny-all. opencode 2.4.2+ moves a
+ * root's children with it (same workspace, recursively) and each child announces
+ * its own `session.moved`, which `onMoved` follows; a child opencode did not move
+ * keeps its true location and stays deny-all. Until a running child's move lands
+ * (its next step boundary) it is deny-all too: fail closed. Accepted residual
+ * (owner, 2026-12-01): its first step after the move most likely starts before the
+ * re-PATCH that `onMoved` sends, so that step is offered no tools.
+ *
  * PATCHes are serialized per child and read the parent's rules after every
  * await, so the last one to land is always the newest. A PATCH that fails
  * twice fails CLOSED: the child is interrupted and its asks are refused until
@@ -118,6 +127,30 @@ export class ChildRulesetKeeper {
     void this.patchChild(sessionID)
   }
 
+  /**
+   * `session.moved` on a known child: opencode (2.4.2+) moves a root's children with it, each
+   * announcing its own move. Where it runs now is what the ruleset follows. Set at once (a
+   * read in flight must not overwrite it, see `learnLocation`), then re-derived: on the
+   * root's location it gets its agent's rules again, elsewhere it keeps deny-all. A child
+   * opencode does not move (another workspace, a failed move) sends nothing and stays where
+   * it is. The root's and the child's moves arrive in either order; each re-derives.
+   */
+  onMoved(data: { sessionID: string; location: { directory: string } }): void {
+    const child = this.children.get(data.sessionID)
+    if (!child) return
+    child.location = data.location.directory
+    void this.patchChild(data.sessionID)
+  }
+
+  /**
+   * A reconnect may have missed moves: forget every child's location (the next patch reads
+   * it again; one that cannot be read counts as off) and re-derive them all.
+   */
+  relearnLocations(): void {
+    for (const child of this.children.values()) child.location = undefined
+    this.repatchChildren()
+  }
+
   /** `session.agent.selected` on a known child: its agent's rules changed. */
   onAgentSelected(data: { sessionID: string; agent: string }): void {
     const child = this.children.get(data.sessionID)
@@ -153,6 +186,8 @@ export class ChildRulesetKeeper {
     if (childPatchGate) await childPatchGate(childID)
     await this.host.loadAgents()
     await this.learnLocation(childID, child, client)
+    // Deleted upstream meanwhile: nothing left to govern.
+    if (!this.children.has(childID)) return
     const parentRules =
       child.parentID === this.host.rootSessionId()
         ? this.host.rootRules()
@@ -161,7 +196,11 @@ export class ChildRulesetKeeper {
     // Read with the rules, after the last await: a move in between re-patches this child.
     const offLocation = this.offLocation(child, true)
     const parentKey = JSON.stringify(parentRules) + (offLocation ? '\0off' : '')
-    if (!force && !child.unpatched && child.parentKey === parentKey) return
+    if (!force && !child.unpatched && child.parentKey === parentKey) {
+      // Unchanged for this child, but a grandchild's location may have changed under it.
+      this.patchGrandchildren(childID)
+      return
+    }
     const agent = this.host.agentInfo(child.agent)
     if (!agent)
       logger.warn(
@@ -202,6 +241,10 @@ export class ChildRulesetKeeper {
           )
       }
     }
+    this.patchGrandchildren(childID)
+  }
+
+  private patchGrandchildren(childID: string): void {
     for (const [grandchildID, grandchild] of this.children)
       if (grandchild.parentID === childID) void this.patchChild(grandchildID)
   }
@@ -214,10 +257,23 @@ export class ChildRulesetKeeper {
   ): Promise<void> {
     if (child.location || !this.host.rootLocation) return
     try {
-      child.location = (await client.getSession(childID)).location?.directory
+      // After the read, not as `??=`'s right side: a move that landed meanwhile wins.
+      const read = (await client.getSession(childID)).location?.directory
+      child.location ??= read
     } catch (err) {
+      if ((err as { status?: unknown }).status === 404) {
+        logger.debug(this.host.logSource, `child ${childID} is gone: forgotten`)
+        this.forget(childID)
+        return
+      }
       logger.debug(this.host.logSource, `child ${childID} location not read: ${errText(err)}`)
     }
+  }
+
+  /** Drop a child deleted upstream, and its descendants. */
+  private forget(childID: string): void {
+    this.children.delete(childID)
+    for (const [id, child] of [...this.children]) if (child.parentID === childID) this.forget(id)
   }
 
   /**

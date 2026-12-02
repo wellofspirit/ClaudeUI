@@ -51,6 +51,12 @@ Each of these cost a session hours, most of them more than once.
 
 - **One worktree per bump.** Three sessions once shared a dirty checkout; another switched branches
   in the main checkout while a second session used it.
+- **A worktree session cannot run git in the main checkout**, `vendor/*-src` included (even through
+  a symlink). Read upstream diffs through the GitHub API (`gh api repos/<o>/<r>/compare/<a>...<b>`,
+  `contents/<path>?ref=<tag>`), and give the owner the one-line fetch + checkout command at the start:
+  the opencode protocol regeneration needs the new tag there and blocks the gate until it lands.
+- **The verifier has no Write tool and its shell refuses JS heredocs**: the orchestrator writes its
+  stand-in model and fixtures (2026-12-01's is in that bump's `.work/…/verify/standin.mjs`).
 - **ADR numbers collide** across branches: check every remote branch for the next free number
   before using it.
 - **Decisions waiting on the owner go stale**: re-check upstream before implementing.

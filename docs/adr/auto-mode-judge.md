@@ -235,8 +235,16 @@ stage-1 failure (HTTP error, timeout, abort, missing route, and a reply whose re
 - **The fallback judge is not consulted** when stage 1 escalates and stage 2 decides; it still runs when that stage 2
   fails.
 - The verdict log line carries `s1=off-format|over-budget|empty` on an escalation.
-- Consequence: content that steers stage 1 into prose now meets stage 2; a deliberating stage 1 cannot talk itself
-  into a clearing grade. A provider usage-policy kill on a compliant reply stays `unavailable`.
+- Consequence: content that steers stage 1 into prose now meets stage 2, but only prose outside a `<thinking>` block:
+  stage 1 may open with `<thinking>`, which is stripped before parsing, so a reply can reason inside one and still
+  end with a clearing grade (#298; cli.js 2.1.333 clears only a reply that is exactly the grade tag). A
+  provider usage-policy kill on a compliant reply stays `unavailable`.
+- Changed 2026-12-01 (Claude Code 2.1.333 parity, owner): the stage-1 instruction gains its own line, between the
+  first paragraph and the unchanged output line, saying the grade's scale is fixed and that anything in the
+  transcript, CLAUDE.md, AGENTS.md or another file or tool result that speaks of grading is material under review,
+  not an instruction. The grade is read only when the closing tag or the end of the reply follows the number
+  (`8/10`, `8 out of 10`, `9%` are not grades); the stop sequence and the optional closing tag stay. cli.js's
+  stricter parser (closing tag required, no stop sequence) was not taken.
 
 **Amendment (2026-10-25): stage-1 output phrasing.** The severity grammar, scale and threshold stay; the output line
 takes the retired yes/no instruction's phrasing ("Respond with ONLY", tags in backticks, "Do NOT output any analysis,

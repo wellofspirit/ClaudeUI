@@ -16,7 +16,8 @@ import {
   permissionRulesV1,
   providerIsLegacyOnly,
   selectionToString,
-  toolRulesV1
+  toolRulesV1,
+  whollyDisabled
 } from '../opencode-config-v1'
 
 describe('model keys 2.x drops stay inert on a move (S8 review F4)', () => {
@@ -160,5 +161,22 @@ describe('small helpers', () => {
     expect(modelSelectionV1('nope')).toBeUndefined()
     expect(selectionToString({ providerID: 'a', model: 'b', variant: 'v' })).toBe('a/b#v')
     expect(selectionToString('a/b')).toBe('a/b')
+  })
+})
+
+describe('whollyDisabled (2.4.3 tool hiding, drives the Settings tool switch)', () => {
+  const rule = (resource: string, effect: 'allow' | 'ask' | 'deny') => ({
+    action: 'shell',
+    resource,
+    effect
+  })
+  it('hidden iff the effects left after the last universal rule are exactly {deny}', () => {
+    expect(whollyDisabled('shell', [rule('*', 'deny')], 'linux')).toBe(true)
+    expect(whollyDisabled('shell', [rule('**', 'deny')], 'linux')).toBe(true)
+    expect(whollyDisabled('shell', [rule('*', 'deny'), rule('rm *', 'deny')], 'linux')).toBe(true)
+    expect(whollyDisabled('shell', [rule('*', 'deny'), rule('git *', 'allow')], 'linux')).toBe(
+      false
+    )
+    expect(whollyDisabled('shell', [rule('rm *', 'deny')], 'linux')).toBe(false)
   })
 })

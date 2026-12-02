@@ -14,7 +14,7 @@ bump, the brief adds:
   quote ClaudeUI's line next to upstream's.
 - Commands: the engine's offline tests against both the current pin and the candidate where a binary override
   exists (e.g. `OPENCODE_V2_BIN` + `OPENCODE_V2_ALLOW_VERSION_MISMATCH=1`).
-- Fetching tags into `vendor/<engine>-src` is the only git write allowed.
+- Fetching tags into `vendor/<engine>-src` is the only git write allowed, and only from the main checkout; a worktree session reads upstream through the GitHub API instead (traps.md).
 
 ## `orch-implementer` — the bump itself
 

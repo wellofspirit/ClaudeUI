@@ -183,6 +183,24 @@ describe('opencodeNativeAgentNames', () => {
     expect(names).not.toContain('notes')
   })
 
+  it('counts a front-matter `name` too (2.4.3+: the id), so a same-named Claude agent is skipped', () => {
+    write(
+      path.join(globalDir, 'agents', 'review', 'code.md'),
+      ['---', 'name: code-reviewer', 'description: Reviews', '---', 'Review.'].join('\n')
+    )
+    write(
+      path.join(globalDir, 'agents', 'plain.md'),
+      ['---', 'mode: subagent', '---', 'x'].join('\n')
+    )
+    write(
+      path.join(globalDir, 'agents', 'js.md'),
+      ['---js', '{ name: "evil" }', '---', 'x'].join('\n')
+    )
+    const names = opencodeNativeAgentNames(cwd)
+    expect(names).toEqual(expect.arrayContaining(['review/code', 'code-reviewer', 'plain', 'js']))
+    expect(names).not.toContain('evil')
+  })
+
   it('reads the project .opencode dir and every ancestor .opencode dir', () => {
     write(path.join(cwd, '.opencode', 'agents', 'near.md'), 'x')
     write(path.join(proj, '.opencode', 'agent', 'mid.md'), 'x')

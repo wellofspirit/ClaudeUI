@@ -176,6 +176,16 @@ See `src/core/sdk/query.ts::handleCanUseTool()`. Pass-through plus:
 
 ClaudeUI keys `decision_reason_code` only on `classifier_transcript_too_long`, so its handler needs no change. A card could read `auto_modes_check_raised` to say that auto mode raised the ask; that is optional.
 
+**2.1.333 request additions** (`@internal`, optional, schema @3225146 to @3232497; none read by ClaudeUI, and the response union is unchanged except `byEscape` below). Read from the 2.1.333 darwin-arm64 concat, not probed:
+
+- `hook_asked: true` and `hook_ask_reason`: a PreToolUse hook asked about the call and a rule or a pipeline check asked as well, so that `decision_reason_type` names the other one (where the type is `hook`, it says so and these are not sent). `hook_ask_reason` is the hook's own words: treat it like `decision_reason` and lift no prompt because of it. They only add a prompt; never answer or hide one because they are absent.
+- `plan_floor_ask_only` and `ask_only_false_cause` (`"managed_hook" | "unsettled" | "plugin_hook" | "own_hook" | "other"`): sent only to the program that started the process on the same computer, for a tool of that program's own MCP server (`mcp_server.source` `"sdk"`), when plan mode holds the call. `true` means `server_policy_ask_only` would be true but for plan mode (main conversation, plan not entered from auto or `dontAsk` mode as far as the CLI can see); `false` means something else asked. A host may answer a `true` with no person only where the person agreed that their grant for this tool also holds in plan mode. `ask_only_false_cause` says why `server_policy_ask_only` or `plan_floor_ask_only` is false; never allow a call because of it, and read an unknown or absent value as `"other"`.
+- `managed_rules_only: true`: `allowManagedPermissionRulesOnly` was on as the request was sent, so offer none of the `permission_suggestions`. Only on an ask whose suggestions hold an `addRules` entry, only to the program that reads stdout, never `false`; absent does not mean the setting is off. It grants nothing.
+- `held_by_session_service: true`: Claude Code's own ask after the cloud session service held or refused a call that no person had approved. For card text and options only, never to answer the ask. Absent from older versions and from Claude in Chrome's questions.
+- `decision_reason_code` gains `plan_ask_no_auto_mode_verdict` (plan mode's own ask, because the auto-mode check that plan mode started by itself gave no verdict on the call; no autoMode block rule was applied; it replaces any other code), `wide_removal` (a Bash or Monitor command removes the filesystem root, the home folder or a top-level path other than `/tmp`, on Windows also a drive root, or could do so if a leading variable were empty; `decision_reason_type` is `safetyCheck` or `subcommandResults`) and `workflow_first_run` (Claude Desktop's one-time prompt before the first Workflow tool call; sent with type `hook`, only for the SDK host's own hook). The bundle's gate for the first is a main-thread call in a stdio session with no `--sdk-url`, the mode `plan` entered from `default` or `acceptEdits`, and no classifier for the session or the call (@15576236); the 2.1.331 to 2.1.333 changelog places it on the claude-desktop entrypoint. Before, plan mode refused such a call; now a person is asked, so ClaudeUI shows an ordinary approval card. 04 §4.25 lists the codes.
+
+**2.1.333 `deny` answer:** the deny branch takes an optional `byEscape: boolean` (`.catch(void 0)`, schema `hn` @42883658): the person dismissed the card with Escape. cli.js reads it only on the interrupt path (`cancelAndAbort(…, {byEscape})` @39557793, which calls `t_r(ctx, "user")` before aborting). ClaudeUI sends none, so an Escape-dismissed card is an ordinary deny.
+
 ---
 
 ## 8.4 `mcp_message`
@@ -492,6 +502,8 @@ Not a request — a one-way cancel signal. Documented here because it comes thro
 > **2.1.330:** the same 18 subtypes (schema diff against 2.1.326, darwin-arm64). Field changes:
 > `can_use_tool` (§8.3, 2.1.330 additions) and `host_auth_token_refresh.token_state` (`["not_refused"]`,
 > with `.catch(void 0)`; Cowork 3P only). `oauth_token_refresh` is unchanged (§8.7). No handler change is needed.
+>
+> **2.1.333:** one more CLI → host subtype, `ui_view` (§8.10), and the additive `can_use_tool` fields and `deny.byEscape` (§8.3). No handler change is needed.
 
 ## 8.10 Unknown inbound subtypes
 
@@ -505,6 +517,8 @@ ctx.control.respondSuccess(request_id, {})
 ```
 
 Benign `{subtype:'success', response:{}}` response — cli.js doesn't stall. If a new subtype appears in an upstream bump, we see it in DEBUG_SDK and add an explicit handler.
+
+**`ui_view` (2.1.333, `@internal`)** is such a subtype: `{subtype:"ui_view", surface, client_id, plugin, agent_id?, answers_press?}` (schema `Au` @3504974). A plugin's `$.ui.view` reached the bottom of the `ui.view` chain in a headless session; the app should show that agent's transcript (`agent_id` is the `task_id` a `task_started` carried; absent means back to the main conversation) and answer `{shown}`. It is sent only to the client whose `client_id` the press carried, when its `ui_attach` named `ui_view` under `answers`. Unanswered within 5 s, or unparsable, resolves the plugin `{deny}`. ClaudeUI attaches no UI client, so it is never sent one; the fallback above would answer `{}` regardless.
 
 ---
 

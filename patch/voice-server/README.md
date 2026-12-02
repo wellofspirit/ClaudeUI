@@ -711,3 +711,11 @@ of the three pristine 2.1.330 concats (`CLAUDEUI_CLI_VENDOR_DIR`); each applied 
 marker. The 2.1.330 dispatch loop also gained a cli.js-native `dictate` request (speech the host
 recorded → text, behind a server flag; `docs/protocol-cc/07-control-outbound.md` §7.3). It does not
 replace this patch: a public build answers it only for the VS Code extension.
+
+## 2.1.333 check (no re-anchor)
+
+`apply.mjs` applies unchanged: `scripts/check-patches-cross-platform.mjs` applied and verified it on
+the win32-x64, darwin-arm64 and linux-x64 2.1.333 bundles. On darwin-arm64 the voice function is
+exported as `aRo` and dynamically imported from `chunk-exc9r4zv.js`, the success helper is `bn` (four
+call sites), and the marker lands in `chunk-707wpy3m.js`. The live `voice-server-anchors` suite passed
+on the rebuilt binary.

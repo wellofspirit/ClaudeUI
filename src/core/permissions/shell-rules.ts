@@ -2746,12 +2746,20 @@ const LAUNCHERS: readonly string[] = [
   'new-object'
 ]
 
-/** Tools where ANY rule bypasses the classifier (cli.js `Mwo` / `Fn` / the Appifact REPL). */
+/**
+ * Tools where ANY rule bypasses the classifier (cli.js `Mwo` / `Fn` / the Appifact REPL).
+ * CronCreate / ScheduleWakeup are documented parity with cli.js 2.1.333 `zOn` (gated there by
+ * CLAUDE_CODE_QUIET_GIRAFFE ?? flag bot_protected_tengu_quiet_giraffe, which ClaudeUI cannot read,
+ * so always on here). ClaudeUI's own allow-rule skip never matches these tools today and Claude
+ * sessions are judged by cli.js; the entries only keep the predicate equal to cli.js's.
+ */
 const ALWAYS_BYPASSING_TOOLS: ReadonlySet<string> = new Set([
   'Agent',
   'Task',
   'Monitor',
-  'AppifactRepl'
+  'AppifactRepl',
+  'CronCreate',
+  'ScheduleWakeup'
 ])
 
 /**
@@ -2932,8 +2940,8 @@ function contentBypasses(content: string, tool: 'Bash' | 'PowerShell'): boolean 
  * `$HOME/bin/*`, `/usr/local/bin/*`, `py*`, `python3.11 *`, `timeout 60 *`,
  * `bash -c *`, `/usr/bin/npm run:*`, `pnpm dlx *`); a launcher shape (`g`, `g:*`,
  * `g *`, `g*`, `g -…*`) over the union launcher list, except Bash's
- * `python[digits.]* -m dotted.module:*`; and any `Agent`, `Task`, `Monitor` or
- * `AppifactRepl` rule. Pure over the rule string — `autoMode.classifyAllShell` is
+ * `python[digits.]* -m dotted.module:*`; and any `Agent`, `Task`, `Monitor`,
+ * `AppifactRepl`, `CronCreate` or `ScheduleWakeup` rule. Pure over the rule string — `autoMode.classifyAllShell` is
  * the caller's input. `Bash(git:*)`, `Bash(npm:*)`, `Bash(bun run test:*)` and
  * `Bash(timeout 60 make *)` are NOT bypassing (parity: they survive in cli.js
  * too).

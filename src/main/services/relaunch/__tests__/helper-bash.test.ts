@@ -114,17 +114,20 @@ function fixture(opts: {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relaunch-helper-')))
   const state = path.join(root, 'state')
   fs.mkdirSync(state)
+  // Signed: these fakes are launched (fake-install.ts explains why macOS needs that).
   const install = makeFakeApp(
     path.join(root, 'ClaudeUI.app'),
     '1.0.0',
-    opts.installMode ?? 'healthy'
+    opts.installMode ?? 'healthy',
+    { sign: true }
   )
   const token = newToken()
   const files = jobFiles(state, token)
   const staged = siblingPath(install, 'update', '2.0.0', token, 'darwin')
   if (opts.staged && opts.staged !== 'missing')
     makeFakeApp(staged, '2.0.0', opts.staged === 'no-marker' ? 'healthy' : opts.staged, {
-      marker: opts.staged !== 'no-marker'
+      marker: opts.staged !== 'no-marker',
+      sign: true
     })
   const backup = backupPathFor(install, '1.0.0', token, 'darwin')
   const failed = failedPathFor(install, '2.0.0', token, 'darwin')
@@ -301,7 +304,15 @@ describe
       expect(versionOf(f.install)).toBe('1.0.0')
       expect(versionOf(f.failed)).toBe('2.0.0')
       expect(fs.existsSync(f.backup)).toBe(false)
-      const l = launches(f.launchesFile)
+      // The result lands as the old build is launched, before that launch records itself.
+      const l = await waitFor(
+        () => {
+          const seen = launches(f.launchesFile)
+          return seen.length >= 2 ? seen : null
+        },
+        5000,
+        'the old build to relaunch'
+      )
       expect(l.map((x) => x.version)).toEqual(['2.0.0', '1.0.0'])
       // The unhealthy new build was stopped (by pid); the old one runs.
       await waitFor(() => !alive(l[0].pid), 3000, 'the new build to stop')

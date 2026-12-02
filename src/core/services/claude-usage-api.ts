@@ -56,7 +56,10 @@ const USAGE_API_URL = 'https://api.anthropic.com/api/oauth/usage'
  * `TOKEN_URL`. The second pair belongs to a localhost object
  * (`OAUTH_FILE_SUFFIX: '-local-oauth'`), and each object also carries a
  * `DESIGN_CLIENT_ID` for a different scope family. Staging falls back to the
- * production object.
+ * production object. (cli.js 2.1.333 no longer carries the localhost object:
+ * `-local-oauth` is gone and only the production object and the
+ * `-custom-oauth` one remain; the production object gained a
+ * `CHATS_CLIENT_ID`. The id below is unchanged.)
  *
  * WHAT WAS HERE BEFORE S2g: `console.anthropic.com/v1/oauth/token`,
  * `client_id: 'cli'` and a form-encoded body, unchanged since `6cde0e7c`. Both

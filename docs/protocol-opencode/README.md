@@ -14,15 +14,15 @@ imported from `auth.json` (`credential-store.ts`).
 
 ## Pin
 
-- opencode **2.3.2**, tag `v2.3.2`, commit `c0ad18b402eb2827fc1ee71c171b1177b3fc02d1` (verified
-  against upstream's `refs/tags/v2.3.2`). The wire types come from the spec the 2.3.2 binary
+- opencode **2.4.3**, tag `v2.4.3`, commit `4e517ca4987fd57daffef1b47dd16c31c165b114` (verified
+  against upstream's tag through the GitHub API). The wire types come from the spec the 2.4.3 binary
   SERVES, not from upstream's committed `packages/protocol/openapi.json` (see Generated types;
-  at 2.3.2, as at 2.3.0, the served spec differs from the committed one in 16 added, 2 removed and 52 changed
-  components and 3 operations, all in the `Event`/`Session`/`Form`/`Shell` groups: informational —
+  at 2.4.3, as since 2.3.0, the served spec differs from the committed one in 16 added, 2 removed and 52 changed
+  components, all in the `Event`/`Session`/`Form`/`Shell` groups, plus descriptions on 90 operations: informational —
   upstream's committed spec names the encoded `Event.Version` literals by a hash of their shape,
   the served one by Effect's encounter order, `Event.VersionEncoded_<n>`, so every durable event
-  that references one differs). The served spec is 532 schemas / 173 operations (2.3.0: 515 / 170;
-  2.2.6: 511 / 170; 2.2.5: 363 / 169). At 2.2.6 it began naming every event
+  that references one differs). The served spec is 575 schemas / 195 operations (2.4.1: 542 / 178;
+  2.3.2: 532 / 173; 2.3.0: 515 / 170; 2.2.6: 511 / 170; 2.2.5: 363 / 169). At 2.2.6 it began naming every event
   payload as its own schema (`V2Event` and the `session_*` family; the events ClaudeUI consumes
   are still the hand-curated `events.ts`), added `Job` (`experimental.job.list`) and
   `Provider.CacheWarming`, and dropped `Event.SeqEncoded` / `PersistentPty.ReadLinesEncoded`
@@ -133,6 +133,28 @@ state="…" description="…">`; `content.ts` `subagentReport` reads both). Conf
     `execute` — and `webfetch` is not registered at all) and `compaction.background`;
     `experimental.shell_timeout_background`/`background_compaction` are gone, and a leftover key is
     dropped silently (`config/normalize.ts` copies only known keys).
+    **2.4.2 and 2.4.3 change behaviour ClaudeUI relies on** (event sources reviewed: `server.connected`
+    data gains an optional `stream` id; the union gains `experimental.push.updated` and the
+    space-subscribed `experimental.space.*`, both uncurated; `Model.Type`, `Agent.Info.instructions`
+    and descriptions otherwise — `protocol-v2/events.ts`). Routes are additive (experimental push,
+    space, flag, browser tunnel and skill file). Built-in agent rules are unchanged except a new
+    baseline `skill *@sha256:* ask` in every agent (§Permissions, §Dispatch targets: it maps to no
+    rule on a dispatch target). Each change below is handled where it lands:
+  - **Moving a session moves its children** and wakes each finished one to deliver the move
+    (§Worktree moves).
+  - **Tool hiding follows `PermissionPolicy.isActionDenied`**, and saved "always" rows are a
+    fallback layer (§Permissions).
+  - **A web fetch's "always" saves the site only** (`[origin, origin/*]`, #66000; §Permissions).
+  - **Flagged direct tools**: `cd` and `machine_{copy,move,forward,unforward}` (flag `machines`) join
+    `machine_list` in the deny list (§Permissions); `generate_image`/`generate_video` become Code
+    Mode tools but stay direct while ClaudeUI hides `execute`; the `codemode_agents`, `mcp_skills`,
+    `compaction_jobs` and `browser_stream_tunnel` flags arrive (only `todo` stays opt-in-only).
+  - **A markdown agent's string `name` is its id** (#67051); ClaudeUI keeps it on save and drops it
+    on a rename (`opencode-agents.ts`).
+  - Accepted as is: sending to an archived session unarchives it; automations keep running after a
+    failed run (no auto-pause) and an automation's shell timeout fails the call; a paired phone
+    gets push notifications; an unborn git repo gets its own project id; Esc-takes-back is a
+    client feature (no server change).
 
 - **One pin.** The version is the harness manifest's `tested`
   (`src/shared/harness-manifests/opencode.json`); `scripts/generate-opencode-protocol.mjs` reads it
@@ -314,7 +336,14 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   (2.4.0; `experimental_image_generate` before),
   MCP tools as `<server>_<tool>`. Dead 1.x keys are dropped (`list`, `todowrite`,
   `doom_loop`, `lsp`, `batch`, …).
-- A whole-category deny (`resource:"*"`) last for its action HIDES the tool from the model.
+- Tool hiding (2.4.3, `permission/policy.ts` `isActionDenied`) over the flat agent-then-session rules
+  matching the tool's action: start from `{ask}`; a rule with a universal resource (`*`, `**`, `* *`:
+  `isUniversalPattern`) resets the reachable effects to its own, any other rule adds its effect. The
+  tool is HIDDEN from the model iff what is left is exactly `{deny}`: a narrow deny after a `*` deny
+  keeps it hidden, a narrow allow or ask keeps it offered (2.4.2 and before: only when the LAST
+  matching rule was a `*` deny). ClaudeUI's copies are `v2ToolHidden` and the Settings `whollyDisabled`
+  (one implementation, `actionHiddenByRules`). The user's saved "always" rows are a `fallback` layer
+  that only settles an `ask`; they never turn a hidden tool visible or override a deny.
 - **Since 2.2.0 hiding `execute` does NOT hide the Code Mode tools** (`packages/core/src/tool.ts`
   `snapshot`: "Without Code Mode its tools would be unreachable, so expose them as direct tools
   instead"): they are offered as DIRECT tools, and most carry no permission check of their own
@@ -323,7 +352,10 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   asks `external_directory` for a destination outside the project). So in EVERY mode
   ClaudeUI wholly denies `opencode_session_*`, `opencode_worktree_*`, `opencode_artifact_*`,
   `opencode_automation_*` and `opencode_schedule_*`, plus (2.4.0) the EXACT ids `automation_create|list|pause|resume|delete`,
-  `machine_list` and `opencode_list_mcp_events` (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`,
+  `opencode_list_mcp_events` and the flagged tools (`experimental.machines`; 2.4.3 `tool/plugin/machine.ts`, `cd.ts`) `cd`
+  (moves the session's cwd, which ClaudeUI's path rules resolve against; its id has no `_`, so auto
+  mode's `*_*` ask misses it), `machine_list`, `machine_copy`, `machine_move`, `machine_forward` and
+  `machine_unforward` (no permission check at all) (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`,
   next to the Code Mode deny and moved last by `wireOrder`, so no user allow re-opens them) — the
   model must not rename or move the session, create or remove worktrees, publish artifacts or set
   up automations on its own. `opencode_models`, `opencode_list_mcp_resources` and
@@ -356,8 +388,9 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   unterminated quote) FAILED the call before any ask with `{"type":"unknown","message":"Portable
 shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`) asks
   `external_directory *` plus `shell <full command>` instead (the user is asked twice, accepted);
-  if ANY `shell` deny rule exists, even an unrelated one, the call still fails with the same
-  `unknown` error (`UnverifiableError`), no ask raised. Contract cases `(b2)`/`(b3)` in
+  the call still fails with the same `unknown` error (`UnverifiableError`), no ask raised, when a
+  `shell` deny is reachable after the last universal `shell` rule (2.4.3: a narrow deny the `*` rule
+  superseded no longer counts; 2.4.0 to 2.4.2: any `shell` deny rule). Contract cases `(b2)`/`(b3)` in
   `ruleset.contract.integration.test.ts` use an unterminated quote, opaque to both the bash and the
   PowerShell scanner. A foreground subagent result is no longer wrapped at all: subagents always run
   in the background and only the `<background-result kind="subagent">` report carries the envelope.
@@ -383,6 +416,9 @@ shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`
   `permission.rejected` and the model reads the message. So every ClaudeUI reject and form cancel
   carries a message, and `OpencodeClient` refuses a blank one before sending. ClaudeUI never sends
   `always`: opencode's saved table is shared with the user's own opencode.
+  A `webfetch` ask saves `[origin, origin/*]` since 2.4.2 (#66000), so ClaudeUI's host-side "Allow for
+  session" (`session-allows.ts`) covers that site only (not `a.example.evil.com`, `a.example@evil.com`,
+  another port or scheme). Redirect hops of a fetch are checked for `deny` only, never asked (unchanged).
 - A deny rule answers server-side: the call fails `permission.rejected` "Permission denied:
   <action>" (no rule dump). Path resources are relative to the session dir for any file in it or
   its git worktree (`../x` from a sub-dir), absolute otherwise; ClaudeUI compiles deny/ask path
@@ -396,7 +432,10 @@ shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`
   (`agent`, `description`, `prompt`, `model`, `sessionID`; 2.3.0 dropped `background`) comes from its
   `tool.called`, which is published before the ask. The depth check (`experimental.subagent_depth`,
   default 1) runs before the ask. `websearch` asks with `resources:[query]`, `metadata` = input;
-  `skill` with `resources:[skill id]`, after the skill lookup. Auto mode asks for all three
+  `skill` with `resources:[id, id@version]` and `save:[id@version]` (2.4.3, flag `mcp_skills`: a versioned skill,
+  e.g. from an MCP server, is approved per version; every built-in agent also carries the baseline
+  `{skill, *@sha256:*, ask}`, which ClaudeUI does not carry into a dispatch, `caller-restriction.ts`),
+  after the skill lookup. Auto mode asks for all three
   (ADR-111 §2).
 
 ## Forms
@@ -462,8 +501,23 @@ projectID, subpath}`. One feed sees it, because `/api/event` is cross-location.
 - The location's project directory is the worktree root, so the main checkout is EXTERNAL:
   reading it raises an `external_directory` ask.
 - Edit asks name worktree-relative paths, and AGENTS.md is reloaded for the new directory.
-- Children created after the move inherit the new location. Existing children stay where they
-  were, and a child resumed by `sessionID` keeps its old directory.
+- Children created after the move inherit the new location. Existing children follow (2.4.2+,
+  upstream #66215): after queuing the root's move, `session/move.ts` lists the children of the
+  root's old directory (`store.list({directory, parentID})`), keeps those in the same
+  `workspaceID`, and moves each one the same way, recursively. A child in another workspace is
+  not moved, and a failed child move only logs a warning. A child resumed by `sessionID` after
+  that is in the new directory.
+- **A child's move.** Each child announces its own `session.moved` (its location is where it
+  works now), and the order against the root's is not fixed (an idle child's comes first, a
+  running child's at its next step boundary, after the root's). A FINISHED child is also woken
+  for it: `session.inbox.enqueued{item:{type:"move"}}`, `session.execution.started`,
+  `session.inbox.delivered`, `session.moved`, `session.execution.succeeded`, with no step, text
+  or tool event. It is stored as a `location-switched` row plus an `idle` row (succeeded) and
+  has no assistant row. Upstream sends the parent no report for it (`subagent-report.ts`: a
+  period with no assistant message reports nothing unless a Job promised a result). A RUNNING
+  child gets no wake of its own: the move item is delivered at its step boundary inside its
+  one execution, and the child ends and reports once, normally. Contract case:
+  `worktree-move.contract.integration.test.ts`.
 - The session's `permissions` survive the move unchanged.
 
 **What ClaudeUI does** (`OpencodeSession`):
@@ -480,8 +534,24 @@ projectID, subpath}`. One feed sees it, because `/api/event` is cross-location.
   5. Asks wait for the re-root to finish.
 - **User settings after a move.** Deny and ask rules are the union of the spawn directory's and
   the location's settings. Allow rules come from the location's settings only.
-- **Subagents left behind.** A child still running in another directory gets the deny-all
-  ruleset, and its asks are refused on the host side.
+- **Subagent children.** A child's ruleset follows where the child works
+  (`ChildRulesetKeeper.onMoved`, from the child's own `session.moved`): on the root's location
+  it gets its agent's rules again, anywhere else it keeps deny-all and its asks are refused on
+  the host side. A child opencode did not move (another workspace, a failed move) stays
+  deny-all. A running child is deny-all between the root's re-root and its own move (its next
+  step boundary), so its tool calls in that window are refused: fail closed. Accepted residual
+  (owner, 2026-12-01): its first step after the move most likely starts before the re-PATCH that
+  follows its `session.moved` lands, so that step is offered no tools and the child may end its
+  run there (before 2.4.2 it stayed deny-all for the rest of the run; #298). The catch-up after
+  a reconnect forgets every child's location and re-reads it.
+- **The move-only wake of a finished child** reopens no run and sends no second notification:
+  the mapper reopens a finished child's run (or interrupts a user-stopped child again) only at
+  the first work event of an execution (`session.step.*`, `text.*`, `reasoning.*`, `tool.*`,
+  `permission.asked`, `form.created`), and an execution with none that ends clean (succeeded, or
+  interrupted by shutdown) changes nothing. One that fails, or is interrupted otherwise, is
+  reported as upstream reports it. A re-read decides from the rows (an assistant row since the
+  turn began is work). Cold history agrees: an idle row with no assistant row since the
+  previous idle does not end a run (`history.ts` `lastWorkIdle`).
 - **Reconnect and resume.** Both lease the server's location. A move that happened while the
   feed was down is picked up at catch-up. If a worktree the session ENTERED was removed while
   the session was closed, the session moves back to its recorded original directory and shows a

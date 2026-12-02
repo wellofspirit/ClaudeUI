@@ -24,7 +24,8 @@
  * - `claudeui_exit_worktree` moves back (the worktree stays on disk), and is a
  *   no-op refusal in a session that never entered;
  * - plan mode and subagent children are not offered either tool;
- * - a child created before the move and resumed after it cannot act.
+ * - a child created before the move follows it (opencode 2.4.2+ moves children with their root) and
+ *   keeps normal rules there; a move wakes a finished child without a ghost run.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -109,6 +110,7 @@ import { clearSyncSubscribersForTests } from '../../core/services/sync-host'
 import { formatRequests } from './harness/diagnostics'
 import {
   createApi,
+  EventFeed,
   untilReportsRead,
   createHome,
   describeV2,
@@ -629,7 +631,7 @@ describeV2('opencode 2.x contract: the production session enters and exits a wor
     for (const name of WORKTREE_TOOLS) expect(parent.tools).toContain(name)
   }, 90_000)
 
-  it('a child created before the move and resumed after it cannot read: its call is denied, not executed', async () => {
+  it('a child created before the move follows the root (opencode moves it) and is governed there: it reads the worktree, never the old directory', async () => {
     holder.allow = ['Read']
     try {
       const repo = newRepo()
@@ -648,30 +650,176 @@ describeV2('opencode 2.x contract: the production session enters and exits a wor
         ).data
         return real(info.location.directory) === real(worktree)
       }, 'the session located in the worktree')
-      // The re-root leaves the old child deny-all.
+      // opencode moved the child with it; once the child's own move is seen its rules are
+      // the agent's again (the root's ruleset re-derived for the worktree), not deny-all.
       const childID = String(of('session:task-notification').at(-1)?.taskId)
       await until(async () => {
-        const child = await api.ok('session.get', { params: { sessionID: childID } })
-        return (child.data.permissions ?? []).some(
-          (rule) => rule.action === '*' && rule.resource === '*' && rule.effect === 'deny'
+        const child = (await api.ok('session.get', { params: { sessionID: childID } })).data
+        const rules = child.permissions ?? []
+        return (
+          real(child.location.directory) === real(worktree) &&
+          rules.length > 1 &&
+          !rules.some((r) => r.action === '*' && r.resource === '*' && r.effect === 'deny')
         )
-      }, 'the pre-move child made deny-all')
+      }, 'the pre-move child located in the worktree with normal rules')
 
       const resultsBefore = of('session:subagent-tool-result').length
       const requestsBefore = fixture.requests.length
       await subagentTurn(session, `[subresume] ${tag}`)
-      // Deny-all hides every tool from the resumed child: it is asked with none, so it
-      // cannot read, and nothing it ran reached the transcript.
+      // Resumed after the move it can act, and acts in the worktree.
       const resumed = fixture.requests
         .slice(requestsBefore)
         .filter((request) => request.lastUserText.includes('child reads again'))
       expect(resumed.length).toBeGreaterThan(0)
-      for (const request of resumed) expect(request.tools).toEqual([])
-      expect(of('session:subagent-tool-result').slice(resultsBefore)).toEqual([])
-      // The file the stale child would have read never reached the model.
+      expect(resumed[0].tools).toContain('read')
+      expect(
+        of('session:subagent-tool-result')
+          .slice(resultsBefore)
+          .some((r) => r.isError === false)
+      ).toBe(true)
+      // Containment: the file only the OLD directory holds never reached the model.
       expect(JSON.stringify(fixture.requests)).not.toContain('stale-child-marker')
     } finally {
       holder.allow = []
     }
   }, 150_000)
+
+  /**
+   * S-OC-move (opencode 2.4.2+, upstream #66215): a root's `session.move` also moves each of its
+   * children (same workspace, recursively) and wakes each to apply it. Pins what the wire carries
+   * for a finished and for a running child, and what ClaudeUI makes of it: the move-only wake
+   * reopens no run and sends no second notification, and a moved child's ruleset follows its own
+   * `session.moved` (never deny-all while it sits where the root is).
+   * Order assertions are upstream's only; where ClaudeUI's own PATCH lands among them depends on
+   * which of the root's and the child's moves arrives first.
+   */
+  it('a root move moves its children: the finished one is woken for it (no ghost run), both keep normal rules', async () => {
+    holder.allow = ['Read']
+    const feed = await EventFeed.subscribe({ url: conn.baseUrl, password: conn.password } as never)
+    try {
+      const repo = newRepo()
+      const session = newSession(repo)
+      await subagentTurn(session, `[subread] ${nonce('movechild')}`)
+      const rootID = session.getSessionId()!
+      const finishedID = String(of('session:task-notification').at(-1)?.taskId)
+      const info = async (id: string) =>
+        (await api.ok('session.get', { params: { sessionID: id } })).data
+      const normalRules = (id: string) => async () => {
+        const rules = (await info(id)).permissions ?? []
+        return (
+          rules.length > 1 &&
+          !rules.some((r) => r.action === '*' && r.resource === '*' && r.effect === 'deny')
+        )
+      }
+      const locatedAt = (id: string, dir: string) => async () =>
+        real((await info(id)).location.directory) === real(dir)
+      const quiet = async () => {
+        await new Promise((done) => setTimeout(done, 2_500))
+        await untilReportsRead(api, rootID)
+      }
+      /** A session's wire events since `from`, less deltas and ClaudeUI's own PATCH. */
+      const wire = (id: string, from: number) =>
+        feed.events
+          .slice(from)
+          .filter((e) => (e.data as { sessionID?: string }).sessionID === id)
+          .filter(
+            (e) =>
+              !/\.(delta|ended|started|streamed|updated)$/.test(e.type) || /execution/.test(e.type)
+          )
+          .filter((e) => e.type !== 'session.permissions')
+          .map((e) =>
+            e.type === 'session.inbox.enqueued' ? `${e.type}:${e.data.item.type}` : e.type
+          )
+      const runs = (id: string) => ({
+        started: of('session:task-started').filter((d) => d.taskId === id).length,
+        notified: of('session:task-notification').filter((d) => d.taskId === id).length
+      })
+
+      expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
+      expect(await normalRules(finishedID)()).toBe(true)
+
+      // ENTER: the finished child is moved and woken for it; nothing else happens on the wire.
+      const enterFrom = feed.mark()
+      await turn(session, `[enterwt:feat-m]`)
+      const worktree = join(repo, '.claude', 'worktrees', 'feat-m')
+      await until(locatedAt(rootID, worktree), 'the root located in the worktree')
+      await quiet()
+      expect(await locatedAt(finishedID, worktree)()).toBe(true)
+      expect(wire(finishedID, enterFrom)).toEqual([
+        'session.inbox.enqueued:move',
+        'session.execution.started',
+        'session.inbox.delivered',
+        'session.moved',
+        'session.execution.succeeded'
+      ])
+      // The wake is stored as a location switch and an idle row, with no assistant row.
+      const stored = (
+        await api.ok('session.message.list', {
+          params: { sessionID: finishedID },
+          query: { order: 'asc' }
+        })
+      ).data.map((row) => row.type)
+      expect(stored.slice(-2)).toEqual(['location-switched', 'idle'])
+      // No report reached the parent for it.
+      expect(
+        feed
+          .select('session.inbox.enqueued', { sessionID: rootID, after: enterFrom })
+          .filter((e) => e.data.item.type === 'synthetic')
+      ).toEqual([])
+      // ClaudeUI: no second run, no second notification…
+      expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
+      // …and the child, now where the root is, has its rules again (not deny-all).
+      await until(normalRules(finishedID), 'the moved child on normal rules')
+
+      // EXIT: the same again, back to the repo.
+      const exitFrom = feed.mark()
+      await turn(session, `[exitwt]`)
+      await until(locatedAt(rootID, repo), 'the root located back in the repo')
+      await quiet()
+      expect(await locatedAt(finishedID, repo)()).toBe(true)
+      expect(wire(finishedID, exitFrom).slice(0, 5)).toEqual([
+        'session.inbox.enqueued:move',
+        'session.execution.started',
+        'session.inbox.delivered',
+        'session.moved',
+        'session.execution.succeeded'
+      ])
+      expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
+      await until(normalRules(finishedID), 'the child back on normal rules')
+
+      // A RUNNING child (slow stream) when the root moves: no wake of its own; the move is
+      // delivered at its step boundary and the child ends once, as one run.
+      const runFrom = feed.mark()
+      await turn(session, `[subbg] ${nonce('running')}`)
+      const runningID = (
+        await until(
+          () =>
+            feed
+              .select('session.created', { after: runFrom })
+              .find((e) => e.data.parentID === rootID),
+          'the slow child created'
+        )
+      ).data.sessionID
+      const moveFrom = feed.mark()
+      await turn(session, `[enterwt:feat-r]`)
+      const worktree2 = join(repo, '.claude', 'worktrees', 'feat-r')
+      await until(locatedAt(rootID, worktree2), 'the root located in the second worktree')
+      await new Promise((done) => setTimeout(done, 6_000))
+      await untilReportsRead(api, rootID)
+      expect(await locatedAt(runningID, worktree2)()).toBe(true)
+      expect(wire(runningID, moveFrom)).toEqual([
+        'session.inbox.enqueued:move',
+        'session.inbox.delivered',
+        'session.moved',
+        'session.execution.succeeded'
+      ])
+      expect(runs(runningID)).toEqual({ started: 1, notified: 1 })
+      await until(normalRules(runningID), 'the moved running child on normal rules')
+      // The finished child was moved along by this second move too, again without a ghost run.
+      expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
+    } finally {
+      holder.allow = []
+      feed.close()
+    }
+  }, 240_000)
 })

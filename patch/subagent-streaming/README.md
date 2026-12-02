@@ -19,7 +19,7 @@ your system, and may trail behind in version.
 | ---------------------- | ------------------------------------------ |
 | SDK package            | 0.2.38 → 0.2.39 → 0.2.41 → 0.2.42 → 0.2.49 |
 | Bundled CLI (`cli.js`) | 2.1.38 → 2.1.39 → 2.1.41 → 2.1.42 → 2.1.49 |
-| Last re-anchored       | 2.1.330 (chunked)                          |
+| Last re-anchored       | 2.1.333 (chunked)                          |
 
 All versions exhibit the same behavior. Function names change between
 versions but the architecture is stable through v2.1.196. **v2.1.197 introduced a significant refactor** (BVe unification — see below) that required new patches F2 and changes to B and E; the logical problem and fix strategy are identical. **v2.1.261 changed the bundle format** (code-split ESM chunks — see the next section) and reshaped three anchors (F2, C, E); the patch design is unchanged.
@@ -1645,6 +1645,12 @@ pitfall above), it falls back to `sessionGetterInScope(chunk)`:
 Anything else (zero or several definitions, exports or imports) is a hard error, never a guess. The
 `parent_tool_use_id` yield scan still wins whenever it finds a candidate, so older bundles resolve as
 before. The apply log names which path was taken (`getter W imported from …`).
+
+**2.1.333:** the getter reads its state through an optional call,
+`function B(){let e=k?.();if(e?.session)return e.session.id;return e?.sessionId??b.id}` (darwin-arm64
+@279245 in `chunk-nb95146w.js`), so the definition regex accepts `X()` or `X?.()` after `let e=`.
+Without that, step 1 found zero definitions and Patch E aborted. The BVe anchor is at char 20586990
+(darwin-arm64); the runner chunk imports the getter unaliased as `B`.
 
 #### v2.1.196 and earlier — Legacy re-background for-await loops
 
