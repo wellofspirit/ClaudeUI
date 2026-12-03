@@ -719,3 +719,11 @@ the win32-x64, darwin-arm64 and linux-x64 2.1.333 bundles. On darwin-arm64 the v
 exported as `aRo` and dynamically imported from `chunk-exc9r4zv.js`, the success helper is `bn` (four
 call sites), and the marker lands in `chunk-707wpy3m.js`. The live `voice-server-anchors` suite passed
 on the rebuilt binary.
+
+## 2.1.334 check (no re-anchor)
+
+`apply.mjs` applies unchanged: `scripts/check-patches-cross-platform.mjs` applied and verified it on
+the win32-x64, darwin-arm64 and linux-x64 2.1.334 bundles. The anchor after `turn_handoff` is the same.
+On darwin-arm64 the bound voice function is `GPo` (was `aRo`), dynamically imported from
+`chunk-80w5hhj5.js` (was `chunk-exc9r4zv.js`); the `[voice_stream]` connector chunk is the same
+6,376 characters. The live `voice-server-anchors` suite passed on the rebuilt binary.

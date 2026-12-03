@@ -20,6 +20,7 @@ your system, and may trail behind in version.
 | SDK package            | 0.2.38 → 0.2.39 → 0.2.41 → 0.2.42 → 0.2.49 |
 | Bundled CLI (`cli.js`) | 2.1.38 → 2.1.39 → 2.1.41 → 2.1.42 → 2.1.49 |
 | Last re-anchored       | 2.1.333 (chunked)                          |
+| Last verified          | 2.1.334 (no re-anchor)                     |
 
 All versions exhibit the same behavior. Function names change between
 versions but the architecture is stable through v2.1.196. **v2.1.197 introduced a significant refactor** (BVe unification — see below) that required new patches F2 and changes to B and E; the logical problem and fix strategy are identical. **v2.1.261 changed the bundle format** (code-split ESM chunks — see the next section) and reshaped three anchors (F2, C, E); the patch design is unchanged.
@@ -1651,6 +1652,13 @@ before. The apply log names which path was taken (`getter W imported from …`).
 @279245 in `chunk-nb95146w.js`), so the definition regex accepts `X()` or `X?.()` after `let e=`.
 Without that, step 1 found zero definitions and Patch E aborted. The BVe anchor is at char 20586990
 (darwin-arm64); the runner chunk imports the getter unaliased as `B`.
+
+**2.1.334 (no re-anchor):** `apply.mjs` applies unchanged on the win32-x64, darwin-arm64 and linux-x64
+bundles, and the live suite passed 9/9 (foreground and background; background `stream_event` frames
+carry `agent_id`). All seven sites match patched 2.1.333 structurally. Patch C now follows a new
+`...jt(e)` spread. C and E inject `session_id:W()`; `W` is defined in `chunk-2eqf3cr8.js` as
+`{let e=k?.();if(e?.session)return e.session.id;…}` (the optional-call form from 2.1.333). E's gate is still
+`he=K??(()=>!0)`.
 
 #### v2.1.196 and earlier — Legacy re-background for-await loops
 

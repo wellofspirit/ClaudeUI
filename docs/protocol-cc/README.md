@@ -11,8 +11,8 @@ Reference documentation for the complete wire protocol between ClaudeUI's SDK ha
 ## Verified against
 
 ```
-cli.js version: 2.1.333
-upstream SDK:   @anthropic-ai/claude-code 2.1.333 (Bun 1.4.x standalone binary, chunked ESM graph)
+cli.js version: 2.1.334
+upstream SDK:   @anthropic-ai/claude-code 2.1.334 (Bun 1.4.x standalone binary, chunked ESM graph)
 ```
 
 > Bundle-format note: since 2.1.261 the vendored `vendor/claude-cli/cli.js` is a
@@ -58,6 +58,24 @@ still matches on all three platforms. The boot probe and the cross-platform appl
 suites passed on the rebuilt binary with a real login (subagent-streaming 9/9, foreground and
 background; bash-output-streaming 9/9; voice-server anchors OK). The auto-mode changes (wider allow-rule
 stripping) are recorded in 14 by their own slice, not by this check.
+
+**2.1.334 bounded verification (2026-12-03):** bundled build and the compatibility floor are
+2.1.334. Compared pristine darwin-arm64 concats (3,854 to 3,914 chunks) against 2.1.333 by schema and
+literal diff, not a live wire log, plus one live probe of the auto-compact window. Changed: the
+auto-compact window of native-1M models can shrink to 400,000 tokens (13 §13.6; `get_context_usage`
+gains fields, 07 §7.3); `can_use_tool` gains `protected_file`, `command_reason`, `ask_rule_source` and
+`decision_reason_code` `call_got_no_result` (08 §8.3), `control_cancel_request` gains `answered`
+(08 §8.9); host to CLI gains `remove_directory` (07 §7.3); `system/init` gains three capability
+tokens, `task_notification` two fields, `command_lifecycle` `cancelled` an `idle`, and
+`system/informational` the tag `auto_compact_window` (03, 04); a new env var gates the
+replayed-thinking probe (02 §2.14); the `claude-opus-5-5` catalog entry gains one capability (13);
+classifier tool calls are new on cli.js's side (14). Identical: the top-level type set, the `result`
+schema, the CLI to host subtypes, the system subtype set, the tool input schemas, the baked catalog
+otherwise, the OAuth and host-token contract, the transcript entry types, the stage-2 auto-mode prompt
+and every patch anchor's structure. Gates: boot probe 3,726 ms on 2.1.334; the patches apply on
+win32-x64, darwin-arm64 and linux-x64 (linux's rebundle is skipped for the ELF binary, as expected);
+sdk-contract 11/11 with 0 skipped; live patch suites 3/3 on the rebuilt binary with a real login
+(bash-output-streaming 9/9, subagent-streaming 9/9, voice-server anchors OK).
 
 **2.1.333 bounded verification (2026-12-01):** bundled build and the compatibility floor are
 2.1.333. Compared pristine darwin-arm64 concats (3,532 to 3,854 chunks) against 2.1.330 by schema

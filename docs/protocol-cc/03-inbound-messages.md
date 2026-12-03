@@ -101,6 +101,11 @@ to the stdout set, both ignorable by ClaudeUI.
   the session), on other transports and output formats, and from older emitters. ClaudeUI compares no
   whole frames and reads none of it.
 
+**2.1.334 (against 2.1.333, darwin-arm64 concats, read from the bundle, not probed):** the top-level
+type set and the `result` schema are identical. `command_lifecycle` `cancelled` gains `idle` (§3.21;
+the bundle report does not record its type); `system/task_notification` gains
+`summary_ends_in_waiting_note` and `usage.duration_ms` (04 §4.4). None is read by ClaudeUI.
+
 ---
 
 ## 3.3 `assistant`
@@ -243,6 +248,11 @@ called from the stdin loop @22829853). With `--replay-user-messages` the skip is
 an `isReplay: true` echo; a duplicate that was persisted but not received by this process also
 gets a `command_lifecycle` `completed`. The one exception: a persisted message whose turn went
 unanswered is re-run when nothing else is queued. A host must therefore never reuse a uuid.
+
+2.1.334 changelog: a stream-json `user` frame whose `uuid` is `null` counts as having none. The fix site
+was not located in the bundle and the input schemas (`uuid:Re().nullish()` and the like) are identical to
+2.1.333's, with no stricter validation. ClaudeUI always sends a string `uuid`
+(`claude-session.ts`), so it never reaches this path.
 
 ### Native peer messages (another Claude Code process, over cli.js's socket)
 

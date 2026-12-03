@@ -86,6 +86,12 @@ Subtypes that exist in the SDK schema union but are **not** emitted on the SDK s
 - `informational`: new tags and a new notice, below (§4.27).
 - New subtype `ui_audio` (§4.36).
 
+**2.1.334 additive fields (schema diff against 2.1.333, darwin-arm64 concats, read from the bundle, not probed; none consumed by ClaudeUI):** the CLI to host and system subtype sets are identical.
+
+- `init`: `capabilities` can list `lifecycle_idle_v1`, `otlp_follows_host_credential_v1` and `silent_resend_goes_on_v1`. ClaudeUI keys no capability on any of them.
+- `task_notification`: `summary_ends_in_waiting_note` and `usage.duration_ms`.
+- `informational`: new tag `auto_compact_window` (§4.27).
+
 ---
 
 ## 4.2 `init`
@@ -1149,6 +1155,7 @@ Upstream added a machine-readable code beside `decision_reason`. It is set for a
 | `plan_ask_no_auto_mode_verdict`      | (2.1.333, `can_use_tool` only) plan mode asks, because the auto-mode check that plan mode started itself gave no verdict on the call (08 §8.3)   |
 | `wide_removal`                       | (2.1.333, `can_use_tool`) a Bash or Monitor command removes the filesystem root, the home folder or a top-level path other than `/tmp` (08 §8.3) |
 | `workflow_first_run`                 | (2.1.333) Claude Desktop's one-time prompt before the first Workflow tool call; the SDK host's own hook sets it (08 §8.3)                        |
+| `call_got_no_result`                 | (2.1.334, list `hps` @683883) the Claude app on the person's device did not answer for a call; replaces that free-text reason (08 §8.3)          |
 
 For `subcommandResults` it is taken from the subcommands, with `outside_reads_blocked` taking precedence.
 
@@ -1242,6 +1249,8 @@ If one of these is observed on stdout in a future CLI version, promote it to a n
 - `permission_rule_not_saved` (`level: "warning"`): an "Always allow" rule was applied for the session only. The `content` is one of three texts, `holds_secret` ("The rule looks like it contains a secret, so it isn't saved to settings."), `scan_failed` ("The rule couldn't be checked for secrets, …") or `tracked_by_git` ("Git tracks .claude/settings.local.json, so the rule isn't saved there."), each beginning "Allowed for this session only." (`Lad` @7586448, emitter @15173173). The tag and the same three texts are already in 2.1.330 (@11943425); 2.1.333's emitter `vKi(e, n)` additionally calls an optional second sink `n?.(…)` with the same text, which is the change the 2.1.333 changelog describes ("SDK hosts not being told when some Always allow rules could not be saved").
 - `conversation_not_saved` (new): `level: "warning"`, "Part of this session couldn't be saved because <cause>. <Run /compact | Once that's over, run /compact>. If the session closes first, even on its own, /compact can't save it, and resuming can leave out earlier messages." Written once at the end of a turn when part of the session could not be stored (@44141979; the causes' texts begin @44141000).
 - `prompt_as_file` (new): `level: "notice"`, "Your message was too long to send to Claude in full, so it was saved to a file for Claude to read." (@23532558, emitter `Rg()` @23535316). The prompt-too-long path saved the person's message to a file and sent Claude its path (`{type:"prompt_as_file", promptUuid, path, characters, hasCopiesBehind?}` attachment, @23535061).
+
+- `auto_compact_window` (2.1.334; `level` and exact text not recorded beyond the quote): the query loop's notice (tag emit @23931910, text builder `Ub` @23897463, emit @23896108 behind `we||Te&&Md()&&!ge()`) that "This session is on auto, which now autocompacts near {size} tokens instead of 1m…" (13 §13.6). The existing "Raised this conversation's auto-compact window" notice now carries this tag. It was not seen on stdio in the live probe (a `claude-desktop` entrypoint, `stream-json`, haiku), so an SDK host may never receive it.
 
 2.1.332 also adds a notice for a resumed session whose earlier messages were not loaded: "Earlier messages in this session weren't loaded. Claude won't see them, so repeat anything it still needs." (`AKi` @13888746, a `warning`-level message pushed at resume with `persist: false`). The bundle shows the text and that it is not persisted; whether it reaches stdout as an `informational` frame was not traced.
 

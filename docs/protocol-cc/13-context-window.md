@@ -10,6 +10,13 @@ Verified against cli.js **2.1.268**. The 2.1.268 catalog is byte-identical to
 not mirror) and a new `CLAUDE_CODE_MODEL_CAPABILITIES` env override — same 30
 models, same context/pricing/capability records.
 
+**2.1.334 (2026-12-03):** baked catalog compared against 2.1.333 (pristine darwin-arm64 concats): identical
+except `claude-opus-5-5.capabilities` gains `artifact_design_cards` (@2411108; not mirrored). Pricing
+tiers, windows, aliases, defaults, default effort and output limits are unchanged. The `modelPricing`
+settings schema (@1034898; a settings key, not the catalog) gains `cacheWrite5m`, `cacheWrite1h`,
+`cacheWrite` and `longPrompt {abovePromptTokens, input, output, cacheRead, cacheWrite5m, cacheWrite1h}`;
+ClaudeUI has no reader for it, so there is no mirror change. The auto-compact window moved: 13.6.
+
 **2.1.333 (2026-12-01):** baked catalog compared against 2.1.330: same 24 models, ids, windows, pricing
 tiers, `latest_per_family` and first-party alias targets (`opus` → `claude-opus-5-5`, `sonnet` →
 `claude-sonnet-5-5`, `haiku` → `claude-haiku-5-5`, `fable` → `claude-fable-5-2`); `alias_migration` is
@@ -276,3 +283,46 @@ When `claudeCliVersion` bumps:
 5. Verify the env/beta/remote gates still exist (grep
    `CLAUDE_CODE_DISABLE_1M_CONTEXT`, `kelp_forest_sonnet`,
    `context-1m-2025-08-07`) and update the version banner above.
+
+## 13.6 The 2.1.334 auto-compact window
+
+**Read from the bundle (darwin-arm64 concat, offsets @N) and probed live once; not a catalog change.**
+From 2.1.334 cli.js can shrink a native-1M model's auto-compact window to 400,000 tokens, so compaction
+fires at 367,000 (window minus the 13,000 buffer and 20,000 output reserve; those constants are
+unchanged) instead of near 967,000. The model's own window (`maxTokens` before enrolment) stays 1M.
+
+- **Flag.** `tengu_glimmering_blanket` (@9314589; absent in 2.1.333). The gate is
+  `CIn(){return!nC(oK)&&(tN()||a())}`, with `tN(){return!Gd()||!Un()}`. `Gd()` is true when the flags
+  are in reach: `lV()===null&&(hSe()||hz())`. The window is therefore on without the served flag
+  when the flags are **out of reach**:
+  - `lV()` is set by `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` or `DISABLE_GROWTHBOOK`;
+  - `hSe()` is `!Sh()`, and `Sh()` (`Mb()||nS()||Jr()!==null||oFn()`) is true for telemetry off (`vmt` @462391: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`,
+    `DISABLE_TELEMETRY` or `DO_NOT_TRACK`), a non-first-party provider, gateway auth, or
+    `CLAUDE_CODE_CUSTOM_OAUTH_URL`.
+- **Window source.** The experiment chain `UEt` (@13774117) is `$Et(...)??pqn(...)??mqn(...)??(n?hqn(e):void 0)`;
+  2.1.333's `hCt` (@13640243) lacks the last term. `hqn` reads `sFo` only when
+  `longContextWindowWithoutOptIn===1e6&&Pw(e)===1e6`. The value comes from `A9e` (@13772723):
+  `Q5r()?{windows:{default:mus(n)}}:<served flag>`, and is accepted only within 300,000 (`kqn`) to 1,000,000.
+  `mus` (@13772115) returns 400,000 when the entrypoint is in the set `uus`, the model has a catalog
+  entry and `servedDefaultAutoCompactWindow` is undefined.
+- **Entrypoints (`uus`).** `cli`, `claude-code-github-action`, `claude-desktop`, `claude-desktop-3p`,
+  `claude-vscode`, `sdk-cli`, `sdk-py`, `sdk-ts`. ClaudeUI's `claude-desktop` entrypoint is in the set.
+- **Models.** Every native-1M catalog model: `claude-haiku-5-5`, `claude-sonnet-5`, `claude-sonnet-5-5`,
+  `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-fable-5`,
+  `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`.
+- **Enrolment.** `Kh` (@23894098) runs on the first request of a session and is skipped when the
+  context is already at least 200,000 tokens (`Ob`). Until then the session reports the 1M window.
+- **Opt-outs.** The `autoCompactWindow` setting (top level, or `modelSettings.<model>.autoCompactWindow`;
+  new `/config` row, @63640801), `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, and a valid
+  `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` on a non-remote session (`!b9e()&&Lye()!==void 0` yields 0).
+- **Cap.** The threshold gains a `compactAtMost` limit: `G0` (@13768445) is
+  `let r=Math.min(e-_We,n.compactAtMost??1/0)`.
+- **SDK surface.** `get_context_usage` gains `autoWindow` and `autoWindowAnnouncement` (@3352015, 07 §7.3);
+  the `auto_compact_window` informational tag (04 §4.27).
+- **Live probe (2026-12-03, `claude-desktop` entrypoint, `stream-json`, haiku, first-party login,
+  `--no-session-persistence`, `--settings {"autoCompactEnabled":true}`).** Before the first turn:
+  `maxTokens` 1,000,000, `autoCompactThreshold` 967,000, `autocompactSource` `model-default`. After the first turn:
+  `maxTokens` 400,000, `autoWindow` 400,000, `autoCompactThreshold` 367,000, `autocompactSource`
+  `experiment`, and the percentage is relative to 400K. The patched and the official 2.1.334 binaries
+  gave identical values. No `system/informational` notice appeared on stdio. With the probing account's
+  own settings (`autoCompactEnabled: false`) there is no `autoWindow` and the threshold is absent.

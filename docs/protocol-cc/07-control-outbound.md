@@ -190,6 +190,12 @@ that started the process and refused over a remote transport. ClaudeUI sends non
 
 The CLI → host side gained `ui_view` (08 §8.10).
 
+### 2.1.334 host → CLI addition (`@internal`, not sent by ClaudeUI)
+
+One more request (schema @39361418, 2.1.334 darwin-arm64 concat, read from the bundle, not probed):
+**`remove_directory`** `{mount_path: string}`, the counterpart of `add_directory`. An older CLI answers
+unknown-subtype. ClaudeUI sends neither of the pair.
+
 ---
 
 ### `interrupt`
@@ -450,7 +456,19 @@ Full context-window breakdown. Slow (CPU-bound token counting).
 }
 ```
 
-**Timing:** 50–300ms (CPU-bound).
+**2.1.334 fields (probed live 2026-12-03, `claude-desktop` entrypoint, haiku; `autoWindowAnnouncement` read from the schema @3352015 only):**
+
+- `maxTokens` and `rawMaxTokens` follow the auto-compact window (13 §13.6): 1,000,000 before the
+  session's first request, 400,000 after it once enrolled.
+- `autoCompactThreshold` is absent when auto-compact is off (`isAutoCompactEnabled: false`); with it on,
+  967,000 before enrolment and 367,000 after.
+- `autocompactSource`: `"model-default"` | `"experiment"` | `"auto"`; `"experiment"` after enrolment.
+- `autoWindow` (400,000 once enrolled; absent when auto-compact is off) and `autoWindowAnnouncement`
+  (the notice that goes with the window, 04 §4.27 `auto_compact_window`).
+- `percentage` is relative to `maxTokens`, so it jumps when the window shrinks.
+
+**Timing:** measured on 2.1.334 at about 1.8 s per call of local token counting, with no network (it
+answers with the API unreachable). (Earlier builds were measured at 50–300 ms.) Call it at most once per spawn, never per turn.
 
 **QueryHandle:** `q.getContextUsage()`.
 

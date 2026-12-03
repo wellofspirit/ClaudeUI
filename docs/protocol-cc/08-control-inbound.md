@@ -184,6 +184,11 @@ ClaudeUI keys `decision_reason_code` only on `classifier_transcript_too_long`, s
 - `held_by_session_service: true`: Claude Code's own ask after the cloud session service held or refused a call that no person had approved. For card text and options only, never to answer the ask. Absent from older versions and from Claude in Chrome's questions.
 - `decision_reason_code` gains `plan_ask_no_auto_mode_verdict` (plan mode's own ask, because the auto-mode check that plan mode started by itself gave no verdict on the call; no autoMode block rule was applied; it replaces any other code), `wide_removal` (a Bash or Monitor command removes the filesystem root, the home folder or a top-level path other than `/tmp`, on Windows also a drive root, or could do so if a leading variable were empty; `decision_reason_type` is `safetyCheck` or `subcommandResults`) and `workflow_first_run` (Claude Desktop's one-time prompt before the first Workflow tool call; sent with type `hook`, only for the SDK host's own hook). The bundle's gate for the first is a main-thread call in a stdio session with no `--sdk-url`, the mode `plan` entered from `default` or `acceptEdits`, and no classifier for the session or the call (@15576236); the 2.1.331 to 2.1.333 changelog places it on the claude-desktop entrypoint. Before, plan mode refused such a call; now a person is asked, so ClaudeUI shows an ordinary approval card. 04 §4.25 lists the codes.
 
+**2.1.334 request additions** (`@internal`, optional, schema @37119296; none read by ClaudeUI, and the response union is unchanged). Read from the 2.1.334 darwin-arm64 concat, not probed:
+
+- `protected_file`, `command_reason` (`"caution" | "note"`) and `ask_rule_source`: display data for the card. All three are behind `z5e(){return _s()||lt().vscodeClient!==null}`, so only a VS Code client gets them; claude-desktop (ClaudeUI's entrypoint) does not.
+- `decision_reason_code` gains `call_got_no_result` (list `hps` @683883): the Claude app on the person's device did not answer for the call. It replaces that free-text reason (04 §4.25).
+
 **2.1.333 `deny` answer:** the deny branch takes an optional `byEscape: boolean` (`.catch(void 0)`, schema `hn` @42883658): the person dismissed the card with Escape. cli.js reads it only on the interrupt path (`cancelAndAbort(…, {byEscape})` @39557793, which calls `t_r(ctx, "user")` before aborting). ClaudeUI sends none, so an Escape-dismissed card is an ordinary deny.
 
 ---
@@ -477,6 +482,8 @@ Not a request — a one-way cancel signal. Documented here because it comes thro
 1. The AbortSignal attached to a pending outbound request from cli.js fires.
 2. As belt-and-suspenders cleanup after cli.js receives our success response — this is harmless and expected; our `cancelInbound()` already treats "no matching AC" as a silent no-op.
 
+2.1.334: the frame gains `answered: "rule" | "mode"` (schema @3598244): the request was settled without the host, by a permission rule or by a permission mode change. ClaudeUI's `query.ts` cancels the matching inbound request on any `control_cancel_request` and reads no other field, so it behaves the same whatever `answered` says.
+
 **Our response:** NONE. This is fire-and-forget.
 
 **What we do:** `ControlChannel.cancelInbound(request_id)` fires the AbortController we registered for that request_id. Any callback with `{signal}` observes `signal.aborted`.
@@ -504,6 +511,8 @@ Not a request — a one-way cancel signal. Documented here because it comes thro
 > with `.catch(void 0)`; Cowork 3P only). `oauth_token_refresh` is unchanged (§8.7). No handler change is needed.
 >
 > **2.1.333:** one more CLI → host subtype, `ui_view` (§8.10), and the additive `can_use_tool` fields and `deny.byEscape` (§8.3). No handler change is needed.
+>
+> **2.1.334:** the CLI → host subtype set is unchanged. Additive `can_use_tool` fields and one new `decision_reason_code` (§8.3), and `answered` on `control_cancel_request` (§8.9). No handler change is needed.
 
 ## 8.10 Unknown inbound subtypes
 
