@@ -78,6 +78,52 @@ describe('release workflows', () => {
   ])('%s copies or caches no vendored opencode or pi', (file) => {
     expect(read(file)).not.toMatch(/vendor\/(?:opencode|pi)-cli/)
   })
+
+  interface Job {
+    needs?: string | string[]
+    if?: string
+    permissions?: unknown
+    'continue-on-error'?: unknown
+    steps?: Array<{ run?: string; name?: string; 'continue-on-error'?: unknown }>
+  }
+  const jobsOf = (file: string): Record<string, Job> =>
+    (parse(read(file)) as { jobs: Record<string, Job> }).jobs
+  const RELEASE = ['.github/workflows/pre-release.yml', '.github/workflows/release.yml']
+
+  // ADR-061: nothing is published unless every other job, the test shards included, succeeded.
+  // A future job that legitimately runs after `release` (one that needs it) must be left out here.
+  it.each(RELEASE)('%s: the release job needs every other job and has no if:', (file) => {
+    const jobs = jobsOf(file)
+    const others = Object.keys(jobs).filter((name) => name !== 'release')
+    expect([jobs.release.needs].flat().sort()).toEqual(others.sort())
+    expect(jobs.release.if).toBeUndefined()
+  })
+
+  it.each(RELEASE)(
+    '%s: tests run in the read-only tests job, never silenced, not in a build step',
+    (file) => {
+      const jobs = jobsOf(file)
+      expect(jobs.tests.permissions).toEqual({ contents: 'read' })
+      expect(jobs.tests['continue-on-error']).toBeUndefined()
+      const steps = jobs.tests.steps ?? []
+      expect(steps.filter((s) => s['continue-on-error'] !== undefined)).toEqual([])
+      expect(steps.map((s) => s.run)).toContain('bun run test:ci:no-browser ${{ matrix.shard }}')
+      const runs = (jobs.build.steps ?? []).map((s) => s.run ?? '')
+      expect(runs.filter((run) => /\btest:ci\b/.test(run))).toEqual([])
+    }
+  )
+
+  it.each(RELEASE)('%s: the release job refuses a version that is already tagged', (file) => {
+    const steps = jobsOf(file).release.steps ?? []
+    const guard = steps.findIndex((s) => /ls-remote --exit-code --tags/.test(s.run ?? ''))
+    const create = steps.findIndex((s) => /softprops\/action-gh-release/.test(JSON.stringify(s)))
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(create)
+  })
+
+  it('the two release workflows run the same tests job', () => {
+    expect(jobsOf(RELEASE[0]).tests).toEqual(jobsOf(RELEASE[1]).tests)
+  })
 })
 
 describe('postinstall', () => {

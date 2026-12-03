@@ -122,11 +122,11 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          # Pinned to 24.15.0: Node 24.16.0 ships a libuv that aborts on Windows
-          # (Assertion failed: !_wcsnicmp(filename, dir, dirlen), src/win/fs-event.c:72)
-          # when fs.watch() targets a single file, crashing vitest workers and
-          # cascading unrelated suites to "failed". 24.15.0 is the last good runner
-          # Node. Revisit once a Node 24.x lands with the libuv fix.
+          # Pinned to 24.15.0, the same Node as setup-workspace (the tests job): Node
+          # 24.16.0 ships a libuv that aborts on Windows (Assertion failed:
+          # !_wcsnicmp(filename, dir, dirlen), src/win/fs-event.c:72) when fs.watch()
+          # targets a single file, which crashed vitest workers. Revisit once a Node
+          # 24.x lands with the libuv fix.
           node-version: 24.15.0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -175,13 +175,6 @@ jobs:
       - name: Stamp version into package.json
         run: |
           node -e "const p=require('./package.json'); p.version='${{ needs.version.outputs.version }}'; require('fs').writeFileSync('package.json', JSON.stringify(p, null, 2)+'\n')"
-
-      # Every project except `browser`: the Layer 2b layout tests run once, in
-      # CI on Linux (ci.yml), against a pinned font, so their geometry is the
-      # same on every OS and a release runner adds nothing but a Chromium
-      # download (docs/testing-strategy.md, Layer 2b).
-      - name: Run tests
-        run: bun run test:ci:no-browser
 
       - name: Build app
         run: |
@@ -457,12 +450,81 @@ jobs:
           name: claudeui-server-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
           path: claudeui-server-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
 
+  # The release's tests, split by file into 3 shards on each desktop OS, as
+  # ci.yml runs them. They used to be a step of each build job, unsharded on one
+  # runner, where wall-clock budget tests tripped (ADR-061). Every project
+  # except `browser`: the Layer 2b layout tests run once, in CI on Linux
+  # (ci.yml), against a pinned font, so their geometry is the same on every OS
+  # (docs/testing-strategy.md, Layer 2b). `release` needs every shard, so
+  # nothing is published unless all of them pass. Read-only token: dependency
+  # install scripts and the tests run here.
+  tests:
+    name: Tests (${{ matrix.label }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      # Every shard reports: one failure must not cancel the others.
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: 'macOS 1/3'
+            shard: '--shard=1/3'
+          - os: macos-latest
+            label: 'macOS 2/3'
+            shard: '--shard=2/3'
+          - os: macos-latest
+            label: 'macOS 3/3'
+            shard: '--shard=3/3'
+          # windows-2022, not windows-latest: see the build matrix's note.
+          - os: windows-2022
+            label: 'Windows 1/3'
+            shard: '--shard=1/3'
+          - os: windows-2022
+            label: 'Windows 2/3'
+            shard: '--shard=2/3'
+          - os: windows-2022
+            label: 'Windows 3/3'
+            shard: '--shard=3/3'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Tests
+        shell: bash
+        run: bun run test:ci:no-browser ${{ matrix.shard }}
+
   release:
-    needs: [version, build, server]
+    needs: [version, build, server, tests]
     runs-on: ubuntu-latest
     environment: release
     steps:
       - uses: actions/checkout@v7
+
+      # The version was computed when this run started. Re-running a failed job of an
+      # older run must never overwrite a newer release that took the same version, so
+      # a tag that already exists stops the job (so does a lookup that fails). The tag
+      # is created only by the last step below.
+      - name: Refuse a version that is already tagged
+        shell: bash
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set +e
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "::error::$TAG is already tagged: this run's version is stale; push again instead of re-running it"
+            exit 1
+          fi
+          if [ "$rc" -ne 2 ]; then
+            echo "::error::could not check whether $TAG exists (git ls-remote exit $rc)"
+            exit 1
+          fi
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
