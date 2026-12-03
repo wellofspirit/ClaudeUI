@@ -90,11 +90,17 @@ describe('PATCH_REGISTRY', () => {
     }
   )
 
-  it.skipIf(!cliJsExists())('claims every marker in the vendored cli.js exactly once', () => {
-    const markers = [...new Set(findMarkers(readCliJs()))]
-    expect(markers.length).toBeGreaterThan(0)
-    for (const marker of markers) expect(claimants(marker), marker).toHaveLength(1)
-  })
+  // Reads and scans the whole vendored cli.js (~72 MB at 2.1.334): the release workflow's
+  // unsharded macOS run took 5.1 s against the default 5 s, so it gets its own budget.
+  it.skipIf(!cliJsExists())(
+    'claims every marker in the vendored cli.js exactly once',
+    () => {
+      const markers = [...new Set(findMarkers(readCliJs()))]
+      expect(markers.length).toBeGreaterThan(0)
+      for (const marker of markers) expect(claimants(marker), marker).toHaveLength(1)
+    },
+    30_000
+  )
 })
 
 describe('mergeIntoVersionJson', () => {
