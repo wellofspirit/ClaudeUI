@@ -27,6 +27,11 @@ export { CLAUDEUI_PACKAGE_NAME, isClaudeUiCheckout }
 export interface SourceTree extends AppUpdateTree {
   /** Host-side only: never in a view or a command result. */
   path: string
+  /**
+   * Host-side only: the repository's main checkout (the first porcelain entry,
+   * even when it is bare or dropped, so a bare main leaves no tree main).
+   */
+  main: boolean
 }
 
 export interface PorcelainWorktree {
@@ -130,6 +135,7 @@ export async function listTrees(repo: string, deps: ListTreesDeps): Promise<Sour
       return {
         id: treeIdFor(w.path),
         path: path.resolve(w.path),
+        main: w.path === main,
         name: w.path === main ? 'main checkout' : path.basename(w.path),
         branch: w.branch,
         commit: w.head ? w.head.slice(0, 7) : null,

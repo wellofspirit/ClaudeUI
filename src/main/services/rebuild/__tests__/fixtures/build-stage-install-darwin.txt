@@ -1,0 +1,291 @@
+[1/7] bun install
+$ bun install --frozen-lockfile
+bun install v1.4.5 (826ef2a6f)
+
+$ node scripts/build.mjs postinstall
+[1/3] electron install
+[2/3] native deps
+  • electron-builder  version=26.18.0
+  • loaded configuration  file=<tree>/electron-builder.yml
+  • executing @electron/rebuild  electronVersion=45.0.0 arch=arm64 buildFromSource=false workspaceRoot=<tree> projectDir=./ appDir=./
+  • installing native dependencies  arch=arm64
+  • preparing       moduleName=better-sqlite3 arch=arm64
+  • finished        moduleName=better-sqlite3 arch=arm64
+  • preparing       moduleName=node-pty arch=arm64
+  • finished        moduleName=node-pty arch=arm64
+  • completed installing native dependencies
+[3/3] ensure-cli ‖ ensure-opencode ‖ ensure-pi
+  ✓ ensure-pi (6.0s)
+[ensure-pi] pi 1.7.0 installed and verified (reviewed) in <out>/harness-store/pi/1.7.0
+  ✓ ensure-opencode (8.0s)
+[ensure-opencode] opencode 2.4.3 installed and verified (reviewed) in <out>/harness-store/opencode/2.4.3
+  ✓ ensure-cli (19.2s)
+>>> subagent-streaming applied.
+>>> voice-server applied.
+>>> bash-output-streaming applied.
+  OK Structure check passed (3914 chunks)
+patches: subagent-streaming, voice-server, bash-output-streaming
+<tree>/vendor/claude-cli/bun-claude: replacing existing signature
+boot-probe: ok (3801 ms, 2.1.334)
+
+postinstall ✓ (3 stages, 24.2s)
+
++ @electron-toolkit/<email>
++ @electron-toolkit/<email>
++ @eslint-react/<email>
++ @fontsource/<email>
++ @simplewebauthn/<email>
++ @swc/<email>
++ @tailwindcss/<email>
++ @tanstack/<email>
++ @testing-library/<email>
++ @testing-library/<email>
++ @types/<email>
++ @types/<email>
++ @types/<email>
++ @types/<email>
++ @types/<email>
++ @vitejs/<email>
++ @vitest/<email>
++ @vitest/<email>
++ @xterm/<email>
++ @xterm/<email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ @electron-toolkit/<email>
++ @electron-toolkit/<email>
++ @mermaid-js/<email>
++ @modelcontextprotocol/<email>
++ @noble/<email>
++ @noble/<email>
++ @simplewebauthn/<email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
++ <email>
+
+930 packages installed [25.10s]
+[2/7] typecheck:node ‖ typecheck:web ‖ electron-vite build
+  ✓ electron-vite build (4.0s)
+$ bunx electron-vite build
+[36mvite v8.3.5 [32mbuilding ssr environment for production...[36m[39m
+transforming...
+✓ 718 modules transformed.
+rendering chunks...
+out/main/chunks/protocol-D0nEihD9.js              2.97 kB
+out/main/chunks/usage-reconciler-14WOjLVw.js      8.52 kB
+out/main/voice-worker.js                         27.66 kB
+out/main/index.js                             5,784.02 kB
+
+[33m[33m[INEFFECTIVE_DYNAMIC_IMPORT] [0msrc/core/opencode/model-discovery.ts is dynamically imported by src/core/opencode/OpencodeServerManager.ts but also statically imported by src/core/auth/OpencodeAuthProvider.ts, src/core/automode/judge-route.ts, src/core/boot/core-services.ts, src/core/ipc/config-commands.ts, src/core/ipc/engine-models.ts, ..., dynamic import will not move module into another chunk.
+[39m
+[32m✓ built in 188ms[39m
+[36mvite v8.3.5 [32mbuilding ssr environment for production...[36m[39m
+transforming...
+✓ 8 modules transformed.
+rendering chunks...
+out/preload/log-viewer-preload.js   1.27 kB
+out/preload/plugin-preload.js       1.34 kB
+out/preload/index.js               37.54 kB
+
+[32m✓ built in 9ms[39m
+[36mvite v8.3.5 [32mbuilding client environment for production...[36m[39m
+transforming...
+✓ 3049 modules transformed.
+rendering chunks...
+out/renderer/log-viewer.html                                      0.57 kB
+out/renderer/web.html                                             1.35 kB
+out/renderer/index.html                                           1.55 kB
+out/renderer/assets/voice-worklet-D8Cd0200.js                     3.41 kB
+out/renderer/assets/icon-Dg0qrvmv.png                            35.94 kB
+out/renderer/assets/JetBrainsMono-Regular-BQaDgvhP.woff2         92.16 kB
+out/renderer/assets/JetBrainsMono-Bold-D4WEaHbo.woff2            94.58 kB
+out/renderer/assets/XTermInstance-BmfB5bmM.css                    3.52 kB
+out/renderer/assets/App-DdmtiLB9.css                              4.30 kB
+out/renderer/assets/log-viewer-BaMSRgok.css                       7.46 kB
+out/renderer/assets/sync-timing-CYztRNKP.css                    118.93 kB
+out/renderer/assets/pie-XZMESJXO-DrFrHNR8.js                      0.10 kB
+out/renderer/assets/info-OHQRW6UA-BO6M0jxL.js                     0.10 kB
+out/renderer/assets/radar-ABXABTNO-BM_L4t0Z.js                    0.10 kB
+out/renderer/assets/packet-JDAUHWVQ-CYVhREf0.js                   0.11 kB
+out/renderer/assets/cynefin-EF2NZ3EQ-B6uP10OQ.js                  0.11 kB
+out/renderer/assets/treemap-SAJKECNS-DBaQq-7b.js                  0.11 kB
+out/renderer/assets/wardley-7MLQ67FV-DFzUaKJk.js                  0.11 kB
+out/renderer/assets/gitGraph-VSP46ZUC-7MTEumbT.js                 0.11 kB
+out/renderer/assets/railroad-I3PHUGI6-DHkYGWLe.js                 0.11 kB
+out/renderer/assets/treeView-D4JQ5SDB-D1AqpEQt.js                 0.11 kB
+out/renderer/assets/railroad-peg-JR7BVNR7-C5_oUhur.js             0.11 kB
+out/renderer/assets/architecture-WOLXFQ4H-CIV6ZKVh.js             0.11 kB
+out/renderer/assets/railroad-abnf-LNEFI6M7-C-1SSF-l.js            0.11 kB
+out/renderer/assets/railroad-ebnf-DWYD2UWJ-B0kkjt8E.js            0.11 kB
+out/renderer/assets/eventmodeling-K75KTNOO-DsAp_ZAd.js            0.11 kB
+out/renderer/assets/array-BifhSqXX.js                             0.15 kB │ map:     0.54 kB
+out/renderer/assets/channel-WhT4tbuY.js                           0.15 kB │ map:     0.52 kB
+out/renderer/assets/init-C-OQMol4.js                              0.18 kB │ map:     1.03 kB
+out/renderer/assets/chunk-Y2CYZVJY-DsF7k-Jl.js                    0.20 kB │ map:     0.75 kB
+out/renderer/assets/chunk-2Q5K7J3B-C1jixKkw.js                    0.24 kB │ map:     0.83 kB
+out/renderer/assets/chunk-JWPE2WC7-DVXcaiue.js                    0.27 kB │ map:     0.84 kB
+out/renderer/assets/chunk-XXDRQBXY-CnbRkih_.js                    0.31 kB │ map:     1.08 kB
+out/renderer/assets/chunk-5VM5RSS4-ZNzvKenW.js                    0.41 kB │ map:     0.75 kB
+out/renderer/assets/flowDiagram-IUGLLWBU-BEI83f-_.js              0.56 kB
+out/renderer/assets/chunk-VQ5W62QI-uWX6M6G_.js                    0.62 kB │ map:     2.27 kB
+out/renderer/assets/WebAccessLinks-BpsYb6Oj.js                    0.64 kB │ map:     5.34 kB
+out/renderer/assets/chunk-J5ZVWO5B-oDCd-gWO.js                    0.68 kB │ map:     2.90 kB
+out/renderer/assets/infoDiagram-MVDRKAX5-BnmHrIoM.js              0.71 kB │ map:     2.23 kB
+out/renderer/assets/swimlanesDiagram-AYQRV4AK-BCKM3Q0-.js         0.89 kB │ map:     1.63 kB
+out/renderer/assets/sizeCapture-INFHLROL-3uHXrFqA.js              0.93 kB │ map:     3.31 kB
+out/renderer/assets/chunk-DUW6YSOI-Dgx8z5s3.js                    0.94 kB │ map:     2.79 kB
+out/renderer/assets/line-DlA_FSwr.js                              0.98 kB │ map:     3.71 kB
+out/renderer/assets/rolldown-runtime-COiEfhsA.js                  1.11 kB
+out/renderer/assets/ordinal-DtR4qwUh.js                           1.21 kB │ map:     5.03 kB
+out/renderer/assets/chunk-ZAUX2LTX-KJPeYEW6.js                    1.46 kB │ map:     4.88 kB
+out/renderer/assets/railroadDiagram-Y72NRBL7-3k0t7Ma8.js          1.72 kB │ map:     5.06 kB
+out/renderer/assets/abnfDiagram-WEYOIA3C-CfNFHR-L.js              1.90 kB │ map:     6.25 kB
+out/renderer/assets/chunk-UHW7PFBP-COzzvCLr.js                    2.00 kB │ map:     7.04 kB
+out/renderer/assets/chunk-55XCU76K-D3cIvsqF.js                    2.02 kB │ map:     7.00 kB
+out/renderer/assets/pegDiagram-ECIUJNBX-DYD16M_D.js               2.06 kB │ map:     6.60 kB
+out/renderer/assets/ebnfDiagram-V4P3TTPT-CTipK_bI.js              2.11 kB │ map:     6.72 kB
+out/renderer/assets/dist-CumnGVmJ.js                              2.21 kB │ map:     7.21 kB
+out/renderer/assets/path-fybaL0A-.js                              2.32 kB │ map:     9.57 kB
+out/renderer/assets/projection-audit-Ds10EMFb.js                  2.45 kB │ map:    17.91 kB
+out/renderer/assets/restore-state-DESEzv5i.js                     2.82 kB │ map:    18.95 kB
+out/renderer/assets/index-BcNncm9c.js                             2.83 kB │ map:    20.05 kB
+out/renderer/assets/arc-Y1ARJVZ4.js                               3.51 kB │ map:    16.86 kB
+out/renderer/assets/diagram-I5XIIV2D-To80TOwN.js                  4.39 kB │ map:    13.90 kB
+out/renderer/assets/defaultLocale-BFoDCU3G.js                     4.68 kB │ map:    22.30 kB
+out/renderer/assets/WebRemoteStatusModal-BzF6R8rz.js              5.17 kB │ map:    16.46 kB
+out/renderer/assets/chunk-4EMNKR2T-COU8Gm4J.js                    5.49 kB │ map:    24.74 kB
+out/renderer/assets/linear-C9iwaMOi.js                            5.56 kB │ map:    27.17 kB
+out/renderer/assets/chunk-YZO67HFG-D448Lz2d.js                    5.88 kB │ map:    27.40 kB
+out/renderer/assets/diagram-RJA3I4VV-CEUSI2kD.js                  6.12 kB │ map:    21.18 kB
+out/renderer/assets/pieDiagram-GNMPY74T-BNuywt9y.js               6.28 kB │ map:    22.73 kB
+out/renderer/assets/log-viewer-BdHEx7RJ.js                        6.38 kB │ map:    21.75 kB
+out/renderer/assets/session-history-load-BxSNQpBn.js              6.48 kB │ map:    43.04 kB
+out/renderer/assets/react-B8SKf8RM.js                             7.91 kB │ map:    30.71 kB
+out/renderer/assets/diagram-ODIL2UCW-DcOJr6AZ.js                  8.17 kB │ map:    28.66 kB
+out/renderer/assets/RemoteAccessModal-BL2SmLdl.js                 9.28 kB │ map:    27.56 kB
+out/renderer/assets/cynefinDiagram-WF24UDRP-sYwAuqN6.js          10.00 kB │ map:    34.41 kB
+out/renderer/assets/chunk-ZCHMQSOR-D5NW4AfL.js                   10.45 kB │ map:    41.15 kB
+out/renderer/assets/diagram-PFBEJUXE-DfvJ_dYR.js                 10.97 kB │ map:    39.11 kB
+out/renderer/assets/AccessLinks-DFFYOptZ.js                      13.39 kB │ map:    48.90 kB
+out/renderer/assets/chunk-HNE4Q36P-DajgCmx9.js                   14.89 kB │ map:    52.57 kB
+out/renderer/assets/chunk-2E7WHVMD-C_2FTS8Z.js                   15.69 kB │ map:    52.11 kB
+out/renderer/assets/diagram-CBK3MWTC-DgjZCXvp.js                 15.80 kB │ map:    61.68 kB
+out/renderer/assets/mermaid-parser.core-D31P3Gp7.js              16.66 kB │ map:    67.93 kB
+out/renderer/assets/ishikawaDiagram-HPEHV2GE-CCD4qI-9.js         17.36 kB │ map:    62.71 kB
+out/renderer/assets/sync-timing-DfY0DGzI.js                      19.27 kB │ map:   169.67 kB
+out/renderer/assets/kanban-definition-FNSA4HC5-bYVeImA6.js       20.32 kB │ map:    67.85 kB
+out/renderer/assets/sankeyDiagram-SY24JHO5-lqzB3ucR.js           22.85 kB │ map:    88.00 kB
+out/renderer/assets/mindmap-definition-6OY57UG3-BdUnxjCz.js      23.01 kB │ map:    73.65 kB
+out/renderer/assets/journeyDiagram-BOSHW7O7-9Dc7nmpn.js          23.21 kB │ map:    80.08 kB
+out/renderer/assets/browser-59c0RIkW.js                          23.51 kB │ map:   121.08 kB
+out/renderer/assets/graphlib-DS17s2tU.js                         23.95 kB │ map:   202.90 kB
+out/renderer/assets/wardleyDiagram-IVAIDKWA-4__C9Zba.js          25.26 kB │ map:    81.89 kB
+out/renderer/assets/rough.esm-Dy-Kn_BL.js                        27.15 kB │ map:    76.55 kB
+out/renderer/assets/gitGraphDiagram-PDYL7XHY-D6FT3R0m.js         29.07 kB │ map:   117.76 kB
+out/renderer/assets/timeline-definition-JXYKGLGB-BqedptD4.js     30.52 kB │ map:   108.24 kB
+out/renderer/assets/erDiagram-KYQIGQAA-CileNFnz.js               30.70 kB │ map:   104.73 kB
+out/renderer/assets/chunk-7S6XSTFO-BczEVZNA.js                   30.79 kB │ map:   130.55 kB
+out/renderer/assets/requirementDiagram-EQYSW5RA-D5CnPGG3.js      31.13 kB │ map:   100.27 kB
+out/renderer/assets/quadrantDiagram-D57K4MC3-BWAT604l.js         33.58 kB │ map:   111.71 kB
+out/renderer/assets/chunk-WQQL4CDK-Dth0RBzD.js                   37.93 kB │ map:   122.62 kB
+out/renderer/assets/vennDiagram-Q3Y3IDCW-CGa6Ew--.js             41.24 kB │ map:   187.28 kB
+out/renderer/assets/stateDiagram-v2-A6IESKWZ-C5tjPDQt.js         41.64 kB │ map:   135.07 kB
+out/renderer/assets/blockDiagram-RJAE7QA3-BZc4A7Ai.js            42.50 kB │ map:   139.85 kB
+out/renderer/assets/xychartDiagram-4URNHDU4-Pm69ghBF.js          44.58 kB │ map:   149.21 kB
+out/renderer/assets/src-BWF7jMDv.js                              45.71 kB │ map:   196.39 kB
+out/renderer/assets/dagre-NK4GIZVX-CfRKB6C-.js                   47.88 kB │ map:   298.39 kB
+out/renderer/assets/classDiagram-v2-4MYWR3UA-9GvXVqIO.js         49.80 kB │ map:   155.31 kB
+out/renderer/assets/chunk-AQDTSKZB-C6Yh4ym1.js                   51.28 kB │ map:   135.84 kB
+out/renderer/assets/chunk-NQOKRVIF-DT07L9Jb.js                   62.88 kB │ map:   200.69 kB
+out/renderer/assets/c4Diagram-XDPPPE54-BAKqjHM5.js               65.14 kB │ map:   195.01 kB
+out/renderer/assets/ganttDiagram-R7GPNTJY-Eb95INqX.js            70.08 kB │ map:   249.23 kB
+out/renderer/assets/diagram-TYUNFSNR-BY2P12vy.js                 80.53 kB │ map:   273.63 kB
+out/renderer/assets/cose-bilkent-JH36ORCC-DFnhYVrX.js            81.28 kB │ map:   302.06 kB
+out/renderer/assets/mermaid.core-DvVk7bzL.js                     86.13 kB │ map:   316.99 kB
+out/renderer/assets/web-uWKXOL1S.js                             101.72 kB │ map:   622.91 kB
+out/renderer/assets/swimlanes-B3ENRKFQ-Cy__94Bx.js              106.49 kB │ map:   518.02 kB
+out/renderer/assets/chunk-HAGFOTED-Cue5wVGc.js                  115.61 kB │ map:   455.01 kB
+out/renderer/assets/sequenceDiagram-BLEHNHQU-JW2P2KVa.js        117.74 kB │ map:   359.31 kB
+out/renderer/assets/session-store-lgERCQkN.js                   131.33 kB │ map:   753.18 kB
+out/renderer/assets/architectureDiagram-ZHVYKT53-_y47JL8G.js    148.94 kB │ map:   595.39 kB
+out/renderer/assets/usecaseDiagram-WPOLBNNX-BiGWjL4T.js         187.96 kB │ map:   719.61 kB
+out/renderer/assets/jsx-runtime-3rygkAIT.js                     210.96 kB │ map: 1,013.77 kB
+out/renderer/assets/chunk-DSNLSHJZ-DnP_GUZN.js                  212.29 kB │ map:   490.21 kB
+out/renderer/assets/katex-B_JcIwqj.js                           258.84 kB │ map:   972.60 kB
+out/renderer/assets/XTermInstance-tLXKoAQn.js                   337.69 kB │ map:   728.87 kB
+out/renderer/assets/cytoscape.esm-CE7MsSu3.js                   434.66 kB │ map: 1,832.74 kB
+out/renderer/assets/chunk-NGNAAXSQ-C2Wy9Xmz.js                  629.10 kB │ map: 1,894.40 kB
+out/renderer/assets/elk-QONTBCTQ-BRc3ie2u.js                  1,462.95 kB │ map: 4,663.16 kB
+out/renderer/assets/App-C9OHuiis.js                           1,972.40 kB │ map: 7,961.54 kB
+
+[32m✓ built in 800ms[39m
+[33m[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 1800 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+  ✓ typecheck:node (10.0s)
+$ bun run --silent typecheck:node
+  ✓ typecheck:web (11.2s)
+$ bun run --silent typecheck:web
+[3/7] stamp build-info
+$ bun scripts/stamp-build-info.mjs
+build-info: local 3.9.0 v3.9.1-pre.18-4-g9886bf9e
+[4/7] electron-builder --mac --dir
+$ bunx electron-builder --mac --dir -c.directories.output=<out>/out
+  • electron-builder  version=26.18.0 os=27.2.0
+  • loaded configuration  file=<tree>/electron-builder.yml
+  • skipped dependencies rebuild  reason=npmRebuild is set to false
+  • packaging       platform=darwin arch=arm64 electron=45.0.0 appOutDir=<out>/out/mac-arm64
+  • downloaded      label=electron progress=100%
+  • downloaded electron zip extracted successfully  output=<out>/out/mac-arm64
+  • searching for node modules  pm=bun searchDir=<tree>
+  • note: bun does not support any CLI for dependency tree extraction, utilizing file traversal collector instead
+  • using manual traversal of node_modules to build dependency tree
+  • skipped macOS code signing  reason=identity explicitly is set to null
+[5/7] stamp install-marker
+$ bun scripts/stamp-install-marker.mjs <out>/out/mac-arm64/ClaudeUI.app --platform mac
+install-marker: <out>/out/mac-arm64/ClaudeUI.app/Contents/Resources/claudeui-install.json
+[6/7] codesign
+$ codesign --force --deep --sign - <out>/out/mac-arm64/ClaudeUI.app
+<out>/out/mac-arm64/ClaudeUI.app: replacing existing signature
+[7/7] xattr -cr
+$ xattr -cr <out>/out/mac-arm64/ClaudeUI.app
+
+build:stage ✓ (7 stages, 42.6s)

@@ -26,8 +26,10 @@ import {
   precheckTree,
   rebuildEnv,
   scrubIdentity,
+  treeSupportsInstall,
   type RebuilderDeps
 } from '../rebuild'
+import { BUILD_STAGE_INSTALL } from '../../../../../scripts/lib/build-targets.mjs'
 import type { SourceTree } from '../trees'
 import { FAKE_BUILD } from './fake-build'
 
@@ -126,6 +128,50 @@ describe('precheckTree', () => {
     expect(why).toMatch(reason)
     expect(why).not.toContain(root)
   })
+
+  describe('with the install (the build starts with bun install)', () => {
+    it.each<[string, Parameters<typeof tree>[1]]>([
+      ['no vendored Claude Code', { vendored: null }],
+      ['a vendored Claude Code other than the pin', { vendored: '2.1.329' }],
+      ['no node_modules', { modules: 'none' }]
+    ])('passes %s, which the install fixes', (_name, opts) => {
+      const dir = tree('t', opts)
+      expect(precheckTree(dir)).not.toBeNull()
+      expect(precheckTree(dir, { install: true })).toBeNull()
+    })
+
+    it.each<[string, Parameters<typeof tree>[1], RegExp]>([
+      [
+        'old build scripts',
+        { targets: "export const t = { 'build:mac': [] }" },
+        /predate rebuilds/
+      ],
+      ['no Claude Code pin', { pin: null }, /does not pin a Claude Code version/]
+    ])('still refuses %s', (_name, opts, reason) => {
+      expect(precheckTree(tree('t', opts), { install: true })).toMatch(reason)
+    })
+
+    it('refuses a node_modules that links outside the tree: the install would write there', () => {
+      const main = tree('ClaudeUI')
+      expect(precheckTree(tree('wt', { modules: { linkTo: main } }), { install: true })).toBe(
+        "This tree's node_modules links outside it: bun install would write into another checkout"
+      )
+    })
+  })
+})
+
+describe('treeSupportsInstall', () => {
+  it('is true for this repository (the token build.mjs and the host share)', () => {
+    expect(treeSupportsInstall(path.resolve(__dirname, '../../../../..'))).toBe(true)
+  })
+
+  it('is false for a tree without the export, or without build scripts', () => {
+    const dir = path.join(root, 't')
+    fs.mkdirSync(path.join(dir, 'scripts', 'lib'), { recursive: true })
+    expect(treeSupportsInstall(dir)).toBe(false)
+    fs.writeFileSync(path.join(dir, 'scripts', 'lib', 'build-targets.mjs'), "'build:stage'")
+    expect(treeSupportsInstall(dir)).toBe(false)
+  })
 })
 
 describe('findBun', () => {
@@ -220,9 +266,23 @@ describe('createRebuilder', () => {
       name: 'main checkout',
       branch: 'main',
       commit: 'abc1234',
-      dirty: 0
+      dirty: 0,
+      main: true
     }
+    fs.writeFileSync(
+      path.join(treeDir, 'package.json'),
+      JSON.stringify({ name: 'claudui', claudeCliVersion: '2.1.330' })
+    )
   })
+
+  /** The tree's build scripts take the install flag (what `treeSupportsInstall` looks for). */
+  const withInstallFlag = (): void => {
+    fs.mkdirSync(path.join(treeDir, 'scripts', 'lib'), { recursive: true })
+    fs.writeFileSync(
+      path.join(treeDir, 'scripts', 'lib', 'build-targets.mjs'),
+      "export const BUILD_STAGE_INSTALL = '--install'\n"
+    )
+  }
 
   const siblings = (): string[] =>
     fs.readdirSync(path.dirname(install)).filter((n) => n.startsWith('.'))
@@ -234,7 +294,11 @@ describe('createRebuilder', () => {
   ) {
     // The build runs the fake script whatever bun and args it is given (asserted below).
     const spawnBuild = vi.fn((_file: string, _args: string[], opts: Parameters<typeof spawn>[2]) =>
-      spawn(process.execPath, [script], opts)
+      // The fake follows the args it is given: --install means the install stage runs.
+      spawn(process.execPath, [script], {
+        ...opts,
+        env: { ...opts.env, FAKE_INSTALL: _args.includes(BUILD_STAGE_INSTALL) ? '1' : '0' }
+      })
     )
     const killGroup = vi.fn((pid: number, signal: NodeJS.Signals) => process.kill(-pid, signal))
     const killTree = vi.fn((pid: number) => process.kill(pid))
@@ -257,6 +321,7 @@ describe('createRebuilder', () => {
         FAKE_BUILD_MODE: mode,
         FAKE_PLATFORM: HOST,
         FAKE_VERSION: '1.0.0',
+        FAKE_CLI_VERSION: '2.1.330',
         FAKE_MARKER: marker('1.0.0'),
         ...extraEnv
       }),
@@ -385,6 +450,120 @@ describe('createRebuilder', () => {
     await r.rebuilder.cancel()
     expect(r.killGroup).not.toHaveBeenCalled()
     expect(r.killTree).not.toHaveBeenCalled()
+  })
+
+  describe('the main checkout installs first', () => {
+    const labels = (p: AppUpdateRebuildProgress): string[] => p.stages.map((s) => s.label)
+
+    it('passes --install, expects the install stage first, and nested postinstall lines change nothing', async () => {
+      withInstallFlag()
+      const r = rig('ok')
+      const started = await r.start()
+      expect(r.spawnBuild.mock.calls[0][1]).toEqual([
+        'scripts/build.mjs',
+        'build:stage',
+        BUILD_STAGE_INSTALL,
+        '-v'
+      ])
+      await expect(started.done).resolves.toMatchObject({ version: '1.0.0' })
+      const last = r.progress.at(-1)!
+      expect(labels(last)[0]).toBe('bun install')
+      expect(labels(last)).toHaveLength(5)
+      expect(last.stages.map((s) => s.state)).toEqual(Array(5).fill('done'))
+    })
+
+    it('a linked tree never gets --install, and an older main tree (no flag export) neither', async () => {
+      withInstallFlag()
+      TREE = { ...TREE, main: false, name: 'wt' }
+      const wt = rig('ok')
+      await (
+        await wt.start()
+      ).done
+      expect(wt.spawnBuild.mock.calls[0][1]).toEqual(['scripts/build.mjs', 'build:stage', '-v'])
+      fs.rmSync(path.join(treeDir, 'scripts'), { recursive: true })
+      TREE = { ...TREE, main: true, name: 'main checkout' }
+      const old = rig('ok', { newT8: () => 'aaaa0001' })
+      await (
+        await old.start()
+      ).done
+      expect(old.spawnBuild.mock.calls[0][1]).toEqual(['scripts/build.mjs', 'build:stage', '-v'])
+    })
+
+    it('asks the pre-check to skip the install-fixed refusals for the main tree only', async () => {
+      withInstallFlag()
+      const precheck = vi.fn((_p: string, _o: { install: boolean }) => null)
+      await (
+        await rig('ok', { precheck }).start()
+      ).done
+      expect(precheck).toHaveBeenLastCalledWith(treeDir, { install: true })
+      TREE = { ...TREE, main: false }
+      await (
+        await rig('ok', { precheck, newT8: () => 'aaaa0002' }).start()
+      ).done
+      expect(precheck).toHaveBeenLastCalledWith(treeDir, { install: false })
+    })
+
+    it('a failure inside the nested postinstall is reported at bun install, with the hint', async () => {
+      withInstallFlag()
+      const r = rig('installfail')
+      const started = await r.start()
+      await expect(started.done).rejects.toThrow(
+        /^The build failed at bun install \(exit 1\): see the rebuild log \(a lockfile out of step.*worktree session\)$/
+      )
+      expect(r.rebuilder.built()).toBeNull()
+      expect(siblings()).toEqual([])
+    })
+
+    it('cancel during bun install kills the group and says the dependencies may be incomplete', async () => {
+      withInstallFlag()
+      const r = rig('installhang')
+      const started = await r.start()
+      const pidFile = path.join(treeDir, 'pid')
+      while (!fs.existsSync(pidFile)) await new Promise((res) => setTimeout(res, 20))
+      await r.rebuilder.cancel()
+      await expect(started.done).rejects.toMatchObject({
+        name: 'RebuildCancelled',
+        message: expect.stringContaining('may be incomplete; rebuild the main checkout next')
+      })
+      const pid = r.spawnBuild.mock.results[0].value.pid as number
+      if (HOST === 'win32') expect(r.killTree).toHaveBeenCalledWith(pid)
+      else expect(r.killGroup).toHaveBeenCalledWith(pid, 'SIGTERM')
+    })
+
+    it('a cancel after the install stage carries no such note', async () => {
+      withInstallFlag()
+      const r = rig('hang')
+      const started = await r.start()
+      const pidFile = path.join(treeDir, 'pid')
+      while (!fs.existsSync(pidFile)) await new Promise((res) => setTimeout(res, 20))
+      await r.rebuilder.cancel()
+      await expect(started.done).rejects.toMatchObject({ message: 'The rebuild was cancelled' })
+    })
+  })
+
+  describe('the packaged Claude Code must be the pin, for every tree', () => {
+    it.each<[string, string, Record<string, string>, RegExp]>([
+      ['a version other than the pin', 'ok', { FAKE_CLI_VERSION: '2.1.329' }, /holds 2\.1\.329/],
+      ['no claude-cli in the app', 'nocli', {}, /carries none/],
+      ['version.json without the binary', 'nobin', {}, /incomplete \(2\.1\.330\): .*no bun-claude/]
+    ])('%s: fails, stages nothing, removes the output', async (_n, mode, env, why) => {
+      const r = rig(mode, {}, env)
+      const started = await r.start()
+      await expect(started.done).rejects.toThrow(why)
+      await expect(started.done).rejects.toThrow(
+        /Claude Code (does not match the pin|is incomplete) \(2\.1\.330\)/
+      )
+      expect(siblings()).toEqual([])
+      expect(r.rebuilder.built()).toBeNull()
+      expect(fs.existsSync(outDir())).toBe(false)
+    })
+
+    it('a linked tree is checked too', async () => {
+      TREE = { ...TREE, main: false }
+      const r = rig('ok', {}, { FAKE_CLI_VERSION: '2.1.329' })
+      await expect((await r.start()).done).rejects.toThrow(/does not match the pin/)
+      expect(siblings()).toEqual([])
+    })
   })
 
   it('one at a time', async () => {

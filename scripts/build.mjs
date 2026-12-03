@@ -24,17 +24,26 @@
  * build:linux, build:unpack, ensure (the CLI and the two harnesses together),
  * postinstall, ensure-cli, update-cli, ensure-opencode, update-opencode,
  * ensure-pi, update-pi; plus build:stage, the desktop app's local rebuild
- * (no ensure-cli; needs CLAUDEUI_BUILD_OUT). The stage lists live in
+ * (needs CLAUDEUI_BUILD_OUT; no ensure-cli of its own, but with --install,
+ * accepted by build:stage only, it starts with `bun install --frozen-lockfile`,
+ * whose postinstall runs ensure-cli, ensure-opencode and ensure-pi). The stage lists live in
  * `scripts/lib/build-targets.mjs`; `-h` prints them.
  */
 
 import { spawn } from 'node:child_process'
 
-import { stageTargetRefusal, targets, vendorOverrideRefusal } from './lib/build-targets.mjs'
+import {
+  BUILD_STAGE_INSTALL,
+  stageInstallRefusal,
+  stageTargetRefusal,
+  targets,
+  vendorOverrideRefusal
+} from './lib/build-targets.mjs'
 
 const args = process.argv.slice(2)
 const verbose = args.includes('-v') || args.includes('--verbose')
 const target = args.find((a) => !a.startsWith('-'))
+const install = args.includes(BUILD_STAGE_INSTALL)
 
 // Colour when we're on a real terminal, or when the caller forced it via
 // FORCE_COLOR. Children get FORCE_COLOR so the tools themselves (vite,
@@ -54,7 +63,7 @@ const C = useColor
   : { green: (s) => s, red: (s) => s, dim: (s) => s }
 const CHILD_ENV = { ...process.env, FORCE_COLOR: useColor ? '1' : '0' }
 
-const TARGETS = targets({ quiet: !verbose, childEnv: CHILD_ENV })
+const TARGETS = targets({ quiet: !verbose, childEnv: CHILD_ENV, install })
 
 if (args.includes('-h') || args.includes('--help')) {
   console.log(
@@ -75,7 +84,9 @@ if (!stages) {
   process.exit(2)
 }
 const refusal =
-  vendorOverrideRefusal(target, process.env) ?? stageTargetRefusal(target, process.env)
+  vendorOverrideRefusal(target, process.env) ??
+  stageInstallRefusal(target, install) ??
+  stageTargetRefusal(target, process.env)
 if (refusal) {
   console.error(refusal)
   process.exit(2)
