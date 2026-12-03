@@ -127,6 +127,29 @@ describe('listTrees', () => {
     expect(git.calls.some((c) => c[1]?.endsWith('gone'))).toBe(false)
   })
 
+  it('only the first porcelain entry is main, and a view never exposes it', async () => {
+    const trees = await listTrees('/work/ClaudeUI', { exec: exec({}), isCheckout: notNotes })
+    expect(trees.map((t) => t.main)).toEqual([true, false, false])
+    expect(JSON.stringify(trees.map(publicTree))).not.toContain('main":')
+  })
+
+  it('a bare main leaves no tree main (kept[0] is not the main checkout)', async () => {
+    const bare = [
+      'worktree /srv/repo.git',
+      'bare',
+      '',
+      PORCELAIN.split('\n\n').slice(1).join('\n\n')
+    ].join('\n')
+    const fn: Exec = async (_file, args) =>
+      args.includes('worktree')
+        ? { code: 0, stdout: bare, stderr: '' }
+        : { code: 0, stdout: '', stderr: '' }
+    const trees = await listTrees('/srv/repo.git', { exec: fn, isCheckout: notNotes })
+    expect(trees.length).toBeGreaterThan(0)
+    expect(trees.map((t) => t.main)).toEqual(trees.map(() => false))
+    expect(trees.some((t) => t.name === 'main checkout')).toBe(false)
+  })
+
   it('what clients see carries no path', async () => {
     const trees = await listTrees('/work/ClaudeUI', { exec: exec({}), isCheckout: notNotes })
     expect(JSON.stringify(trees.map(publicTree))).not.toContain('/work')
