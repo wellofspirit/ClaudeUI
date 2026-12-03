@@ -186,7 +186,10 @@ node scripts/app-shot.mjs --click '[title="Settings"]' --click 'text=All Setting
 Known selectors: settings gear = `[title="Settings"]`; quick-panel → full dialog =
 `text=All Settings`; a settings page = `[data-testid="SettingsDialog.railSub"]:has-text("<page>")`
 (its group may already be expanded — clicking the group header collapses it, so check first). For new selectors, run with `--keep` and inspect, or grep the
-renderer source for `title=`/`aria-label`/button text.
+renderer source for `title=`/`aria-label`/button text. A single setting is quicker through search: fill
+`SettingsDialog.search` (for example "Context pressure"). That section's parts are `ContextPressureSettings.mode.option`
+(`data-id` off, ask or auto), `.input`, `.add`, `.threshold`, `.ceiling`, `.ceilingValue` and `.never`; thresholds
+take whole numbers from 10 to 95.
 
 ## Driving a full session turn (only with the owner's OK for a live turn)
 
@@ -201,6 +204,8 @@ judge run:
   `window.__claudeuiVerifier.sessionStore`, then the composer pickers' own store
   actions `setSelectedEngine`, `setSelectedModel` and
   `changePermissionMode(id, 'auto')`. Type into `InputBox.textarea`, send with Enter.
+  `cwd` must be a real folder, passed as a literal inside `win.evaluate`: without it the composer
+  stays disabled ("Select a folder to get started").
 - **pi rekeys the session id on its first spawn.** The id you passed becomes pi's
   own (`01a1…`) after the first turn; poll `getState().activeSessionId` after each
   send, and after a relaunch read the sidebar row's `SessionItem[data-id]`.
@@ -545,6 +550,24 @@ baseUrl, authToken}})`.
     `tool_use`.
   - A new session's first stand-in request did not carry the scripted user marker
     (2026-11 trust drive): send a throwaway warm-up prompt first.
+  - Sessions start in auto, and the judge's request gets the stand-in's chat answer, which blocks
+    the tool (`auto-mode BLOCK Agent`). Call `changePermissionMode(id, 'acceptEdits')` before tool
+    steps; a Bash prompt that still appears is approved with `ToolReview.approveCompact`.
+  - Neither a `sleep` nor a subagent holds a turn open for an abort test. Claude Code (2.1.333 and
+    later) refuses a standalone `sleep N` ("use Monitor / run_in_background") and moves a
+    foreground Agent call to the background. Instead, pause the stand-in (`kill -STOP <its pid>`),
+    send, click `InputBox.cancel`, then `kill -CONT`. That tests a stop mid-request, not a stop
+    during a running tool.
+  - A stand-in is a custom endpoint, so Claude Code treats its feature flags as out of reach.
+    Since 2.1.334, a native-1M model such as Sonnet 5.5 moves to the 400K auto-compact window
+    after its first turn (`statusLine.contextWindow` `{size: 400000, compactAt: 367000}`).
+  - The isolated home starts with no `.claude/settings.json`. Write `{"autoCompactEnabled": false}`
+    there before launch for the auto-compact-off case. Local commands such as `/autocompact` also
+    write to that file, so merge into it rather than overwrite. The window a command sets shows
+    only after the next model turn.
+  - After a reopen, `ToolCard` content is virtualized: call `scrollIntoViewIfNeeded()` on the card
+    before asserting its text. Model and effort across a reload or relaunch: read the text of
+    `ModelPicker.trigger` and `EffortPicker.trigger`.
 - **Permissions dialog.** At desktop width it opens from `TopBar.permissions`;
   `TopBar.overflowMenuPermissions` exists only below 768 px.
 - **Web client.**
@@ -573,6 +596,8 @@ curl -s -X POST http://127.0.0.1:<port>/quit                 # close the app and
 - A verifier agent has no Write tool, and a worktree-isolated shell refuses heredocs that hold JS. Short step
   bodies go inline (`--data-binary '<body>'`, single quotes outside, double inside); the orchestrator writes
   longer ones into the verify folder. Do not add `--retry` to a step: a step that throws answers 500 and is retried.
+  In zsh (macOS), `echo` turns a `\n` inside a body into a real newline, which breaks regexes: write step files
+  with `printf '%s'`.
 - `window.api` is frozen by the context bridge: wrapping one of its methods in the page records nothing. Record a
   call where the host receives it: `app.evaluate(({ ipcMain }) => { const m = ipcMain._invokeHandlers; const h =
 m.get('session:create'); globalThis.__rec = []; m.set('session:create', (ev, ...a) => {
