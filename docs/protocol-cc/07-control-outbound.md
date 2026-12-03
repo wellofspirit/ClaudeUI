@@ -420,15 +420,18 @@ Full settings dump — effective + per-source + applied + errors.
 
 ### `get_context_usage`
 
-Full context-window breakdown. Slow (CPU-bound token counting).
+Context-window breakdown. With the default `detail: "full"` it calls the token-count API per category
+(hundreds of ms); `"summary"` answers in milliseconds (see "`detail` and timing" below).
 
 **Anchor:** `~12845190`. Schema `Ac1`. Response schema `G3Y`.
 
 **Request:**
 
 ```json
-{ "subtype": "get_context_usage" }
+{ "subtype": "get_context_usage", "detail": "summary" }
 ```
+
+`detail` is optional (`"summary" | "full"`, default `"full"`).
 
 **Response (success):** `G3Y` shape (exact fields at cli.js char `~11912470`):
 
@@ -467,8 +470,14 @@ Full context-window breakdown. Slow (CPU-bound token counting).
   (the notice that goes with the window, 04 §4.27 `auto_compact_window`).
 - `percentage` is relative to `maxTokens`, so it jumps when the window shrinks.
 
-**Timing:** measured on 2.1.334 at about 1.8 s per call of local token counting, with no network (it
-answers with the API unreachable). (Earlier builds were measured at 50–300 ms.) Call it at most once per spawn, never per turn.
+**`detail` and timing** (request field `detail: "summary" | "full"`, in 2.1.333 and 2.1.334; default
+`"full"`). `"full"` counts each category with the token-count API: measured on 2.1.334 at about 1.1 s for
+the first call and about 300 ms after that, and about 1.8 s when the API is unreachable (it falls back to
+local estimates). `"summary"` answers from the last response's usage and local estimates, with no
+token-count calls: about 5 to 70 ms, online or not. The window fields above (`maxTokens`,
+`autoCompactThreshold`, `isAutoCompactEnabled`, `autoWindow`) are built the same way for both (compared
+live); the counts (`totalTokens`, `percentage`, the categories) may differ, since `"summary"` estimates
+them locally. ClaudeUI sends `"summary"`.
 
 **QueryHandle:** `q.getContextUsage()`.
 
@@ -1577,7 +1586,7 @@ cli.js arms a 5-minute (`Fc1 = 300000` ms) timer per non-result message. If fire
 | `setMaxThinkingTokens(n\|null)`             | `set_max_thinking_tokens`             |
 | `applyFlagSettings(obj)`                    | `apply_flag_settings`                 |
 | `getSettings()`                             | `get_settings`                        |
-| `getContextUsage()`                         | `get_context_usage`                   |
+| `getContextUsage({detail})`                 | `get_context_usage`                   |
 | `rewindFiles(uuid, {dryRun})`               | `rewind_files`                        |
 | `cancelAsyncMessage(uuid)`                  | `cancel_async_message`                |
 | `seedReadState(path, mtime)`                | `seed_read_state`                     |

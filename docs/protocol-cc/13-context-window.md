@@ -310,8 +310,13 @@ unchanged) instead of near 967,000. The model's own window (`maxTokens` before e
 - **Models.** Every native-1M catalog model: `claude-haiku-5-5`, `claude-sonnet-5`, `claude-sonnet-5-5`,
   `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-fable-5`,
   `claude-fable-5-1`, `claude-fable-5-2`, `claude-mythos-5`, `claude-mythos-5-1`, `claude-mythos-5-2`.
-- **Enrolment.** `Kh` (@23894098) runs on the first request of a session and is skipped when the
-  context is already at least 200,000 tokens (`Ob`). Until then the session reports the 1M window.
+- **Enrolment.** `Kh` (@23894098) runs on a main-thread request. At the session's first request it
+  enrols; after that, a session that has not enrolled can still enrol at a later request while its
+  context is below 200,000 tokens (`Ob`). When enrolment is evaluated (the first request, a model
+  change, a new first message) with a context of at least 200,000, it is undone (`xu`) if the context
+  already reaches the new threshold before any reply, or a recorded message was larger than the new
+  window; an enrolled session that reaches 367,000 mid-conversation compacts. Until enrolment the
+  session reports the 1M window. (Read from the bundle; only the first-request case was probed.)
 - **Opt-outs.** The `autoCompactWindow` setting (top level, or `modelSettings.<model>.autoCompactWindow`;
   new `/config` row, @63640801), `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, and a valid
   `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` on a non-remote session (`!b9e()&&Lye()!==void 0` yields 0).
@@ -326,3 +331,15 @@ unchanged) instead of near 967,000. The model's own window (`maxTokens` before e
   `experiment`, and the percentage is relative to 400K. The patched and the official 2.1.334 binaries
   gave identical values. No `system/informational` notice appeared on stdio. With the probing account's
   own settings (`autoCompactEnabled: false`) there is no `autoWindow` and the threshold is absent.
+
+**What ClaudeUI does with it (owner ruling 2026-12-03).** ClaudeUI learns the window from cli.js instead of
+mirroring the rule. After the first result of a spawn that queried the model (`duration_api_ms` is not 0,
+so the session has had its first request), and again at the first such result after a model change (its
+own `setModel`, or a new model in `system/init`) or a local command (`/autocompact`, `/config`: the new
+window shows after the next model turn, not at the command itself), `claude-session.ts` calls
+`get_context_usage` once with `detail: "summary"` (a few ms, no token-count calls, 07 §7.3), and parses it with
+`src/core/services/cli-context-window.ts`: `maxTokens` becomes the status line's `contextWindow.size` and
+`autoCompactThreshold` its `compactAt` (`null` when `isAutoCompactEnabled` is false). The context meter,
+the context-pressure watcher and the Settings ceiling rows (`effectiveCeilingPercent` in
+`src/shared/context-pressure.ts`) follow it. Without those fields (an older or system build, a reply that
+failed, a cold-loaded session) they keep the model mirror above and the window − 33k rule.

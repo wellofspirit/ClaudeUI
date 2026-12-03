@@ -70,8 +70,18 @@ export const CLAUDE_AUTOCOMPACT_RESERVE_TOKENS = 33_000
  * Claude's is known (200k window: 83 %; 1M: 97 %); the other engines return null and
  * a threshold is never called unreachable for them.
  */
-export function effectiveCeilingPercent(engine: EngineId, windowSize: number): number | null {
-  if (engine !== 'claude' || !(windowSize > CLAUDE_AUTOCOMPACT_RESERVE_TOKENS)) return null
+export function effectiveCeilingPercent(
+  engine: EngineId,
+  windowSize: number,
+  compactAt?: number | null
+): number | null {
+  if (engine !== 'claude') return null
+  // Claude Code's own report: null = auto-compact off, a number = where it compacts.
+  if (compactAt === null) return null
+  if (typeof compactAt === 'number' && compactAt > 0 && windowSize > 0) {
+    return Math.min(100, (compactAt / windowSize) * 100)
+  }
+  if (!(windowSize > CLAUDE_AUTOCOMPACT_RESERVE_TOKENS)) return null
   return ((windowSize - CLAUDE_AUTOCOMPACT_RESERVE_TOKENS) / windowSize) * 100
 }
 
@@ -87,22 +97,31 @@ export interface CeilingRow {
   windowSize: number
   /** Percent of the window, or null when unknown for this engine. */
   ceilingPercent: number | null
+  /** Where the engine reported it compacts; null = off; undefined = not reported. */
+  compactAt?: number | null
 }
 
 /** The distinct engine/model/window combinations among sessions in use, in first-seen order. */
 export function ceilingRows(
-  sessions: ReadonlyArray<{ engine: EngineId; model: string; windowSize: number }>
+  sessions: ReadonlyArray<{
+    engine: EngineId
+    model: string
+    windowSize: number
+    /** Where the engine reported it compacts; null = off; undefined = not reported. */
+    compactAt?: number | null
+  }>
 ): CeilingRow[] {
   const seen = new Map<string, CeilingRow>()
   for (const s of sessions) {
     if (!(s.windowSize > 0)) continue
-    const key = `${s.engine}\u0000${s.model}\u0000${s.windowSize}`
+    const key = `${s.engine}\u0000${s.model}\u0000${s.windowSize}\u0000${s.compactAt === undefined ? '' : String(s.compactAt)}`
     if (!seen.has(key)) {
       seen.set(key, {
         engine: s.engine,
         model: s.model,
         windowSize: s.windowSize,
-        ceilingPercent: effectiveCeilingPercent(s.engine, s.windowSize)
+        ceilingPercent: effectiveCeilingPercent(s.engine, s.windowSize, s.compactAt),
+        ...(s.compactAt !== undefined ? { compactAt: s.compactAt } : undefined)
       })
     }
   }

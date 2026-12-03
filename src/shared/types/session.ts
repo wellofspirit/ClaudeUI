@@ -111,7 +111,13 @@ export interface StatusLineData {
    *  window and Claude filled with the consumption — the name said window, so
    *  Claude was the one lying, and the field was one careless read away from a
    *  context meter that sat near 100%. */
-  contextWindow: { used: number; size: number }
+  contextWindow: {
+    used: number
+    size: number
+    /** Tokens at which the engine compacts by itself, as Claude Code reports it; null = the
+     *  engine reports auto-compact off; absent = unknown (consumers use their own mirror). */
+    compactAt?: number | null
+  }
   usedPercentage: number | null
   remainingPercentage: number | null
   /** Epoch ms when the currently in-flight turn started; null/undefined when idle. */

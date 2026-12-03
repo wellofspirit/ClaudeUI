@@ -863,7 +863,7 @@ export interface QueryHandle extends AsyncIterable<SDKMessage> {
   voiceServerStart(): Promise<{ port: number }>
   voiceServerStop(): Promise<{ stopped: boolean }>
   getUsage(): Promise<Record<string, unknown>>
-  getContextUsage(): Promise<Record<string, unknown>>
+  getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<Record<string, unknown>>
   /**
    * Set variables in cli.js's own `process.env` through the stdin frame
    * `update_environment_variables` (docs/protocol-cc/06 §6.7), and wait for

@@ -946,9 +946,14 @@ export function makeHandle(
       control
         .request<Record<string, unknown> | null>({ subtype: 'get_usage', skip_behaviors: true })
         .then((r) => r ?? {}),
-    getContextUsage: () =>
+    // `detail` (2.1.333+): 'full', cli.js's default, counts every category with the
+    // token-count API; 'summary' answers from the last response's usage and local estimates.
+    getContextUsage: (opts?: { detail?: 'summary' | 'full' }) =>
       control
-        .request<Record<string, unknown> | null>({ subtype: 'get_context_usage' })
+        .request<Record<string, unknown> | null>({
+          subtype: 'get_context_usage',
+          ...(opts?.detail ? { detail: opts.detail } : {})
+        })
         .then((r) => r ?? {}),
     updateEnvironmentVariables: (variables: Record<string, string>) =>
       control.updateEnvironmentVariables(variables).then(

@@ -126,6 +126,35 @@ describe('the effective ceiling (P6: auto-compact at window minus 33k)', () => {
   })
 })
 
+describe('the ceiling Claude Code reports (compactAt)', () => {
+  it('uses the reported point, null for auto-compact off, and the formula when absent', () => {
+    expect(effectiveCeilingPercent('claude', 1_000_000, 367_000)).toBeCloseTo(36.7, 5)
+    expect(effectiveCeilingPercent('claude', 400_000, 367_000)).toBeCloseTo(91.75, 5)
+    expect(effectiveCeilingPercent('claude', 1_000_000, null)).toBeNull()
+    expect(effectiveCeilingPercent('claude', 1_000_000, undefined)).toBeCloseTo(96.7, 5)
+    expect(effectiveCeilingPercent('pi', 400_000, 367_000)).toBeNull()
+  })
+  it('makes 70 % unreachable on a 367K/1M ceiling and reachable on 367K/400K', () => {
+    expect(thresholdAboveCeiling(70, effectiveCeilingPercent('claude', 1_000_000, 367_000))).toBe(
+      true
+    )
+    expect(thresholdAboveCeiling(70, effectiveCeilingPercent('claude', 400_000, 367_000))).toBe(
+      false
+    )
+  })
+  it('keeps rows that differ only in compactAt apart', () => {
+    const rows = ceilingRows([
+      { engine: 'claude', model: 'opus', windowSize: 1_000_000 },
+      { engine: 'claude', model: 'opus', windowSize: 1_000_000, compactAt: 367_000 },
+      { engine: 'claude', model: 'opus', windowSize: 1_000_000, compactAt: 367_000 },
+      { engine: 'claude', model: 'opus', windowSize: 1_000_000, compactAt: null }
+    ])
+    expect(rows.map((r) => r.compactAt)).toEqual([undefined, 367_000, null])
+    expect(rows[1].ceilingPercent).toBeCloseTo(36.7, 5)
+    expect(rows[2].ceilingPercent).toBeNull()
+  })
+})
+
 describe('the banner', () => {
   it('asks in the spec words and says plainly when ClaudeUI asked and was not obeyed', () => {
     expect(contextPressureBannerText({ kind: 'ask', percent: 72 })).toBe(
