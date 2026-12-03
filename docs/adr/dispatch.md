@@ -570,7 +570,9 @@ prompt, and falls back to the banner when an automatic hand-off does not happen.
 judged at the end of the turn that read the instruction; a turn the user stopped is not a refusal. In plan mode the
 session can only be asked, never instructed. The instruction's "don't start new work here" is guidance, not a gate:
 that turn is the user's standing instruction, so the start rules treat it as the user speaking. Engines that report no
-window size do not arm. Banner and watch state live in memory: after a restart an unanswered banner is gone and the next
+window size do not arm. For Claude the window and the point where it compacts by itself are the ones Claude Code
+reports (`get_context_usage`), so a threshold past that point is shown as never reached; the window − 33k rule is only
+the fallback (changed 2026-12-03: Claude Code 2.1.334 gives 1M models a 400K auto-compact window). Banner and watch state live in memory: after a restart an unanswered banner is gone and the next
 completed turn above a threshold fires again. Rejected: a host threshold that starts sessions with no user setting.
 The model-facing guidance says the user's instruction wins over Claude Code's "no need to hand off" line.
 

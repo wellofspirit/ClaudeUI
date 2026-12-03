@@ -190,6 +190,12 @@ that started the process and refused over a remote transport. ClaudeUI sends non
 
 The CLI → host side gained `ui_view` (08 §8.10).
 
+### 2.1.334 host → CLI addition (`@internal`, not sent by ClaudeUI)
+
+One more request (schema @39361418, 2.1.334 darwin-arm64 concat, read from the bundle, not probed):
+**`remove_directory`** `{mount_path: string}`, the counterpart of `add_directory`. An older CLI answers
+unknown-subtype. ClaudeUI sends neither of the pair.
+
 ---
 
 ### `interrupt`
@@ -414,15 +420,18 @@ Full settings dump — effective + per-source + applied + errors.
 
 ### `get_context_usage`
 
-Full context-window breakdown. Slow (CPU-bound token counting).
+Context-window breakdown. With the default `detail: "full"` it calls the token-count API per category
+(hundreds of ms); `"summary"` answers in milliseconds (see "`detail` and timing" below).
 
 **Anchor:** `~12845190`. Schema `Ac1`. Response schema `G3Y`.
 
 **Request:**
 
 ```json
-{ "subtype": "get_context_usage" }
+{ "subtype": "get_context_usage", "detail": "summary" }
 ```
+
+`detail` is optional (`"summary" | "full"`, default `"full"`).
 
 **Response (success):** `G3Y` shape (exact fields at cli.js char `~11912470`):
 
@@ -450,7 +459,25 @@ Full context-window breakdown. Slow (CPU-bound token counting).
 }
 ```
 
-**Timing:** 50–300ms (CPU-bound).
+**2.1.334 fields (probed live 2026-12-03, `claude-desktop` entrypoint, haiku; `autoWindowAnnouncement` read from the schema @3352015 only):**
+
+- `maxTokens` and `rawMaxTokens` follow the auto-compact window (13 §13.6): 1,000,000 before the
+  session's first request, 400,000 after it once enrolled.
+- `autoCompactThreshold` is absent when auto-compact is off (`isAutoCompactEnabled: false`); with it on,
+  967,000 before enrolment and 367,000 after.
+- `autocompactSource`: `"model-default"` | `"experiment"` | `"auto"`; `"experiment"` after enrolment.
+- `autoWindow` (400,000 once enrolled; absent when auto-compact is off) and `autoWindowAnnouncement`
+  (the notice that goes with the window, 04 §4.27 `auto_compact_window`).
+- `percentage` is relative to `maxTokens`, so it jumps when the window shrinks.
+
+**`detail` and timing** (request field `detail: "summary" | "full"`, in 2.1.333 and 2.1.334; default
+`"full"`). `"full"` counts each category with the token-count API: measured on 2.1.334 at about 1.1 s for
+the first call and about 300 ms after that, and about 1.8 s when the API is unreachable (it falls back to
+local estimates). `"summary"` answers from the last response's usage and local estimates, with no
+token-count calls: about 5 to 70 ms, online or not. The window fields above (`maxTokens`,
+`autoCompactThreshold`, `isAutoCompactEnabled`, `autoWindow`) are built the same way for both (compared
+live); the counts (`totalTokens`, `percentage`, the categories) may differ, since `"summary"` estimates
+them locally. ClaudeUI sends `"summary"`.
 
 **QueryHandle:** `q.getContextUsage()`.
 
@@ -1559,7 +1586,7 @@ cli.js arms a 5-minute (`Fc1 = 300000` ms) timer per non-result message. If fire
 | `setMaxThinkingTokens(n\|null)`             | `set_max_thinking_tokens`             |
 | `applyFlagSettings(obj)`                    | `apply_flag_settings`                 |
 | `getSettings()`                             | `get_settings`                        |
-| `getContextUsage()`                         | `get_context_usage`                   |
+| `getContextUsage({detail})`                 | `get_context_usage`                   |
 | `rewindFiles(uuid, {dryRun})`               | `rewind_files`                        |
 | `cancelAsyncMessage(uuid)`                  | `cancel_async_message`                |
 | `seedReadState(path, mtime)`                | `seed_read_state`                     |

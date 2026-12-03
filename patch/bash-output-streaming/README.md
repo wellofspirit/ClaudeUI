@@ -6,10 +6,10 @@ Live Bash command output never reaches the stream-json consumer until the comman
 
 `vendor/claude-cli/cli.js` — the vendored Claude Code bundle (`bun-claude`).
 
-| Component            | Version                                                                                                                                                           |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Original discovery   | SDK 0.2.97 → 0.2.105 / bundled `cli.js` 2.1.97 → 2.1.105                                                                                                          |
-| Last verified anchor | **2.1.333** (chunked bundle — see "Bundle shape" below; Part A re-anchored 2.1.321 and 2.1.330; 2.1.333 applies unchanged on all three platforms, live suite 9/9) |
+| Component            | Version                                                                                                                                                                     |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Original discovery   | SDK 0.2.97 → 0.2.105 / bundled `cli.js` 2.1.97 → 2.1.105                                                                                                                    |
+| Last verified anchor | **2.1.334** (chunked bundle — see "Bundle shape" below; Part A re-anchored 2.1.321 and 2.1.330; 2.1.333 and 2.1.334 apply unchanged on all three platforms, live suite 9/9) |
 
 Unpatched (Anthropic's own binary), Bash output still reaches the consumer only through the CLI's own
 `progress` messages, from ~2 s after the command starts; the app has no `bash_output` frames to draw.
@@ -816,6 +816,19 @@ through Node pipes — a much larger behavioral change (it also changes what end
   win32: char 17107429, TaskOutput `Xte`, `;let Ps=wr.result;`. Both parts sit in one chunk
   (`chunk-bzyb60p0.js` darwin, `chunk-8dxpsdkx.js` win32); the patched chunk passes `node --check`.
   On 2.1.326 the new script's injections are byte-identical to the old script's.
+
+### 2.1.334 check (no re-anchor)
+
+`apply.mjs` applies unchanged: `scripts/check-patches-cross-platform.mjs` applied and verified it on the
+win32-x64, darwin-arm64 and linux-x64 2.1.334 bundles, and the live suite passed 9/9 on the rebuilt
+binary. Both anchors are structurally identical to 2.1.333's; only the minified names moved
+(darwin-arm64 concats, read from the bundle):
+
+- Part A, 2.1.333: `using Ks=new UOr((ra,Mi,Yr,Va,wl)=>{gr=ra,…`; 2.1.334:
+  `using vs=new LNr((sa,el,oi,Tr,vi)=>{yr=sa,…`.
+- Part B, 2.1.333: `let gs=Ls.result;…rde.startPolling(Ls.taskOutput.taskId)`; 2.1.334:
+  `let gs=Fs.result;…vce.startPolling(Fs.taskOutput.taskId)`. The result mapping next to it gains a
+  `hiddenRunFailure` field; Part B's window is unaffected.
 
 ## Key Functions Reference
 

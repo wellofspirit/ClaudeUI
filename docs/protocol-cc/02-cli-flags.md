@@ -848,6 +848,19 @@ Early-exits from the action handler (char `12963500+`):
 - `CLAUDE_CODE_PROFILE_QUERY` — `=1` enables query profiling
 - `CLAUDE_CODE_DISABLE_LEGACY_MODEL_REMAP` — keeps legacy model names
 - `CLAUDE_CODE_ENABLE_XAA` — gates `claude mcp xaa *` + `--xaa`
+- `CLAUDE_CODE_DISABLE_REPLAYED_THINKING_PROBE` (2.1.334) — turns off the replayed-thinking probe. Upstream
+  changelog: an unknown 400 or 422 reply is silently resent, then once more without the earlier thinking.
+  The gate (@14636525) is `!CLAUDE_CODE_DISABLE_REPLAYED_THINKING_PROBE && <history holds thinking or
+redacted_thinking> && !IMn() && (ANTHROPIC_UNIX_SOCKET !== undefined || !nct())`. It is off on first-party
+  `api.anthropic.com` (OAuth or key; `ANTHROPIC_BASE_URL` unset or api.anthropic.com, `Ca`/`Mc` @2432079)
+  and on for a non-Anthropic `ANTHROPIC_BASE_URL`, a unix socket, third-party providers and gateways.
+  Entry needs a `status === 400` reply (check `Y8` @14813812); at most two resends, the first identical, the
+  second with earlier thinking stripped (`a8t` @14880011; retry causes `retry:replayed-thinking-probe-repeat`
+  and `retry:replayed-thinking-probe`); only the stripped resend's refusal may be a 400 or a 422. ClaudeUI:
+  custom-endpoint sessions (`claude-spawn-prep.ts` → `args.ts`) and single-account sessions with an inherited
+  `ANTHROPIC_BASE_URL` hit it; multi-account host-token spawns delete `ANTHROPIC_BASE_URL` (see "Host-owned
+  OAuth token"), so they do not. The owner kept upstream's default on 2026-12-03: ClaudeUI does not set the
+  variable.
 - `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` — cache TTL for `apiKeyHelper` output
 - `CLAUDE_CODE_AGENT_NAME` — required for team-mode broadcast
 - `CLAUDE_CODE_TEAMMATE_COMMAND` — teammate subprocess command
@@ -1018,6 +1031,12 @@ launch with `<problem> · <fix>` and "Claude Code stopped before granting tools 
 called @22356002, identical to 2.1.330's; `cut-tool-list-*`) on an entry that does not look like a rule or
 tool name is unchanged. ClaudeUI passes each list as one comma-joined value (`src/core/sdk/args.ts`), so the
 new check never sees a second value.
+
+Re-diffed at **2.1.334** against 2.1.333 (pristine darwin-arm64 concats, read from the bundle, not
+probed): the option definitions are identical except two outside ClaudeUI's use, the gateway's
+`--check <checks...>` and the orchestrator's `--health-host`. The 2.1.333 tool-list argv check is still
+present (@18686143, was @19249063); its set of known tool names gains one name, and the `--tmux` and
+`--worktree` early scans now go through `eagerFindCliArg`. ClaudeUI's comma-joined lists are unaffected.
 
 `--nested-model-access` also appears, but as a runner-mode argument parsed by hand, not a commander
 option. No option was removed. Of the 38 flags `args.ts` can pass, all are still in the bundle

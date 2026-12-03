@@ -49,7 +49,8 @@ const windowLabel = (size: number): string =>
 
 /**
  * The engine/model/window of every open session that reports a window. Selected as one flat array
- * of primitives (engine, model, size per session) so `useShallow` can tell nothing changed on a
+ * of primitives (engine, model, size, compactAt per session; compactAt is 0 when the engine
+ * did not report it, -1 when it reported auto-compact off) so `useShallow` can tell nothing changed on a
  * store tick without building a string.
  */
 function useOpenWindows(): CeilingRow[] {
@@ -57,19 +58,32 @@ function useOpenWindows(): CeilingRow[] {
     useShallow((s) =>
       Object.values(s.sessions).flatMap((session) => {
         const size = session.statusLine?.contextWindow.size ?? 0
+        const compactAt = session.statusLine?.contextWindow.compactAt
         return size > 0
-          ? [session.selectedEngineId, session.status.model?.modelId ?? session.selectedModel, size]
+          ? [
+              session.selectedEngineId,
+              session.status.model?.modelId ?? session.selectedModel,
+              size,
+              compactAt === undefined ? 0 : compactAt === null ? -1 : compactAt
+            ]
           : []
       })
     )
   )
   return useMemo(() => {
-    const open: { engine: EngineId; model: string; windowSize: number }[] = []
-    for (let i = 0; i < flat.length; i += 3) {
+    const open: {
+      engine: EngineId
+      model: string
+      windowSize: number
+      compactAt: number | null | undefined
+    }[] = []
+    for (let i = 0; i < flat.length; i += 4) {
+      const c = flat[i + 3] as number
       open.push({
         engine: flat[i] as EngineId,
         model: flat[i + 1] as string,
-        windowSize: flat[i + 2] as number
+        windowSize: flat[i + 2] as number,
+        compactAt: c === 0 ? undefined : c < 0 ? null : c
       })
     }
     return ceilingRows(open)
@@ -242,7 +256,7 @@ export function ContextPressureSettings({
               )
               return (
                 <li
-                  key={`${row.engine}:${row.model}:${row.windowSize}`}
+                  key={`${row.engine}:${row.model}:${row.windowSize}:${String(row.compactAt)}`}
                   data-testid="ContextPressureSettings.ceiling"
                   data-engine={row.engine}
                   className="break-words text-text-secondary"
@@ -252,9 +266,11 @@ export function ContextPressureSettings({
                   </span>{' '}
                   · {windowLabel(row.windowSize)} window ·{' '}
                   <span data-testid="ContextPressureSettings.ceilingValue">
-                    {row.ceilingPercent === null
-                      ? 'compaction point unknown'
-                      : `compacts at ${Math.floor(row.ceilingPercent)} %`}
+                    {row.ceilingPercent !== null
+                      ? `compacts at ${Math.floor(row.ceilingPercent)} %`
+                      : row.compactAt === null
+                        ? 'does not compact by itself'
+                        : 'compaction point unknown'}
                   </span>
                   {never.length > 0 && (
                     <span

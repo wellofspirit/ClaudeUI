@@ -86,6 +86,7 @@ import {
 } from './claude-skill-info'
 import { logger } from './logger'
 import { getContextWindowSize } from './context-window'
+import { parseCliContextWindow, type CliContextWindow } from './cli-context-window'
 import { isSyntheticModel } from './block-usage'
 import { usageFetcher } from './usage-fetcher'
 import { createMermaidServer } from './mermaid-tool'
@@ -491,6 +492,16 @@ export class ClaudeSession extends BaseSession {
    *  QueryHandle. Previously duplicated here as an inline interface; drift
    *  between the two kept biting us when new methods shipped. */
   private activeQuery: QueryHandle | null = null
+  /**
+   * The window cli.js reported through `get_context_usage` for this spawn and model, or null
+   * until learned (the model mirror stands in). The window only moves at enrolment, a model
+   * change or a local command, so the probe runs once per spawn and model and again after a
+   * local command: `ctxProbed` marks it done and `ctxProbeEpoch` lets a late reply from a
+   * previous spawn or model be dropped.
+   */
+  private cliContextWindow: CliContextWindow | null = null
+  private ctxProbed = false
+  private ctxProbeEpoch = 0
   /** Resolved once the query handle is available to callers that want to
    *  drive control methods without spawning a polling loop. Replaces the
    *  old 100ms-poll + 15s-deadline dance in ensureActiveQuery(). */
@@ -1269,6 +1280,7 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
       })
 
       this.activeQuery = q
+      this.resetContextProbe()
       this.resolveActiveQuery?.(q)
       this.resolveActiveQuery = null
       this.rejectActiveQuery = null
@@ -1573,6 +1585,9 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
       // to "default" → "claude-opus-5[1m]" on the next turn), so this is
       // re-captured every time and a mid-session setModel self-heals.
       if (sys.model && sys.model !== this.resolvedModelId) {
+        // A change cli.js made by itself (`/model`, a refusal fallback): the learned window
+        // was the previous model's. (setModel already nulled the id and re-armed.)
+        if (this.resolvedModelId !== null) this.resetContextProbe()
         this.resolvedModelId = sys.model
         // The window just changed — re-emit the derived figures.
         this.send('session:status-line', this.buildStatusLineFromAccumulators())
@@ -2514,6 +2529,11 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
     // without waiting for the JSONL read (which may not be fully flushed yet).
     this.send('session:status-line', this.buildStatusLineFromAccumulators())
     this.sendMetering()
+    // duration_api_ms is per turn: 0 means this result queried no model (a local slash
+    // command, a hand-back pointer result, a turn that failed before sending), so a session
+    // that has not queried yet is not enrolled and would report the pre-enrolment window.
+    // Wait for a turn that reached the API. Absent (older builds): probe.
+    this.probeContextWindow(msg.duration_api_ms !== 0)
 
     // Then reconcile from JSONL with a delay to let the SDK flush. Only
     // overwrite accumulators if JSONL returns meaningful data.
@@ -2714,9 +2734,14 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
   async setModel(model: string): Promise<void> {
     const previousModel = this.model
     const previousResolved = this.resolvedModelId
+    const previousWindow = this.cliContextWindow
+    const previousProbed = this.ctxProbed
     this.model = model
     // The resolved id was the OLD model's; the next turn's system/init reports the new one.
-    if (model !== previousModel) this.resolvedModelId = null
+    if (model !== previousModel) {
+      this.resolvedModelId = null
+      this.resetContextProbe()
+    }
     if (this.activeQuery) {
       try {
         await this.activeQuery.setModel(model)
@@ -2728,6 +2753,11 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
         // model, then propagate so the caller sees the failure.
         this.model = previousModel
         this.resolvedModelId = previousResolved
+        // The old model still runs: keep what was learned for it.
+        this.resetContextProbe()
+        this.cliContextWindow = previousWindow
+        // A probe still in flight was just dropped by the epoch bump: re-arm unless one landed.
+        this.ctxProbed = previousProbed && previousWindow !== null
         this.sendStatus()
         throw err
       }
@@ -3283,7 +3313,53 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
 
   /** Context window size of the model this session runs ({@link effectiveModel}). */
   private get contextWindowSize(): number {
-    return getContextWindowSize(this.effectiveModel)
+    return this.cliContextWindow?.size ?? getContextWindowSize(this.effectiveModel)
+  }
+
+  /** Forget the learned window and re-arm the probe: a new spawn or a different model. */
+  private resetContextProbe(): void {
+    this.ctxProbeEpoch++
+    this.ctxProbed = false
+    this.cliContextWindow = null
+  }
+
+  /**
+   * Learn the window cli.js actually meters against, once per spawn and model, after a result
+   * (the engine enrols on its first request). Not awaited. `detail: 'summary'` answers in a few
+   * ms from local estimates; cli.js's default 'full' would make token-count API calls (~0.3-1 s,
+   * 1.8 s offline). A failure keeps the mirror and is not retried.
+   */
+  private probeContextWindow(apiReached: boolean): void {
+    if (!apiReached) {
+      // A result that queried no model: a local command (`/autocompact`, `/config`, `/model`)
+      // may have moved the window. Re-arm, keeping what was learned, so the next turn that
+      // reaches the API reads it again. Bounded by what the person runs.
+      this.ctxProbed = false
+      return
+    }
+    const q = this.activeQuery
+    if (!q || this.ctxProbed) return
+    this.ctxProbed = true
+    const epoch = this.ctxProbeEpoch
+    // Through a promise so a synchronous throw cannot break the result path either.
+    // 'summary': the window fields are the same, without cli.js's per-category token-count calls.
+    Promise.resolve()
+      .then(() => q.getContextUsage({ detail: 'summary' }))
+      .then(
+        (raw) => {
+          if (epoch !== this.ctxProbeEpoch) return
+          const learned = parseCliContextWindow(raw)
+          if (!learned) return
+          const prev = this.cliContextWindow
+          this.cliContextWindow = learned
+          if (prev?.size === learned.size && prev.compactAt === learned.compactAt) return
+          this.send('session:status-line', this.buildStatusLineFromAccumulators())
+          this.sendMetering()
+        },
+        (err) => {
+          logger.debug('claude-session', `get_context_usage failed: ${err?.message ?? err}`)
+        }
+      )
   }
 
   /** Build StatusLineData from in-memory accumulators (zero I/O) */
@@ -3299,7 +3375,13 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
       totalOutputTokens: this.accOutputTokens,
       cachedTokens: this.accCachedTokens,
       totalTokens: this.accInputTokens + this.accOutputTokens + this.accCachedTokens,
-      contextWindow: { used: this.lastContextLength, size: ctxWindow },
+      contextWindow: {
+        used: this.lastContextLength,
+        size: ctxWindow,
+        ...(this.cliContextWindow && this.cliContextWindow.compactAt !== undefined
+          ? { compactAt: this.cliContextWindow.compactAt }
+          : undefined)
+      },
       usedPercentage: usedPct,
       remainingPercentage: usedPct !== null ? 100 - usedPct : null,
       turnStartedAtMs: this.turnStartedAtMs,

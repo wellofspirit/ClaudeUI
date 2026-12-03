@@ -22,7 +22,15 @@ afterEach(() => {
   useSessionStore.setState(initial, true)
 })
 
-function open(sessions: { id: string; engine: EngineId; model: string; size: number }[]): void {
+function open(
+  sessions: {
+    id: string
+    engine: EngineId
+    model: string
+    size: number
+    compactAt?: number | null
+  }[]
+): void {
   useSessionStore.setState({
     sessions: Object.fromEntries(
       sessions.map((s) => [
@@ -31,7 +39,13 @@ function open(sessions: { id: string; engine: EngineId; model: string; size: num
           ...EMPTY_SESSION_STATE,
           selectedEngineId: s.engine,
           selectedModel: s.model,
-          statusLine: { contextWindow: { used: 1000, size: s.size } } as StatusLineData
+          statusLine: {
+            contextWindow: {
+              used: 1000,
+              size: s.size,
+              ...(s.compactAt !== undefined ? { compactAt: s.compactAt } : undefined)
+            }
+          } as StatusLineData
         }
       ])
     )
@@ -152,6 +166,25 @@ describe('where each model compacts', () => {
     mount({ mode: 'auto', thresholds: [70, 90] })
     expect(screen.getByTestId('ContextPressureSettings.never').textContent).toBe(
       '90 % never reached: Claude compacts first.'
+    )
+  })
+
+  it('marks nothing unreachable when the session reports auto-compact off', () => {
+    open([{ id: 'a', engine: 'claude', model: 'opus-5-5', size: 1_000_000, compactAt: null }])
+    // Thresholds stop at 95, under the mirror's 1M ceiling (96.7 %), so the row's text is what
+    // shows compactAt null is honoured: without it the row reads "compacts at 96 %".
+    mount({ mode: 'auto', thresholds: [95] })
+    expect(screen.queryByTestId('ContextPressureSettings.never')).toBeNull()
+    expect(screen.getByTestId('ContextPressureSettings.ceilingValue').textContent).toBe(
+      'does not compact by itself'
+    )
+  })
+
+  it('follows the compaction point the session reports', () => {
+    open([{ id: 'a', engine: 'claude', model: 'opus-5-5', size: 1_000_000, compactAt: 367_000 }])
+    mount({ mode: 'auto', thresholds: [30, 70] })
+    expect(screen.getByTestId('ContextPressureSettings.never').textContent).toBe(
+      '70 % never reached: Claude compacts first.'
     )
   })
 

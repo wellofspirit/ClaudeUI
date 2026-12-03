@@ -4,7 +4,7 @@ Reverse-engineered reference for Claude Code's `permissionMode: "auto"` — the 
 classifier that reviews each tool call and decides allow/block without prompting
 the user.
 
-Written against **cli.js 2.1.280**, re-checked up to **2.1.333** (`vendor/claude-cli/cli.js`, pinned
+Written against **cli.js 2.1.280**, re-checked up to **2.1.334** (`vendor/claude-cli/cli.js`, pinned
 by `package.json#claudeCliVersion`; see the drift checks below; the previous full revision was
 verified against 2.1.220). Since 2.1.261 cli.js is a concat of Bun chunks (`// @bun-chunk <name>`
 markers): minified names are **per chunk** (the same `ZIe` or `FM` can mean
@@ -13,6 +13,18 @@ are anchors into that file for re-locating code after a version bump; minified
 names change, offsets shift, string landmarks survive. **(I)** marks a claim read
 off the code but not traced end to end; **(unverified)** marks text carried over
 from the 2.1.220 revision that was not re-checked.
+
+**Verified against 2.1.334 (2026-12-03, bounded drift check).** The stage-2 prompt is 45,473 bytes
+(extractor output) and identical to 2.1.333's apart from the session-rules slot's internal name
+(`xin` -> `lon`). The bypass predicate and every list and regex are identical (the timer rule `zOn`
+is renamed `_Dn`, same text). The strip sites are identical except that a slash-command rule reset no
+longer checks `connectorCardAllows`. The severity and block suffixes, the parsers and the stop sequences
+are identical. New on cli.js's side only, and not applicable to ClaudeUI's own judge: classifier tool
+calls, on with `CLAUDE_CODE_AUTO_MODE_CLASSIFIER_TOOL_CALLS` or the served `classifierToolCalls`
+(`fso()` @8481402; always true for the non-interactive flag read), a server verdict reason
+`needs_classifier_tool_call` with its own deny message (`jko` @15723100), and the beta
+`dangerous-tool-use-classifier-tool-calls-2026-11-23`, dropped on a matching 400. cli.js's side queries
+no longer send `thinking: {type: "disabled"}` to a model that once refused it (latch `e2n` @336742).
 
 **Verified against 2.1.333 (2026-12-01, bounded drift check).** The stage-2 prompt is 45,473 bytes
 (extractor output) and identical to 2.1.330's apart from the session-rules slot's internal name (`R3t`
