@@ -50,6 +50,7 @@ import { vscodeWebService, type VscodeWebService } from '../services/vscode-web-
 import { hostConnection } from '../ipc/command-registry'
 import { opencodeServerManager } from '../opencode/OpencodeServerManager'
 import { agyAuxHost } from '../antigravity/agy-aux'
+import { agySignIn } from '../antigravity/agy-sign-in'
 import { sweepStaleAgyCleanHomes } from '../antigravity/agy-conversations-cli'
 import { agyHarnessChanged, startAgyAccountEvents } from '../antigravity/agy-events'
 import { onOpencodeConfigWritten } from '../opencode/opencode-config'
@@ -654,6 +655,7 @@ export function startCoreServices(options: CoreServicesOptions): CoreServices {
     serviceSession,
     opencodeServerManager,
     agyAux: agyAuxHost,
+    agySignIn,
     localVoiceServer,
     onPrepareError: (err) =>
       logger.warn('main', `prepareQuit failed: ${err instanceof Error ? err.message : String(err)}`)

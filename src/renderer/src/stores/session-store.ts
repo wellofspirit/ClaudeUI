@@ -1691,8 +1691,11 @@ export interface SignInListRequest {
 
 export type SignInRequest = SignInProviderRequest | SignInListRequest
 
-/** The two providers ClaudeUI can actually drive a sign-in for. */
-export type SignInProviderId = 'anthropic' | 'chatgpt'
+/**
+ * The providers ClaudeUI can actually drive a sign-in for: Claude, ChatGPT, and Antigravity's own
+ * Google sign-in (`antigravity:google`, agy's `--login` run in the background, S7).
+ */
+export type SignInProviderId = 'anthropic' | 'chatgpt' | 'antigravity:google'
 
 export interface SessionState {
   // Multi-session

@@ -137,7 +137,15 @@ export interface AuthIssuesInput {
 }
 
 /** The two providers `providerAuth` can speak about, in the order it declares them. */
-const DRIVABLE_PROVIDERS: readonly SignInProviderId[] = ['anthropic', 'chatgpt']
+type ProbedProvider = 'anthropic' | 'chatgpt'
+const DRIVABLE_PROVIDERS: readonly ProbedProvider[] = ['anthropic', 'chatgpt']
+
+/**
+ * A provider `providerAuth` holds a state for. Antigravity is drivable but not here: its pill
+ * stays REACTIVE (a session's `-32000` blames it), since `providerAuth` carries no agy state.
+ */
+const isProbed = (providerId: string): providerId is ProbedProvider =>
+  (DRIVABLE_PROVIDERS as readonly string[]).includes(providerId)
 
 /**
  * Which engines stop working while this credential is refused.
@@ -207,7 +215,7 @@ export function summarizeAuthIssues(input: AuthIssuesInput): AuthSummary {
 
   /** Known to be missing AND routed to by something — the proactive rule. */
   const missing = (providerId: string): boolean =>
-    isDrivableProvider(providerId) &&
+    isProbed(providerId) &&
     input.providerAuth[providerId] === 'unauthenticated' &&
     input.inUse.has(providerId)
 

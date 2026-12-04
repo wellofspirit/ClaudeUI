@@ -28,7 +28,8 @@ export const SETTINGS_PAGE_IDS = [
   'harnesses',
   'claude',
   'opencode',
-  'pi'
+  'pi',
+  'antigravity'
 ] as const
 
 export type SettingsPageId = (typeof SETTINGS_PAGE_IDS)[number]
@@ -98,6 +99,32 @@ export function openProviderSettings(): void {
   const detail: SettingsTarget = { page: 'models', group: 'providers' }
   window.dispatchEvent(new CustomEvent('open-settings', { detail }))
 }
+
+/**
+ * Where Antigravity's own Google sign-in lives in Settings: its block in Models & providers ›
+ * Subscriptions, beside Claude's and ChatGPT's (owner ruling 2026-12-04).
+ */
+export const AGY_SIGN_IN_TARGET: SettingsTarget = { page: 'models', group: 'subscriptions' }
+
+/**
+ * Where a refused credential is fixed in Settings: Antigravity's own sign-in (`antigravity:*`) in
+ * its Subscriptions block ({@link AGY_SIGN_IN_TARGET}); every other engine-native credential on
+ * Models & providers ({@link openProviderSettings}). The pill, the sign-in list and the transcript
+ * row route a credential ClaudeUI cannot drive here; Antigravity's they open in the sign-in dialog
+ * (`isDrivableProvider`), so this is its Settings home for anything else that names it.
+ */
+export function openCredentialSettings(providerId: string): void {
+  if (!isAntigravityCredential(providerId)) return openProviderSettings()
+  window.dispatchEvent(new CustomEvent('open-settings', { detail: { ...AGY_SIGN_IN_TARGET } }))
+}
+
+/** What {@link openCredentialSettings} opens, as the entry points name it ("Open …"). */
+export function credentialSettingsName(providerId: string): string {
+  return isAntigravityCredential(providerId) ? 'Subscriptions' : 'provider settings'
+}
+
+const isAntigravityCredential = (providerId: string): boolean =>
+  providerId.startsWith('antigravity:')
 
 export interface VersionInfo {
   appVersion: string

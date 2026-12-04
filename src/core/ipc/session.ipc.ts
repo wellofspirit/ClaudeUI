@@ -49,6 +49,7 @@ import { openrouterCommands, OPENROUTER_CHANNELS } from './openrouter-commands'
 import { harnessCommands, HARNESS_CHANNELS } from './harness-commands'
 import { voicePackCommands, VOICE_PACK_CHANNELS } from './voice-pack-commands'
 import { mediaCommands, MEDIA_CHANNELS } from './media-commands'
+import { antigravityCommands, ANTIGRAVITY_CHANNELS } from './antigravity-commands'
 import { appUpdateCommands, APP_UPDATE_CHANNELS } from './app-update-commands'
 import { sendPrompt } from './handlers-core'
 
@@ -294,6 +295,7 @@ export function registerSessionIpc(authDeps: AuthCommandDeps): SessionManager {
     ...HARNESS_CHANNELS,
     ...VOICE_PACK_CHANNELS,
     ...MEDIA_CHANNELS,
+    ...ANTIGRAVITY_CHANNELS,
     ...APP_UPDATE_CHANNELS
   ])
 
@@ -573,6 +575,11 @@ export function registerSessionIpc(authDeps: AuthCommandDeps): SessionManager {
 
   // Media generation catalog (`config` query).
   for (const cmd of mediaCommands()) {
+    handleIpc(cmd)
+  }
+
+  // Settings › Antigravity: the status (a `config` query that never starts agy) and Check again.
+  for (const cmd of antigravityCommands()) {
     handleIpc(cmd)
   }
 

@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   available: vi.fn(() => true),
   dispatchedCosts: vi.fn((): unknown[] => []),
+  sessionMeta: vi.fn((_id: string): unknown => undefined),
   killTreeNow: vi.fn(),
   signedIn: vi.fn(),
   signedOut: vi.fn(),
@@ -43,7 +44,10 @@ vi.mock('../logger', () => ({
 vi.mock('../persisted-sessions-dir', () => ({
   PERSISTED_SESSIONS_DIR: '/claudeui-test/persisted-sessions'
 }))
-vi.mock('../db', () => ({ dispatchedCostsByRouting: mocks.dispatchedCosts }))
+vi.mock('../db', () => ({
+  dispatchedCostsByRouting: mocks.dispatchedCosts,
+  getSessionMeta: mocks.sessionMeta
+}))
 vi.mock('../../antigravity/agy-locate', () => ({
   agyBinaryAvailable: mocks.available,
   locateAgy: () => null
@@ -232,6 +236,7 @@ beforeEach(() => {
   resetAgyActivityForTests()
   mocks.available.mockReset().mockReturnValue(true)
   mocks.dispatchedCosts.mockReset().mockReturnValue([])
+  mocks.sessionMeta.mockReset().mockReturnValue(undefined)
   mocks.signedIn.mockReset()
   mocks.signedOut.mockReset()
   mocks.authMethods.mockReset()
@@ -776,6 +781,49 @@ describe('loadAntigravitySessionHistory (scripted host)', () => {
     // The load reports agy's default model, not the conversation's: nothing is seeded.
     expect(load).toMatchObject({ lastModel: null, lastReasoning: null })
     expect(mocks.signedIn).toHaveBeenCalled()
+  })
+
+  it('seeds the model and level ClaudeUI recorded for the conversation, not agy’s defaults', async () => {
+    const model = { engineId: 'antigravity', vendorId: 'google', modelId: 'gemini-4-carbon' }
+    mocks.sessionMeta.mockImplementation((id) =>
+      id === ID_A ? { engineId: 'antigravity', model, effort: 'low' } : undefined
+    )
+    scriptLoad(ID_A)
+    expect(await loadAntigravitySessionHistory(ID_A)).toMatchObject({
+      lastModel: model,
+      lastReasoning: { effort: 'low' }
+    })
+    // Read at answer time: a level recorded after the read is what a cached answer seeds.
+    mocks.sessionMeta.mockReturnValue({ engineId: 'antigravity', model, effort: 'high' })
+    const again = await loadAntigravitySessionHistory(ID_A)
+    expect(scripted.runs).toHaveLength(1)
+    expect(again).toMatchObject({ lastModel: model, lastReasoning: { effort: 'high' } })
+  })
+
+  it('a recorded model without a level seeds the model alone; another engine’s row or a failing read seeds nothing', async () => {
+    const model = { engineId: 'antigravity', vendorId: 'google', modelId: 'gemini-4-carbon' }
+    mocks.sessionMeta.mockReturnValue({ engineId: 'antigravity', model })
+    scriptLoad(ID_A)
+    expect(await loadAntigravitySessionHistory(ID_A)).toMatchObject({
+      lastModel: model,
+      lastReasoning: null
+    })
+    mocks.sessionMeta.mockReturnValue({ engineId: 'claude', model, effort: 'low' })
+    expect(await loadAntigravitySessionHistory(ID_A)).toMatchObject({
+      lastModel: null,
+      lastReasoning: null
+    })
+    mocks.sessionMeta.mockImplementation(() => {
+      throw new Error('db closed')
+    })
+    expect(await loadAntigravitySessionHistory(ID_A)).toMatchObject({
+      lastModel: null,
+      lastReasoning: null
+    })
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'AntigravitySessionList',
+      expect.stringContaining('db closed')
+    )
   })
 
   it('timestamps come from the listed row’s updatedAt, else now', async () => {

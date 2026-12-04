@@ -55,7 +55,7 @@ function allItemsOf(group: SettingsGroup): Array<{ key: string; engine?: string 
 }
 
 describe('PAGES structure', () => {
-  it('has the 15 documented pages, in order', () => {
+  it('has the 16 documented pages, in order', () => {
     expect(PAGES.map((p) => p.id)).toEqual([
       'appearance',
       'chat',
@@ -71,7 +71,8 @@ describe('PAGES structure', () => {
       'harnesses',
       'claude',
       'opencode',
-      'pi'
+      'pi',
+      'antigravity'
     ])
   })
 
@@ -93,7 +94,7 @@ describe('PAGES structure', () => {
     ])
     expect(byRail('features')).toEqual(['models', 'dispatch', 'mockups', 'media', 'remote'])
     // ADR-082 §1: Installed first, then the per-harness pages.
-    expect(byRail('engines')).toEqual(['harnesses', 'claude', 'opencode', 'pi'])
+    expect(byRail('engines')).toEqual(['harnesses', 'claude', 'opencode', 'pi', 'antigravity'])
   })
 
   it('the rail group reads Harnesses, Installed comes first and Claude reads Claude Code', () => {
@@ -101,7 +102,13 @@ describe('PAGES structure', () => {
     const rail = PAGES.filter((p) => p.rail === 'engines')
     expect(rail[0].label).toBe('Installed')
     expect(pageOf('claude').label).toBe('Claude Code')
-    expect(rail.map((p) => p.label)).toEqual(['Installed', 'Claude Code', 'opencode', 'pi'])
+    expect(rail.map((p) => p.label)).toEqual([
+      'Installed',
+      'Claude Code',
+      'opencode',
+      'pi',
+      'Antigravity'
+    ])
   })
 
   it('only the per-harness pages declare an engine', () => {
@@ -186,7 +193,9 @@ describe('PAGES structure', () => {
         'network',
         'agent-colours',
         'raw'
-      ]
+      ],
+      // S7: agy keeps its own configuration; the page shows what agy reports.
+      antigravity: ['install', 'account', 'models', 'conversations', 'hook']
     }
     for (const page of PAGES) expect(page.groups.map((g) => g.id)).toEqual(expected[page.id])
   })
@@ -412,7 +421,13 @@ describe('inventory guard', () => {
       'mediaOutput',
       // Chat: hide task notifications / session messages rows.
       'hideTaskNotifications',
-      'hideSessionMessages'
+      'hideSessionMessages',
+      // Settings › Antigravity (S7): one body per group, none of them a ClaudeUI setting.
+      'antigravityHarness',
+      'antigravitySignIn',
+      'antigravityModels',
+      'antigravityConversations',
+      'antigravityHook'
     ])
 
     expect([...reachable].sort()).toEqual([...fromSections, ...local].sort())

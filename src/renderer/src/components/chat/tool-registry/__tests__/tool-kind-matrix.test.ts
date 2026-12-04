@@ -146,7 +146,14 @@ const ANTIGRAVITY_TOOLS = [
   'open_browser_url',
   'browser_click',
   'ask_question',
-  'mcp_probe_echo_echo'
+  'manage_task',
+  'define_subagent',
+  'manage_subagents',
+  'schedule',
+  'run_workflow',
+  'swarm',
+  'mcp_probe_echo_echo',
+  'mcp_claude-ui_collab-x_echo'
 ]
 
 const NOT_OURS = [
@@ -358,7 +365,14 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "open_browser_url": - | unknown | unknown | unknown | unknown
       "browser_click": - | unknown | unknown | unknown | unknown
       "ask_question": - | unknown | unknown | unknown | unknown
+      "manage_task": - | unknown | unknown | unknown | unknown
+      "define_subagent": - | unknown | unknown | unknown | unknown
+      "manage_subagents": - | unknown | unknown | unknown | unknown
+      "schedule": - | unknown | unknown | unknown | unknown
+      "run_workflow": - | unknown | unknown | unknown | unknown
+      "swarm": - | unknown | unknown | unknown | unknown
       "mcp_probe_echo_echo": - | unknown | unknown | unknown | unknown
+      "mcp_claude-ui_collab-x_echo": - | unknown | unknown | unknown | unknown
       "mcp__github__create_issue": mcp | mcp | mcp | mcp | mcp
       "mcp__some-server__tool": mcp | mcp | mcp | mcp | mcp
       "mcp__claude-ui__dispatch_agent": mcp | mcp | mcp | mcp | mcp
@@ -544,7 +558,14 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "open_browser_url": open_browser_url | open_browser_url | open_browser_url
       "browser_click": browser_click | browser_click | browser_click
       "ask_question": ask_question | ask_question | ask_question
+      "manage_task": manage_task | manage_task | manage_task
+      "define_subagent": define_subagent | define_subagent | define_subagent
+      "manage_subagents": manage_subagents | manage_subagents | manage_subagents
+      "schedule": schedule | schedule | schedule
+      "run_workflow": run_workflow | run_workflow | run_workflow
+      "swarm": swarm | swarm | swarm
       "mcp_probe_echo_echo": mcp_probe_echo_echo | mcp_probe_echo_echo | mcp_probe_echo_echo
+      "mcp_claude-ui_collab-x_echo": mcp_claude-ui_collab-x_echo | mcp_claude-ui_collab-x_echo | mcp_claude-ui_collab-x_echo
       "mcp__github__create_issue": mcp__github__create_issue | mcp__github__create_issue | mcp__github__create_issue
       "mcp__some-server__tool": mcp__some-server__tool | mcp__some-server__tool | mcp__some-server__tool
       "mcp__claude-ui__dispatch_agent": mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent
@@ -731,7 +752,14 @@ describe('Antigravity tool kinds and labels, every known name', () => {
       "open_browser_url": web | Browser
       "browser_click": web | browser_click
       "ask_question": question | Question
-      "mcp_probe_echo_echo": mcp | mcp_probe_echo_echo
+      "manage_task": detail | Task
+      "define_subagent": detail | Define subagent
+      "manage_subagents": detail | Subagents
+      "schedule": detail | Schedule
+      "run_workflow": detail | Workflow
+      "swarm": detail | Swarm
+      "mcp_probe_echo_echo": mcp | MCP · probe_echo_echo
+      "mcp_claude-ui_collab-x_echo": mcp | MCP · claude-ui_collab-x_echo
       "mcp__github__create_issue": mcp | mcp__github__create_issue
       "mcp__some-server__tool": mcp | mcp__some-server__tool
       "mcp__claude-ui__dispatch_agent": mcp | mcp__claude-ui__dispatch_agent
@@ -745,7 +773,7 @@ describe('Antigravity tool kinds and labels, every known name', () => {
       "mcp____render_mermaid": mcp | mcp____render_mermaid
       "mcp__claude-ui__": mcp | mcp__claude-ui__
       "mcp__": mcp | mcp__
-      "mcp_claude-ui_render_mermaid": mcp | mcp_claude-ui_render_mermaid
+      "mcp_claude-ui_render_mermaid": mcp | MCP · claude-ui_render_mermaid
       "mcp__claude_ui__render_mermaid": mcp | mcp__claude_ui__render_mermaid
       "mcp__claude_ui_sessions__session_list": mcp | mcp__claude_ui_sessions__session_list
       "claudeui_": unknown | claudeui_

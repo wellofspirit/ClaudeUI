@@ -27,7 +27,7 @@ import { engineToolMap } from './tool-registry/engine-tool-maps'
 import { useImageGallery } from '../shared/ImageViewer'
 import { BlobImage } from '../shared/BlobImage'
 import { isDrivableProvider, providerDisplayName } from '../../utils/sign-in-provider'
-import { openProviderSettings } from '../SettingsDialog/settings-target'
+import { credentialSettingsName, openCredentialSettings } from '../SettingsDialog/settings-target'
 
 // ---------------------------------------------------------------------------
 // Unified tool-block dispatch
@@ -89,7 +89,15 @@ function renderToolBlock(
     )
   }
   if (kind === 'todo' && view.kind === 'todo') {
-    return <TodoToolBlock key={key} block={block} result={result} view={view} />
+    return (
+      <TodoToolBlock
+        key={key}
+        block={block}
+        result={result}
+        view={view}
+        displayName={toolMap.displayName(block.toolName)}
+      />
+    )
   }
   if (kind === 'note' && view.kind === 'note') {
     return (
@@ -857,8 +865,8 @@ function AuthTranscriptRow({
     if (!providerId) return
     if (!drivable) {
       // No ClaudeUI flow owns an engine-native credential, so offering a dialog
-      // would be a dead affordance (ADR-030).
-      openProviderSettings()
+      // would be a dead affordance (ADR-030): its settings page instead.
+      openCredentialSettings(providerId)
       return
     }
     openSignIn({
@@ -921,7 +929,7 @@ function AuthTranscriptRow({
             onClick={signIn}
             className="text-[12px] text-accent underline decoration-dotted cursor-pointer"
           >
-            {drivable ? 'Sign in' : 'Open provider settings'}
+            {drivable ? 'Sign in' : `Open ${credentialSettingsName(providerId ?? '')}`}
           </button>
         )}
         {detail && (

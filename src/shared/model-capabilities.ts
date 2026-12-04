@@ -1513,7 +1513,9 @@ export const ANTIGRAVITY_ENGINE_CAPABILITIES: EngineCapabilities = {
   sandbox: false,
   proxy: false,
   autonomyModes: ['plan', 'ask', 'autoEdit'],
-  auth: { canDriveLogin: false, multiAccount: false },
+  // true: the provider drives agy's own `agy acp --login` in the background (signIn/submitCode/
+  // cancelSignIn/signInStatus, `src/core/antigravity/agy-sign-in.ts`; owner ruling 2026-12-04).
+  auth: { canDriveLogin: true, multiAccount: false },
   crossEngineDispatch: false
 }
 

@@ -38,6 +38,7 @@ import { accountDisplayName } from '../../utils/sign-in-provider'
 import { Button, SettingRow, ToggleSwitch } from './settings-controls'
 import { ProviderSheet } from './ProviderSheet'
 import { useEngineRuns } from './harness-store'
+import { AntigravitySubscription } from './AntigravitySubscription'
 import { chatgptDisconnectText } from './harness-view'
 import { EnginePill as SharedEnginePill, Pill } from './provider-pills'
 import {
@@ -1356,6 +1357,7 @@ export function SubscriptionsSection(): React.JSX.Element {
   /** The one open ⋯ menu, across every card. */
   const [openMenu, setOpenMenu] = useState<string | null>(null)
   const menus: MenuControl = { openMenu, setOpenMenu }
+  const agyRuns = useEngineRuns()('antigravity')
 
   // The page can open before boot's read has landed (or after one that failed).
   useEffect(() => {
@@ -1395,6 +1397,9 @@ export function SubscriptionsSection(): React.JSX.Element {
           />
         )
       )}
+      {/* agy's own sign-in: not a registry entry (see the block's header), and shown only while
+          agy runs, like every harness's part of Settings (ADR-082 §8). */}
+      {agyRuns && <AntigravitySubscription />}
       {open && (
         <ProviderSheet
           key={open.id}

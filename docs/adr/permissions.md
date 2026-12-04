@@ -299,8 +299,9 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   The entry's key is versioned, `claudeui-v<N>`, where N changes only when the entry's command does. A ClaudeUI build
   installs and verifies only its own key and leaves other `claudeui*` keys alone, so an installed build and a
   development build do not trip each other: two entries both ask the session's gate (or answer `allow` without its
-  environment), and `agy`'s most-severe-wins merge leaves the verdict unchanged. Only the Settings removal action
-  deletes every `claudeui*` key.
+  environment), and `agy`'s most-severe-wins merge leaves the verdict unchanged. ClaudeUI never removes the entry
+  (owner, 2026-12-04): it is inert outside ClaudeUI, and a removal would not hold, since the next listing writes it
+  again. The Settings page names the file and says the entry is inert.
 - **When the entry is written.** Before the first `agy` process ClaudeUI starts, including the background processes
   that list and reopen conversations for the sidebar (owner, 2026-12-03: the sidebar lists `agy` conversations from
   the start). Those run behind a deny-all gate. So any user with `agy` installed gets the inert entry when ClaudeUI

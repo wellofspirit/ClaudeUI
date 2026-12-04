@@ -6,7 +6,7 @@ Flat directory of the Electron-free service layer; `src/core/boot/core-services.
 
 - `src/core/services/claude-*.ts`: the Claude engine besides `src/core/sdk/` (`claude-session.ts`, settings, MCP, plugins, skills, model catalog, usage API, host-token keeper).
 - `src/core/services/dispatch-*.ts`, `cross-engine-dispatcher.ts`, `collab-tool.ts`: X-Agent dispatch; `dispatch-target-ledger.ts` is the `dispatch_target` facade over `db.ts`.
-- `src/core/services/session-*.ts`: manager, delete, links, notes, proposals, inbox delivery, hosted session tools (`session-tools*.ts`).
+- `src/core/services/session-*.ts`: manager, delete, links, notes, proposals, inbox delivery, hosted session tools (`session-tools*.ts`), the reasoning level recorded for a reopen (`session-effort.ts`, `session_meta.effort`).
 - `src/core/services/usage-*.ts`, `src/core/services/usage-hub/`: metering ledger, windows, dashboard, hub client; `usage-fetcher.ts` polls Claude limits.
 - `src/core/services/worktree*.ts`, `git-service.ts`: worktree and git operations. `sync-*.ts`: host side of the sync core.
 - `src/core/services/remote-*.ts`, `tailscale-manager.ts`, `tunnel-manager.ts`, `vscode-web-service.ts`: remote access. `pty-manager.ts`, `terminal-service.ts`: shells.

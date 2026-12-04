@@ -51,6 +51,8 @@ const account = vi.hoisted(() => ({
   noteAgyAuthMethods: vi.fn()
 }))
 vi.mock('../agy-probe', () => account)
+/** The level each session records for a reopen (`session_meta.effort`), by routing id. */
+const recordEffort = vi.hoisted(() => vi.fn<(routingId: string, effort: string | null) => void>())
 
 import {
   AGY_AUTO_UNAVAILABLE,
@@ -201,6 +203,7 @@ function makeSession(
   const waiters: Array<() => void> = []
   const gates: FakeGate[] = []
   const session = new AntigravitySession('rid', null, WS, opts, {
+    recordEffort,
     locate: () =>
       locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.22' } : null,
     createGate: (gateOpts) => {
@@ -243,6 +246,7 @@ afterEach(async () => {
 
 beforeEach(() => {
   emitEvent.mockClear()
+  recordEffort.mockReset()
   for (const fn of Object.values(logger)) fn.mockClear()
   catalog.levels.clear()
   catalog.noteAgyCatalogFromSession.mockClear()
@@ -691,6 +695,71 @@ describe('AntigravitySession — handshake', () => {
     })
     expect(of('session:permission-mode').at(-1)).toBe('plan')
     expect(h.session.getAutonomyMode()).toBe('plan')
+  })
+})
+
+describe('AntigravitySession — the level recorded for a reopen', () => {
+  it('records the level agy runs once the selection is applied, not agy’s default before it', async () => {
+    const h = makeSession({ effort: 'low' })
+    await startTurn(h, 'x', { configs: 1, reported: { model: 'gemini-4-neon', effort: 'high' } })
+    expect(recordEffort.mock.calls).toEqual([['rid', 'low']])
+  })
+
+  it('records agy’s own level when nothing was selected', async () => {
+    const h = makeSession()
+    await startTurn(h, 'x', { reported: { model: 'gemini-4-neon', effort: 'medium' } })
+    expect(recordEffort.mock.calls).toEqual([['rid', 'medium']])
+  })
+
+  it('a live change is recorded under the routing id the session has now (after a rekey)', async () => {
+    const h = makeSession()
+    const { agent } = await startTurn(h)
+    ;(h.session as { routingId: string }).routingId = SID
+    const applied = h.session.applyConfig({ effort: 'xhigh' })
+    const effort = await expectRequest(agent, 'session/set_config_option')
+    reply(agent, effort, { configOptions: configOptions('gemini-4-neon', 'xhigh') })
+    await applied
+    expect(recordEffort.mock.calls).toEqual([
+      ['rid', 'high'],
+      [SID, 'xhigh']
+    ])
+  })
+
+  it('a model that takes no level records none', async () => {
+    const h = makeSession()
+    const { agent } = await startTurn(h)
+    const applied = h.session.applyConfig({ model: 'google/gemini-pro-orchestrator' })
+    const model = await expectRequest(agent, 'session/set_config_option')
+    reply(agent, model, {
+      configOptions: [
+        {
+          id: 'model',
+          name: 'Model',
+          category: 'model',
+          type: 'select',
+          currentValue: 'gemini-pro-orchestrator',
+          options: [{ value: 'gemini-pro-orchestrator', name: 'Orchestrator' }]
+        }
+      ]
+    })
+    await applied
+    expect(recordEffort.mock.calls).toEqual([
+      ['rid', 'high'],
+      ['rid', null]
+    ])
+  })
+
+  it('a failing record is logged and the session goes on', async () => {
+    recordEffort.mockImplementation(() => {
+      throw new Error('disk full')
+    })
+    const h = makeSession()
+    const { prompt } = await startTurn(h)
+    expect(prompt.params.sessionId).toBe(SID)
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AntigravitySession',
+      expect.stringContaining('disk full')
+    )
   })
 })
 

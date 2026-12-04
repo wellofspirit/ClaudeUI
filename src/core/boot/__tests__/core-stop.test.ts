@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createCoreStop, type CoreStopDeps } from '../core-stop'
 
-function harness(prepareQuit: () => Promise<void> = () => Promise.resolve()): {
+function harness(
+  prepareQuit: () => Promise<void> = () => Promise.resolve(),
+  agyPrepareQuit: () => Promise<void> = () => Promise.resolve()
+): {
   deps: CoreStopDeps
   calls: string[]
   onPrepareError: ReturnType<typeof vi.fn>
@@ -29,6 +32,13 @@ function harness(prepareQuit: () => Promise<void> = () => Promise.resolve()): {
       serviceSession: { stop: rec('serviceSession.stop') },
       opencodeServerManager: { dispose: rec('opencodeServerManager.dispose') },
       agyAux: { stop: rec('agyAux.stop') },
+      agySignIn: {
+        prepareQuit: () => {
+          calls.push('agySignIn.prepareQuit')
+          return agyPrepareQuit()
+        },
+        stop: rec('agySignIn.stop')
+      },
       localVoiceServer: {
         stop: () => {
           calls.push('localVoiceServer.stop')
@@ -55,14 +65,23 @@ describe('createCoreStop', () => {
       'serviceSession.stop',
       'opencodeServerManager.dispose',
       'agyAux.stop',
+      'agySignIn.stop',
       'localVoiceServer.stop'
     ])
   })
 
-  it('prepareStop() calls credentialSync.prepareQuit()', async () => {
+  it('prepareStop() runs credentialSync.prepareQuit() and the Antigravity sign-in’s, together', async () => {
     const { deps, calls } = harness()
     await createCoreStop(deps).prepareStop()
-    expect(calls).toEqual(['credentialSync.prepareQuit'])
+    expect(calls).toEqual(['credentialSync.prepareQuit', 'agySignIn.prepareQuit'])
+  })
+
+  it('a failing Antigravity sign-in quit is reported and does not stop the other step', async () => {
+    const err = new Error('agy')
+    const { deps, calls, onPrepareError } = harness(undefined, () => Promise.reject(err))
+    await expect(createCoreStop(deps).prepareStop()).resolves.toBeUndefined()
+    expect(calls).toContain('credentialSync.prepareQuit')
+    expect(onPrepareError).toHaveBeenCalledWith(err)
   })
 
   it('prepareStop() resolves and reports when prepareQuit rejects', async () => {

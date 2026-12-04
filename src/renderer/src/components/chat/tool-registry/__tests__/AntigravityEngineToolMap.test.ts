@@ -4,7 +4,11 @@
  * shows in a view.
  */
 import { describe, expect, it } from 'vitest'
-import { AntigravityEngineToolMap as map } from '../AntigravityEngineToolMap'
+import {
+  AntigravityEngineToolMap as map,
+  agyCommandOutput,
+  agyReadContent
+} from '../AntigravityEngineToolMap'
 import type { ToolKind } from '../../../../../../shared/tool-kinds'
 import type { ContentBlock } from '../../../../../../shared/types'
 
@@ -41,7 +45,12 @@ describe('AntigravityEngineToolMap.kindOf', () => {
     ['mcp_claude-ui_collab-x_echo', 'mcp'],
     ['mcp__claude-ui__render_mermaid', 'diagram'],
     ['ask_question', 'question'],
-    ['manage_subagents', 'unknown'],
+    ['manage_task', 'detail'],
+    ['define_subagent', 'detail'],
+    ['manage_subagents', 'detail'],
+    ['schedule', 'detail'],
+    ['run_workflow', 'detail'],
+    ['swarm', 'detail'],
     ['Bash', 'unknown'],
     ['constructor', 'unknown']
   ] as [string, ToolKind][])('%s → %s', (name, kind) => {
@@ -50,16 +59,20 @@ describe('AntigravityEngineToolMap.kindOf', () => {
 })
 
 describe('AntigravityEngineToolMap.normalize', () => {
-  it('command: CommandLine, its output, and the exit code agy prints', () => {
+  it('command: CommandLine, what it printed, and the exit code agy prints', () => {
+    // cap 02 (scrubbed): agy's header, then the output in the terminal's \r\n.
     const view = map.normalize(
       'command',
       { CommandLine: 'ls -la', WaitMsBeforeAsync: 5000, toolSummary: 'List' },
-      result('Created At: x\nCommand exited with code 2.\n\nCommand output:\nnope\n')
+      result(
+        'Created At: 2026-12-02T22:45:06+11:00\nCompleted At: 2026-12-02T22:45:07+11:00\n' +
+          'Command exited with code 2.\n\nCommand output:\ntotal 8\r\n-rw-r--r--  1 u  staff  2 hello.txt\r\n'
+      )
     )
     expect(view).toEqual({
       kind: 'command',
       command: 'ls -la',
-      output: 'Created At: x\nCommand exited with code 2.\n\nCommand output:\nnope\n',
+      output: 'total 8\n-rw-r--r--  1 u  staff  2 hello.txt\n',
       exitCode: 2
     })
     expect(map.normalize('command', { CommandLine: 'ls' })).toEqual({
@@ -70,10 +83,22 @@ describe('AntigravityEngineToolMap.normalize', () => {
   })
 
   it('file tools: Path, Content, Target → Replacement', () => {
-    expect(map.normalize('fileRead', { Path: '/w/a.txt' }, result('1: hi'))).toEqual({
+    // cap 10 (scrubbed): the header goes, the `N: ` prefixes become the numbered form.
+    expect(
+      map.normalize(
+        'fileRead',
+        { Path: '/w/a.txt' },
+        result('Showing lines 1-1 of 1\n1: the secret word is kumquat')
+      )
+    ).toEqual({
       kind: 'fileRead',
       path: '/w/a.txt',
-      content: '1: hi'
+      content: '1→the secret word is kumquat'
+    })
+    expect(map.normalize('fileRead', { Path: '/w/a.txt' })).toEqual({
+      kind: 'fileRead',
+      path: '/w/a.txt',
+      content: ''
     })
     expect(
       map.normalize('fileWrite', { Path: '/w/b.txt', Content: 'hi', Overwrite: true })
@@ -121,10 +146,14 @@ describe('AntigravityEngineToolMap.normalize', () => {
       kind: 'task',
       description: 'Task Executor',
       prompt: 'Read notes',
-      name: 'Task Executor',
-      subagent: 'self'
+      name: 'Task Executor'
     })
-    expect(map.normalize('detail', { Message: 'done', Recipient: 'main' })).toEqual({
+    expect(
+      map.normalize('task', { Prompt: 'Review', Role: 'Reviewer', TypeName: 'code-reviewer' })
+    ).toMatchObject({ subagent: 'code-reviewer' })
+    expect(
+      map.normalize('detail', { Message: 'done', Recipient: 'main' }, undefined, 'send_message')
+    ).toEqual({
       kind: 'detail',
       fields: [{ label: 'to', value: 'main' }],
       text: 'done'
@@ -174,12 +203,137 @@ describe('AntigravityEngineToolMap.normalize', () => {
   })
 })
 
+describe('agy result headers', () => {
+  const header = 'Created At: 2026-12-02T23:20:27+11:00\nCompleted At: 2026-12-02T23:20:29+11:00\n'
+
+  it('a command that printed nothing shows nothing (cap 21)', () => {
+    expect(
+      agyCommandOutput(`${header}Command exited with code 0.\n\nNo output from the command.`)
+    ).toBe('')
+  })
+
+  it('the sandbox note before the output goes with the header (cap 21, cap 100)', () => {
+    const note =
+      'There were sandbox errors that may or may not be related to the failure. If you think ' +
+      'the failure is because of running in the sandbox, you can run the command again with ' +
+      '`BypassSandbox` set to true to request explicit user permission.\n\n'
+    expect(
+      agyCommandOutput(
+        `${header}Command exited with code 128.\n\n${note}Command output:\nfatal: not a git repository: (null)\r\n`
+      )
+    ).toBe('fatal: not a git repository: (null)\n')
+    expect(
+      agyCommandOutput(`${header}Command exited with code 6.\n\n${note}No output from the command.`)
+    ).toBe('')
+  })
+
+  it('a hook’s note before the header goes too, and \\r\\r\\n reads as one line end (cap 29, cap 21)', () => {
+    expect(
+      agyCommandOutput(
+        'A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.\n\n' +
+          `${header}Command exited with code 0.\n\nCommand output:\nHTTP/2 200 \r\r\ndate: x\r\r\n`
+      )
+    ).toBe('HTTP/2 200 \ndate: x\n')
+  })
+
+  it('text without the exit line is shown whole: a refusal, a cancelled run (cap 03, cap 04)', () => {
+    const refusal =
+      'permission check failed for unsandboxed "echo denied-probe": user denied permission to run command:\necho denied-probe'
+    expect(agyCommandOutput(refusal)).toBe(refusal)
+    expect(agyCommandOutput('')).toBe('')
+    const view = map.normalize(
+      'command',
+      { CommandLine: 'echo x' },
+      result(refusal, { isError: true })
+    )
+    expect(view).toEqual({ kind: 'command', command: 'echo x', output: refusal })
+  })
+
+  it('a read: a partial range is truncated, the whole file is not (cap 10)', () => {
+    expect(
+      agyReadContent('Showing lines 1-3 of 3\n1: ##\n2: # Host Database\n3: 127.0.0.1\tlocalhost')
+    ).toEqual({ content: '1→##\n2→# Host Database\n3→127.0.0.1\tlocalhost', truncated: false })
+    expect(agyReadContent('Showing lines 50-51 of 200\n50: a\n51: b')).toEqual({
+      content: '50→a\n51→b',
+      truncated: true
+    })
+    expect(
+      map.normalize('fileRead', { Path: '/w/big.ts' }, result('Showing lines 1-2 of 9\n1: a\n2: b'))
+    ).toEqual({ kind: 'fileRead', path: '/w/big.ts', content: '1→a\n2→b', truncated: true })
+  })
+
+  it('a read keeps its lines as they are unless every one is numbered', () => {
+    expect(agyReadContent('Showing lines 1-2 of 2\n1: a\nb')).toEqual({
+      content: '1: a\nb',
+      truncated: false
+    })
+    // An empty line still carries its number.
+    expect(agyReadContent('Showing lines 1-3 of 3\n1: a\n2: \n3: c')).toEqual({
+      content: '1→a\n2→\n3→c',
+      truncated: false
+    })
+  })
+
+  it('a read without the header (an error) is shown whole (cap 02, cap 90)', () => {
+    expect(agyReadContent('file does not exist')).toEqual({
+      content: 'file does not exist',
+      truncated: false
+    })
+  })
+})
+
+describe('AntigravityEngineToolMap detail cards', () => {
+  it('manage_task: its action, task and input (cap 94, scrubbed)', () => {
+    const view = map.normalize(
+      'detail',
+      { Action: 'send_input', Input: 'zed\n', TaskId: 'conv-1/task-2' },
+      result(''),
+      'manage_task'
+    )
+    expect(view).toEqual({
+      kind: 'detail',
+      fields: [
+        { label: 'action', value: 'send_input' },
+        { label: 'task', value: 'conv-1/task-2' },
+        { label: 'input', value: 'zed\n' }
+      ],
+      text: ''
+    })
+  })
+
+  it.each(['define_subagent', 'manage_subagents', 'schedule', 'run_workflow', 'swarm'])(
+    '%s: every input key agy sent but toolSummary, as sent',
+    (name) => {
+      const view = map.normalize(
+        'detail',
+        { Name: 'w', Steps: ['a', 'b'], Empty: '', toolSummary: 'x' },
+        result('ok'),
+        name
+      )
+      expect(view).toEqual({
+        kind: 'detail',
+        fields: [
+          { label: 'Name', value: 'w' },
+          { label: 'Steps', value: '["a","b"]' }
+        ],
+        text: 'ok'
+      })
+    }
+  )
+})
+
 describe('AntigravityEngineToolMap.displayName', () => {
   it('names agy’s built-in tools and leaves the rest as they are', () => {
     expect(map.displayName('run_command')).toBe('Shell')
     expect(map.displayName('read_file')).toBe('Read')
     expect(map.displayName('update_steps')).toBe('Steps')
-    expect(map.displayName('mcp_probe_echo_echo')).toBe('mcp_probe_echo_echo')
+    expect(map.displayName('manage_task')).toBe('Task')
+    expect(map.displayName('run_workflow')).toBe('Workflow')
+    // agy's MCP spelling: no server/tool split (a name may hold `_` itself, cap 53).
+    expect(map.displayName('mcp_probe_echo_echo')).toBe('MCP · probe_echo_echo')
+    expect(map.displayName('mcp_claude-ui_collab-x_echo')).toBe('MCP · claude-ui_collab-x_echo')
+    expect(map.displayName('mcp__github__create_issue')).toBe('mcp__github__create_issue')
+    expect(map.displayName('mcp_')).toBe('mcp_')
     expect(map.displayName('constructor')).toBe('constructor')
     expect(map.hidden.size).toBe(0)
   })

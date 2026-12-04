@@ -10,6 +10,11 @@
  *
  * agy adds a `toolSummary` to every call's arguments (a one-line description). It stays on the
  * block's input; the views below leave it out of what they show.
+ *
+ * agy's result texts carry headers of their own (`run_command`: timestamps and the exit line
+ * before "Command output:"; `read_file`: "Showing lines A-B of N" and `N: ` line prefixes). The
+ * views keep what the tool printed (`output`, `content`), the bodies draw those, and the exit
+ * code and a partial read become the card's chips.
  */
 import type { EngineToolMap, ToolKind, ToolView } from '../../../../../shared/tool-kinds'
 import { antigravityToolKind } from '../../../../../shared/antigravity-tool-kinds'
@@ -46,6 +51,79 @@ function stepStatus(status: unknown): string {
 function exitCodeOf(output: string | undefined): number | undefined {
   const match = output?.match(/Command exited with code (-?\d+)/)
   return match ? Number(match[1]) : undefined
+}
+
+const EXIT_LINE = /Command exited with code -?\d+\./
+const OUTPUT_MARK = '\n\nCommand output:\n'
+
+/**
+ * What a finished command printed, from agy's result text: `[hook note\n\n]Created At: …\n
+ * Completed At: …\nCommand exited with code N.\n\n[sandbox note\n\n](Command output:\n<out> | No
+ * output from the command.)`, the output in the terminal's `\r\n`. Text without the exit line (a
+ * refusal, a hook's error, a cancelled run) is shown whole.
+ */
+export function agyCommandOutput(text: string): string {
+  const exit = text.search(EXIT_LINE)
+  if (exit < 0) return text
+  const mark = text.indexOf(OUTPUT_MARK, exit)
+  if (mark < 0) return ''
+  return text.slice(mark + OUTPUT_MARK.length).replace(/\r+\n/g, '\n')
+}
+
+const READ_HEADER = /^Showing lines (\d+)-(\d+) of (\d+)\n?/
+const NUMBERED_LINE = /^(\d+): ?/
+
+/**
+ * A file read's text without agy's "Showing lines A-B of N" header, and whether that range is
+ * not the whole file. agy's `N: ` prefixes become the `N→` ones every engine's read content
+ * carries (Claude's `cat -n` form, which the code view numbers from), only when every line has
+ * one. Text without the header (an error) is shown whole.
+ */
+export function agyReadContent(text: string): { content: string; truncated: boolean } {
+  const header = text.match(READ_HEADER)
+  if (!header) return { content: text, truncated: false }
+  const [, from, to, total] = header.map(Number)
+  const body = text.slice(header[0].length)
+  const lines = body.split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  const numbered = body !== '' && lines.every((line) => NUMBERED_LINE.test(line))
+  return {
+    content: numbered ? lines.map((line) => line.replace(NUMBERED_LINE, '$1→')).join('\n') : body,
+    truncated: total > 0 && (from > 1 || to < total)
+  }
+}
+
+/** An input value as one field's text. */
+function fieldValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+/** The fields of a `detail` card, by tool. */
+function detailFields(
+  toolName: string | undefined,
+  inp: Record<string, unknown>
+): { label: string; value: string }[] {
+  const named = (pairs: [string, string][]): { label: string; value: string }[] =>
+    pairs.flatMap(([label, key]) => {
+      const value = field(inp, key, key.charAt(0).toLowerCase() + key.slice(1))
+      return value ? [{ label, value }] : []
+    })
+  switch (toolName) {
+    case 'send_message':
+      return named([['to', 'Recipient']])
+    case 'manage_task':
+      // `{Action, TaskId, Input}` (a background command's stdin, cap 94).
+      return named([
+        ['action', 'Action'],
+        ['task', 'TaskId'],
+        ['input', 'Input']
+      ])
+    default:
+      // Shapes no capture shows yet: every key agy sent, as sent.
+      return Object.entries(shown(inp))
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([label, value]) => ({ label, value: fieldValue(value) }))
+  }
 }
 
 function questionsOf(inp: Record<string, unknown>): AskUserQuestion[] {
@@ -96,17 +174,20 @@ function antigravityNormalize(
       return {
         kind: 'command',
         command: field(inp, 'CommandLine', 'command'),
-        output: result?.toolResult,
+        output: result ? agyCommandOutput(result.toolResult) : undefined,
         ...(exitCode !== undefined ? { exitCode } : {})
       }
     }
 
-    case 'fileRead':
+    case 'fileRead': {
+      const read = agyReadContent(result?.toolResult ?? '')
       return {
         kind: 'fileRead',
         path: field(inp, 'Path', 'AbsolutePath', 'path'),
-        content: result?.toolResult ?? ''
+        content: read.content,
+        ...(read.truncated ? { truncated: true } : {})
       }
+    }
 
     case 'fileWrite':
       return {
@@ -165,16 +246,16 @@ function antigravityNormalize(
         description: role || 'Subagent',
         prompt: field(inp, 'Prompt', 'prompt'),
         ...(role ? { name: role } : {}),
-        ...(type ? { subagent: type } : {})
+        // `self` is agy's own kind of subagent (cap 53): no badge says so.
+        ...(type && type !== 'self' ? { subagent: type } : {})
       }
     }
 
     case 'detail': {
-      const to = field(inp, 'Recipient', 'recipient')
-      const message = field(inp, 'Message', 'message')
+      const message = toolName === 'send_message' ? field(inp, 'Message', 'message') : ''
       return {
         kind: 'detail',
-        fields: to ? [{ label: 'to', value: to }] : [],
+        fields: detailFields(toolName, inp),
         ...(message ? { text: message } : result ? { text: result.toolResult } : {})
       }
     }
@@ -208,17 +289,33 @@ const ANTIGRAVITY_DISPLAY_NAMES: Record<string, string> = {
   update_steps: 'Steps',
   invoke_subagent: 'Subagent',
   send_message: 'Message',
+  manage_task: 'Task',
+  define_subagent: 'Define subagent',
+  manage_subagents: 'Subagents',
+  schedule: 'Schedule',
+  run_workflow: 'Workflow',
+  swarm: 'Swarm',
   read_url_content: 'Fetch',
   search_web: 'Web search',
   open_browser_url: 'Browser',
   ask_question: 'Question'
 }
 
+/**
+ * agy's `mcp_<server>_<tool>`, as "MCP · <server>_<tool>": no split, since a server or a tool name
+ * may hold `_` itself (`mcp_claude-ui_collab-x_echo`, cap 53). A Claude-style `mcp__` name is not
+ * agy's spelling and keeps its own.
+ */
+function agyMcpLabel(toolName: string): string | undefined {
+  const match = /^mcp_([^_].*)$/.exec(toolName)
+  return match ? `MCP · ${match[1]}` : undefined
+}
+
 function antigravityDisplayName(toolName: string): string {
   const own = Object.hasOwn(ANTIGRAVITY_DISPLAY_NAMES, toolName)
     ? ANTIGRAVITY_DISPLAY_NAMES[toolName]
     : undefined
-  return firstPartyDisplayName(toolName, 'mcp') ?? own ?? toolName
+  return firstPartyDisplayName(toolName, 'mcp') ?? own ?? agyMcpLabel(toolName) ?? toolName
 }
 
 export const AntigravityEngineToolMap: EngineToolMap = {

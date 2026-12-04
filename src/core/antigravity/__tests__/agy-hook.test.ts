@@ -46,7 +46,6 @@ import {
   agyHooksProblem,
   AgyHooksFileError,
   installAgyHooksEntry,
-  removeAgyHooksEntry,
   watchAgyHooks,
   type AgyWatchFs
 } from '../agy-hooks-file'
@@ -378,10 +377,6 @@ describe('hooks.json', () => {
     expect(written['claudeui-v0']).toEqual(other)
     expect(written[AGY_HOOK_KEY]).toEqual(entry)
     expect(agyHooksProblem(file, entry)).toBeUndefined()
-    // The Settings action removes every ClaudeUI key, nothing else.
-    writeFileSync(file, JSON.stringify({ ...written, mine: {} }))
-    removeAgyHooksEntry(file)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mine: {} })
   })
 
   it('refuses a file it cannot parse, naming it, and leaves it alone', () => {

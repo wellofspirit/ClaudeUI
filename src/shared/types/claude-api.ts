@@ -1,4 +1,5 @@
 import type { AccountAPI } from './api/account'
+import type { AntigravityAPI } from './api/antigravity'
 import type { AppAPI } from './api/app'
 import type { AppUpdateAPI } from './api/app-update'
 import type { AutomationAPI } from './api/automation'
@@ -33,7 +34,8 @@ export interface ClaudeAPI
     SharedProviderAPI,
     PluginAPI,
     AppAPI,
-    AppUpdateAPI {
+    AppUpdateAPI,
+    AntigravityAPI {
   /** Relay a log message from the renderer to the main process logger */
   logRelay(level: string, source: string, message: string): void
   /** App + SDK version info for display in Settings */

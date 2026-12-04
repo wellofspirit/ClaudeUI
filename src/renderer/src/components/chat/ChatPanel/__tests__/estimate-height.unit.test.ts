@@ -220,6 +220,28 @@ describe('tool cards', () => {
     )
   })
 
+  it('an agy command or read measures the text its card draws, without agy’s header', () => {
+    const agy = { engineId: 'antigravity' as const }
+    const shell = (out: string): number =>
+      est(assistant(...tool('run_command', { CommandLine: 'ls' }, out)), W, agy)
+    const header = 'Created At: x\nCompleted At: y\nCommand exited with code 0.\n\n'
+    expect(shell(`${header}Command output:\na\r\nb\r\n`)).toBe(
+      est(assistant(...tool('Bash', { command: 'ls' }, 'a\nb\n')))
+    )
+    // Nothing printed: no result section, as for a command whose result is empty.
+    expect(shell(`${header}No output from the command.`)).toBe(
+      est(assistant(...tool('Bash', { command: 'ls' }, '')))
+    )
+    const open = { expandReadResults: true }
+    expect(
+      est(
+        assistant(...tool('read_file', { Path: 'a.ts' }, 'Showing lines 1-2 of 2\n1: a\n2: b')),
+        W,
+        { ...agy, ...open }
+      )
+    ).toBe(est(assistant(...tool('Read', { file_path: 'a.ts' }, '1→a\n2→b')), W, open))
+  })
+
   it('an error result has no height cap (the red pre is only trunc-ed to 2000 chars)', () => {
     const err = (n: number): number =>
       est(assistant(...tool('Bash', { command: 'make' }, lines(n), true)))

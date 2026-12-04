@@ -12,8 +12,9 @@
  * - Verify: the file parses and the key holds exactly this build's entry. agy re-reads the file on
  *   every call and runs NO hook when it does not parse, so this is checked before every spawn and
  *   prompt and on every change of the file (H5).
- * - Remove (a Settings action): every `claudeui*` key, nothing else. Never automatic: without
- *   ClaudeUI's environment an entry answers `allow`, which agy treats as no hook.
+ * - Never removed (owner ruling, 2026-12-04): without ClaudeUI's environment an entry answers
+ *   `allow`, which agy treats as no hook, so it is inert outside ClaudeUI. Settings › Antigravity
+ *   says so, with the file's path.
  */
 import {
   closeSync,
@@ -37,7 +38,7 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { logger } from '../services/logger'
-import { AGY_HOOK_KEY, AGY_HOOK_KEY_PREFIX } from './agy-hook-source'
+import { AGY_HOOK_KEY } from './agy-hook-source'
 
 const LOG = 'AgyHooksFile'
 
@@ -304,21 +305,6 @@ export function installAgyHooksEntry(file: string, entry: Record<string, unknown
   }
   const problem = agyHooksProblem(file, entry)
   if (problem) throw new AgyHooksFileError(file, problem)
-}
-
-/** Delete every ClaudeUI key (`claudeui*`, any build) and nothing else. Throws {@link AgyHooksFileError}. */
-export function removeAgyHooksEntry(file: string): void {
-  try {
-    updateAgyHooks(file, (base) => {
-      const ours = Object.keys(base).filter((key) => key.startsWith(AGY_HOOK_KEY_PREFIX))
-      if (ours.length === 0) return undefined
-      const next = { ...base }
-      for (const key of ours) delete next[key]
-      return next
-    })
-  } catch (err) {
-    throw asFileError(file, err)
-  }
 }
 
 /** How often the stat poll looks at a watched file (it follows a symbolic link; a folder watch does not). */

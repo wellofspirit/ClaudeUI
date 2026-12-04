@@ -146,6 +146,12 @@ export type Db = SqliteDatabase
 export interface SessionMeta {
   engineId: EngineId
   model?: ModelRef
+  /**
+   * The reasoning level the session last ran on, as ClaudeUI applied it (v43): for an engine
+   * that cannot say on a reopen (agy answers its own default, P-M3). Written only by
+   * {@link setSessionEffort}; {@link setSessionMeta} leaves it alone.
+   */
+  effort?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -1739,6 +1745,21 @@ export const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_media_job_status ON media_job (status);
       `)
     }
+  },
+  {
+    // The reasoning level a session last ran on, as ClaudeUI applied it, so a reopened session
+    // gets it back: Antigravity cannot say (a load answers agy's default level, and agy keeps no
+    // selection between runs). Engine-neutral and nullable: a row no engine wrote a level for has
+    // none. Written by `setSessionEffort` alone, never by a client's registry save.
+    version: 43,
+    up(db) {
+      const columns = db.prepare('PRAGMA table_info(session_meta)').all() as Array<{
+        name: string
+      }>
+      if (!columns.some((column) => column.name === 'effort')) {
+        db.exec('ALTER TABLE session_meta ADD COLUMN effort TEXT')
+      }
+    }
   }
 ]
 
@@ -1889,6 +1910,8 @@ interface SessionMetaRow {
   engine_id: string
   vendor_id: string | null
   model_id: string | null
+  /** v43; absent only on a row read before the migration ran. */
+  effort?: string | null
   updated_at: number
 }
 
@@ -1900,6 +1923,7 @@ interface SessionMetaRow {
 function rowToMeta(row: SessionMetaRow): SessionMeta | undefined {
   if (!isEngineId(row.engine_id)) return undefined
   const engineId = row.engine_id
+  const effort = row.effort ? { effort: row.effort } : {}
   if (row.model_id != null) {
     return {
       engineId,
@@ -1909,10 +1933,11 @@ function rowToMeta(row: SessionMetaRow): SessionMeta | undefined {
         // have no persisted vendor, so fall back to the engine's historical default.
         vendorId: row.vendor_id ?? engineMeta(engineId).defaultVendorId,
         modelId: row.model_id
-      }
+      },
+      ...effort
     }
   }
-  return { engineId }
+  return { engineId, ...effort }
 }
 
 // ---------------------------------------------------------------------------
@@ -1956,6 +1981,27 @@ export function setSessionMeta(sessionId: string, meta: SessionMeta): void {
     meta.model?.modelId ?? null,
     Date.now()
   )
+}
+
+/**
+ * Record the reasoning level a session runs on (null: its model takes none), under its routing
+ * id. Only the level changes on an existing row; a session with no row yet gets one naming
+ * `engineId` and no model (the registry save that follows fills the model in, and leaves the
+ * level alone).
+ */
+export function setSessionEffort(
+  sessionId: string,
+  engineId: EngineId,
+  effort: string | null
+): void {
+  const db = getDb()
+  db.prepare(
+    `INSERT INTO session_meta (session_id, engine_id, effort, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET
+       effort     = excluded.effort,
+       updated_at = excluded.updated_at`
+  ).run(sessionId, engineId, effort, Date.now())
 }
 
 /**
@@ -3339,14 +3385,22 @@ export function renameSessionMeta(oldId: string, newId: string, fallback?: Sessi
   if (existing) {
     db.prepare(
       `INSERT INTO session_meta
-         (session_id, engine_id, vendor_id, model_id, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+         (session_id, engine_id, vendor_id, model_id, effort, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET
          engine_id  = excluded.engine_id,
          vendor_id  = excluded.vendor_id,
          model_id   = excluded.model_id,
+         effort     = excluded.effort,
          updated_at = excluded.updated_at`
-    ).run(newId, existing.engine_id, existing.vendor_id, existing.model_id, Date.now())
+    ).run(
+      newId,
+      existing.engine_id,
+      existing.vendor_id,
+      existing.model_id,
+      existing.effort ?? null,
+      Date.now()
+    )
     db.prepare('DELETE FROM session_meta WHERE session_id = ?').run(oldId)
   } else if (fallback) {
     setSessionMeta(newId, fallback)
@@ -3361,7 +3415,8 @@ export function renameSessionMeta(oldId: string, newId: string, fallback?: Sessi
  * never mints a default row, and it never overwrites one that already exists at
  * `newId`: a row there was written by the engine under its stable id (an engine may,
  * with the model it actually runs) and is the more specific of the two, so the
- * old row is just dropped. A no-op when `oldId` has no row.
+ * old row is just dropped, its reasoning level kept when the new row has none.
+ * A no-op when `oldId` has no row.
  */
 export function moveSessionMeta(oldId: string, newId: string): void {
   if (oldId === newId) return
@@ -3369,8 +3424,15 @@ export function moveSessionMeta(oldId: string, newId: string): void {
   const hasOld = db.prepare('SELECT 1 FROM session_meta WHERE session_id = ?').get(oldId)
   if (!hasOld) return
   const hasNew = db.prepare('SELECT 1 FROM session_meta WHERE session_id = ?').get(newId)
-  if (hasNew) deleteSessionMeta(oldId)
-  else renameSessionMeta(oldId, newId)
+  if (hasNew) {
+    // The level rides along when the row there has none: it was the old id's session that ran it.
+    db.prepare(
+      `UPDATE session_meta
+          SET effort = (SELECT effort FROM session_meta WHERE session_id = ?)
+        WHERE session_id = ? AND effort IS NULL`
+    ).run(oldId, newId)
+    deleteSessionMeta(oldId)
+  } else renameSessionMeta(oldId, newId)
 }
 
 // ---------------------------------------------------------------------------

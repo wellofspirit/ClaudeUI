@@ -19,11 +19,11 @@
  *  · `opencode` — refused. Its loopback lives inside the host's opencode server
  *    process, which a remote browser cannot reach (the same fact
  *    `ipc/auth-commands.ts` already refuses a remote `auto` on).
- *  · `antigravity` — ALLOWED, for the probe: `AntigravityAuthProvider` asks agy
- *    itself (an auxiliary `agy acp`, `src/core`, no Electron) and holds no
- *    credential. It has no sign-in methods, so every sign-in channel answers
- *    "does not support" (`ipc/auth-commands.ts`): agy is signed in with `agy`
- *    over SSH, which is what `agy acp --login` was built for (S6 Part D).
+ *  · `antigravity` — ALLOWED. `AntigravityAuthProvider` asks agy itself (an
+ *    auxiliary `agy acp`, `src/core`, no Electron) and holds no credential; its
+ *    sign-in (S7) runs agy's own `agy acp --login` on this host and relays the
+ *    code the user pastes (`engine-auth:*`): the CLIENT opens the Google link,
+ *    so nothing host-physical is involved, as with ChatGPT's paste-back.
  *
  * The channels stay REGISTERED either way — the remote surface must not depend
  * on which host it is talking to, or the UI would be a different app on a server

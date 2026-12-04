@@ -4,7 +4,7 @@
  * adaptive-thinking support) consistent wherever the user picks a model.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSessionStore } from '../../stores/session-store'
+import { useSessionStore, type SignInProviderId } from '../../stores/session-store'
 import {
   EFFORT_LEVELS,
   THINKING_MODES,
@@ -123,7 +123,7 @@ export function deriveModelGroups(models: ModelDisplay[]): ModelGroup[] {
 export function groupSignIn(
   group: Pick<ModelGroup, 'engineId' | 'vendorId'>,
   providerAuth: ProviderAuthView
-): { providerId: 'anthropic' | 'chatgpt'; label: string } | null {
+): { providerId: SignInProviderId; label: string } | null {
   const resolved = signInProviderFor(group.engineId, group.vendorId, providerAuth)
   if (!resolved || resolved.state !== 'unauthenticated') return null
   return { providerId: resolved.providerId, label: SIGN_IN_PROVIDER_LABEL[resolved.providerId] }

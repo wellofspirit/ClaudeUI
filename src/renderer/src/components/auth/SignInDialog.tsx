@@ -77,8 +77,6 @@ import {
   type SignInRequest
 } from '../../stores/session-store'
 import type { AuthRetry } from '../../stores/auth-issues'
-import { useAuthSummary } from '../../stores/use-auth-summary'
-import { retrySend } from '../../lib/session-spawn'
 import {
   UNREADABLE_ACCOUNTS,
   anthropicAccountsView,
@@ -98,6 +96,9 @@ import { ConfirmStage } from './sign-in/ConfirmStage'
 import { DoneStage } from './sign-in/DoneStage'
 import { FlowStage, type FlowPanel } from './sign-in/FlowStage'
 import { SignInIssueList } from './sign-in/SignInIssueList'
+import { retryPrompts, useOwedRetries } from './sign-in/retries'
+import { AgySignIn } from './AgySignIn'
+import { AGY_PROVIDER_ID } from '../../utils/sign-in-provider'
 
 /** pi's auth.json key for the ChatGPT credential — `CredentialSync.PI_CHATGPT_VENDOR_ID`. */
 const PI_CHATGPT_VENDOR_ID = 'openai-codex'
@@ -136,6 +137,9 @@ export function SignInDialog(): React.JSX.Element | null {
   const request = useSessionStore((s) => s.signInDialog)
   if (!request) return null
   if (request.kind === 'list') return <SignInIssueList key={requestKey(request)} />
+  // Antigravity's own sign-in has no accounts and no vault: its own body (S7).
+  if (request.providerId === AGY_PROVIDER_ID)
+    return <AgySignIn key={requestKey(request)} request={request} />
   return <SignInDialogBody key={requestKey(request)} request={request} />
 }
 
@@ -154,7 +158,6 @@ function SignInDialogBody({ request }: { request: SignInProviderRequest }): Reac
     setAuthState,
     setAccountsState,
     loadProviderAccounts,
-    clearAuthRequired,
     accountsState,
     providerAccounts
   } = useSessionStore(
@@ -172,7 +175,6 @@ function SignInDialogBody({ request }: { request: SignInProviderRequest }): Reac
       setAuthState: s.setAuthState,
       setAccountsState: s.setAccountsState,
       loadProviderAccounts: s.loadProviderAccounts,
-      clearAuthRequired: s.clearAuthRequired,
       // The accounts THEMSELVES, not a snapshot of them (Slice I). Both are
       // read-back caches of a host list; `accountsState` is kept current by
       // `account:changed`, which is what makes a backfilled email arrive here.
@@ -225,34 +227,8 @@ function SignInDialogBody({ request }: { request: SignInProviderRequest }): Reac
     providerId === 'anthropic' ? ANTHROPIC_FEEDS : []
   )
 
-  /**
-   * The stopped prompt this dialog can offer to re-send, session FIRST
-   * (ADR-070 §3) and the request's own copy only as a fallback.
-   *
-   * The order is the three lifetimes, newest first. `summary.retryable` is
-   * lifetime 2 — resolved, retry owed — and it is STABLE by construction: the
-   * reducer keeps `resolved: true` plus `retryPrompt` on the session until a
-   * turn runs again or the retry is taken, and `provider:auth-resolved` is
-   * exactly what drops the provider out of `issues` while leaving that entry
-   * standing. So the done state, which renders after the resolution, reads the
-   * answer off live state with no latch and no render-time mutation.
-   */
-  const summary = useAuthSummary()
-  const owed = summary.issues.find((issue) => issue.providerId === providerId)
-  /**
-   * ONE list, counted and re-sent. The row used to say "1 prompt was stopped"
-   * from a hardcoded count while the click re-sent whatever the single `retry`
-   * happened to be, so two prompts stopped by one dead credential read as one.
-   */
-  const unblocked = summary.retryable.filter((candidate) => candidate.providerId === providerId)
-  const retries: AuthRetry[] =
-    unblocked.length > 0
-      ? unblocked
-      : owed?.retry
-        ? [owed.retry]
-        : request.retry
-          ? [request.retry]
-          : []
+  /** The stopped prompts this dialog can offer to re-send ({@link useOwedRetries}). */
+  const retries: AuthRetry[] = useOwedRetries(providerId, request.retry)
 
   /**
    * The rows this dialog renders — DERIVED, never stored (Slice I).
@@ -539,17 +515,7 @@ function SignInDialogBody({ request }: { request: SignInProviderRequest }): Reac
     setBusy(false)
   }
 
-  const retryPrompt = (): void => {
-    if (retries.length === 0) return
-    closeSignIn()
-    for (const { routingId, prompt } of retries) {
-      void retrySend(routingId, prompt)
-      // Performing the retry IS lifetime 3 (ADR-070 §2) — the same pair the pill
-      // and the transcript row run, so the session settles from whichever surface
-      // the user reached for rather than waiting out the respawn.
-      clearAuthRequired(routingId)
-    }
-  }
+  const retryPrompt = (): void => retryPrompts(retries)
 
   // ── The flow panel ───────────────────────────────────────────────────────
   /** The authorize URL this provider's flow parked, whichever host we are on. */

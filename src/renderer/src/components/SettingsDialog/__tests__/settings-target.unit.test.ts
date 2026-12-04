@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest'
-import { SETTINGS_PAGE_IDS, settingsTargetFromEvent } from '../settings-target'
+import { describe, it, expect, vi } from 'vitest'
+import {
+  SETTINGS_PAGE_IDS,
+  credentialSettingsName,
+  openCredentialSettings,
+  settingsTargetFromEvent
+} from '../settings-target'
 import { PAGES } from '../settings-pages'
 
 const openSettings = (detail?: unknown): Event => new CustomEvent('open-settings', { detail })
@@ -54,5 +59,23 @@ describe('settingsTargetFromEvent', () => {
 describe('SETTINGS_PAGE_IDS', () => {
   it('is exactly the pages that exist — the guard above is only as good as this list', () => {
     expect([...SETTINGS_PAGE_IDS].sort()).toEqual(PAGES.map((page) => page.id).sort())
+  })
+})
+
+describe('openCredentialSettings', () => {
+  const opened = (providerId: string): unknown => {
+    const listener = vi.fn()
+    window.addEventListener('open-settings', listener)
+    openCredentialSettings(providerId)
+    window.removeEventListener('open-settings', listener)
+    return (listener.mock.calls[0][0] as CustomEvent).detail
+  }
+
+  it("sends Antigravity's sign-in to its Subscriptions block, every other credential to Models & providers", () => {
+    expect(opened('antigravity:google')).toEqual({ page: 'models', group: 'subscriptions' })
+    expect(opened('pi:anthropic')).toEqual({ page: 'models', group: 'providers' })
+    expect(opened('opencode:openrouter')).toEqual({ page: 'models', group: 'providers' })
+    expect(credentialSettingsName('antigravity:google')).toBe('Subscriptions')
+    expect(credentialSettingsName('pi:anthropic')).toBe('provider settings')
   })
 })

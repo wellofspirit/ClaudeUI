@@ -35,8 +35,14 @@ export interface EngineAuthProvider {
    * Desktop callers pass nothing and get the byte-identical host-browser flow.
    */
   signIn?(opts?: { remote?: boolean }): Promise<AuthFlowState>
-  submitCode?(code: string): Promise<AuthFlowState>
-  cancelSignIn?(): Promise<void>
+  /** `flowId`: the flow the code answers, where the provider keys its flows (`AuthFlowState.flowId`). */
+  submitCode?(code: string, flowId?: string): Promise<AuthFlowState>
+  cancelSignIn?(flowId?: string): Promise<void>
+  /**
+   * Where a driven sign-in is now, for a flow whose outcome can outlast one invoke (Antigravity's:
+   * agy may still be finishing after `submitCode` answered `authorizing`). Never carries a token.
+   */
+  signInStatus?(flowId?: string): Promise<AuthFlowState>
 
   // --- Multi-account (capabilities.auth.multiAccount) ---
   /** `opts.remote` threads through to the new account's sign-in (ADR-057), same as {@link signIn}. */

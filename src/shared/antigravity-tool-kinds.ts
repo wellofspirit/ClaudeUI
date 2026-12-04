@@ -39,7 +39,15 @@ export function antigravityToolKind(toolName: string): ToolKind {
       return 'todo'
     case 'invoke_subagent':
       return 'task'
+    // A field list: the message and its recipient; a background task's action; the
+    // subagent, scheduling and workflow tools (shapes uncaptured: every shown input key).
     case 'send_message':
+    case 'manage_task':
+    case 'define_subagent':
+    case 'manage_subagents':
+    case 'schedule':
+    case 'run_workflow':
+    case 'swarm':
       return 'detail'
     case 'read_url_content':
     case 'search_web':

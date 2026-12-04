@@ -250,7 +250,13 @@ describe('SettingsDialog mobile fork', () => {
 
       await tapTab('engines')
 
-      expect(idsOf('SettingsMobileView.page')).toEqual(['harnesses', 'claude', 'opencode', 'pi'])
+      expect(idsOf('SettingsMobileView.page')).toEqual([
+        'harnesses',
+        'claude',
+        'opencode',
+        'pi',
+        'antigravity'
+      ])
       expect(byId('SettingsMobileView.tab', 'engines')).toHaveAttribute('data-active', 'true')
     })
 

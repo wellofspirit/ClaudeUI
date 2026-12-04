@@ -66,6 +66,7 @@ import { noteAgyAuthMethods, noteAgySignedIn, noteAgySignedOut } from '../antigr
 import { noteAgyCatalogFromSession } from '../antigravity/model-discovery'
 import { AGY_ZERO_TOTALS, agyStatusLine } from '../antigravity/agy-status-line'
 import { convertAgyReplay } from '../antigravity/history'
+import { getSessionMeta } from './db'
 import { dispatchedCostEntriesFor } from './dispatched-cost-entries'
 import { logger } from './logger'
 import { PERSISTED_SESSIONS_DIR } from './persisted-sessions-dir'
@@ -674,6 +675,10 @@ async function readAgyReplay(
 export async function loadAntigravitySessionHistory(sessionId: string): Promise<EngineHistoryLoad> {
   assertAgyConversationId(sessionId)
   ensureWatching()
+  return withRecordedConfig(sessionId, await loadHistory(sessionId))
+}
+
+async function loadHistory(sessionId: string): Promise<EngineHistoryLoad> {
   if (agyHolders(sessionId, ['live']).length > 0) return fromLiveHolder(sessionId)
   const hit = cachedLoad(sessionId)
   if (hit) return hit
@@ -686,6 +691,28 @@ export async function loadAntigravitySessionHistory(sessionId: string): Promise<
     shared = read
   }
   return copyLoad(await shared)
+}
+
+/**
+ * The model and level the conversation last ran on in ClaudeUI (`session_meta`, under the routing
+ * id a reopen uses: the conversation's own), as the load's seed: agy's load answers its defaults,
+ * not the conversation's (P-H3). Read at answer time, not kept with a cached read. A conversation
+ * never run in ClaudeUI has no row and keeps agy's defaults (none sent). Best-effort.
+ */
+function withRecordedConfig(sessionId: string, load: EngineHistoryLoad): EngineHistoryLoad {
+  let meta: ReturnType<typeof getSessionMeta>
+  try {
+    meta = getSessionMeta(sessionId)
+  } catch (err) {
+    logger.warn(LOG, `could not read the recorded model of ${sessionId}: ${errorText(err)}`)
+    return load
+  }
+  if (meta?.engineId !== 'antigravity' || !meta.model) return load
+  return {
+    ...load,
+    lastModel: meta.model,
+    lastReasoning: meta.effort ? { effort: meta.effort } : null
+  }
 }
 
 async function fromLiveHolder(sessionId: string, waited = false): Promise<EngineHistoryLoad> {

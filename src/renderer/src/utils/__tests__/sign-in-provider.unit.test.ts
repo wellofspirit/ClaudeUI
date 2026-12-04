@@ -222,8 +222,10 @@ describe('providerDisplayName', () => {
     expect(providerDisplayName('antigravity:google')).not.toBe(providerDisplayName('pi:google'))
   })
 
-  it('Antigravity’s sign-in is not drivable from ClaudeUI (agy signs in on its own)', () => {
-    expect(isDrivableProvider('antigravity:google')).toBe(false)
+  it('Antigravity’s sign-in is drivable (agy’s own --login in the background, S7) and named after the engine', () => {
+    expect(isDrivableProvider('antigravity:google')).toBe(true)
+    expect(isDrivableProvider('antigravity:other')).toBe(false)
+    expect(providerDisplayName('antigravity:google')).toBe('Antigravity')
     expect(signInProviderFor('antigravity', 'google', signedOut)).toBeNull()
   })
 })

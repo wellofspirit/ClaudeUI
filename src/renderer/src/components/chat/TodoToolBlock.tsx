@@ -9,9 +9,11 @@ interface Props {
   block: ToolUseBlock
   result?: ToolResultBlock
   view: TodoView
+  /** The tool's label from its engine's map: Claude's and opencode's "TodoWrite", agy's "Steps". */
+  displayName: string
 }
 
-export function TodoToolBlock({ result, view }: Props): React.JSX.Element {
+export function TodoToolBlock({ result, view, displayName }: Props): React.JSX.Element {
   const hasResult = !!result
   const isError = result?.isError ?? false
 
@@ -64,7 +66,9 @@ export function TodoToolBlock({ result, view }: Props): React.JSX.Element {
       className="flex items-center gap-2 px-2 h-7 text-[12px] text-text-secondary rounded-md bg-bg-secondary/50"
     >
       {statusIcon}
-      <span className="font-mono text-text-muted text-[11px]">TodoWrite</span>
+      <span data-testid="TodoToolBlock.label" className="font-mono text-text-muted text-[11px]">
+        {displayName}
+      </span>
       <span className="truncate">{summary}</span>
     </div>
   )

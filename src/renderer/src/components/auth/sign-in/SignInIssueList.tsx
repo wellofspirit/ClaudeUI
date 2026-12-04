@@ -16,7 +16,7 @@ import { useAuthSummary } from '../../../stores/use-auth-summary'
 import { isDrivableProvider, providerDisplayName } from '../../../utils/sign-in-provider'
 import { SettingRow, Button } from '../../SettingsDialog/settings-controls'
 import { SheetGroup } from '../../SettingsDialog/SheetFrame'
-import { openProviderSettings } from '../../SettingsDialog/settings-target'
+import { openCredentialSettings } from '../../SettingsDialog/settings-target'
 import { DIALOG, DialogFrame, RetryRow, StateChip } from './shared'
 
 export function SignInIssueList(): React.JSX.Element {
@@ -27,7 +27,7 @@ export function SignInIssueList(): React.JSX.Element {
 
   /** Switch this dialog into that provider's ordinary flow — one request replaces another. */
   const signIn = (issue: AuthIssue): void => {
-    if (!isDrivableProvider(issue.providerId)) return openProviderSettings()
+    if (!isDrivableProvider(issue.providerId)) return openCredentialSettings(issue.providerId)
     openSignIn({
       providerId: issue.providerId,
       mode: 'reauth',

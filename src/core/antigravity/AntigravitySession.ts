@@ -95,6 +95,7 @@ import { persistAllowSuggestions } from '../opencode/permission-compiler'
 import { mergedClaudeRulesFor, type MergedClaudeRules } from '../pi/permission-engine'
 import { authErrorTranscriptMessage } from '../services/api-error'
 import { logger } from '../services/logger'
+import { recordSessionEffort } from '../services/session-effort'
 import { locateAgy, type AgyLocation } from './agy-locate'
 import { noteAgyAuthMethods, noteAgySignedIn, noteAgySignedOut } from './agy-probe'
 import { agyEffortLevels, noteAgyCatalogFromSession } from './model-discovery'
@@ -176,6 +177,11 @@ export interface AntigravitySessionDeps {
   geminiDir?: string
   /** The approval gate of one agy process (`AgyGate`). */
   createGate?: (opts: AgyGateOptions) => AgySessionGate
+  /**
+   * Record the level the session runs on under its routing id (null: the model takes none), so
+   * a reopen restores it (`recordSessionEffort`, `session_meta.effort`).
+   */
+  recordEffort?: (routingId: string, effort: string | null) => void
 }
 
 /** Said when the gate stops the session (H1–H5). */
@@ -297,6 +303,11 @@ export class AntigravitySession extends BaseSession {
   /** agy's reported `thought_level`, and the last one clients were told. */
   private effort: string | null = null
   private announcedEffort: string | null
+  /** agy has named its model or level since the start: `effort` is its word, not our default. */
+  private effortReported = false
+  /** The level last recorded for a reopen; undefined before the first. */
+  private recordedEffort: string | null | undefined = undefined
+  private readonly recordEffortFn: (routingId: string, effort: string | null) => void
   /** ClaudeUI's permission mode: requested, then what agy reports once applied. */
   private permissionMode: string
   /** The modes agy offers this session (`modes.availableModes`), and the one it reports. */
@@ -332,6 +343,9 @@ export class AntigravitySession extends BaseSession {
     this.locate = deps.locate ?? locateAgy
     this.connect = deps.connect ?? ((launch, spawnOpts) => AcpConnection.spawn(launch, spawnOpts))
     this.createGate = deps.createGate ?? ((gateOpts) => new AgyGate(gateOpts))
+    this.recordEffortFn =
+      deps.recordEffort ??
+      ((routingId, effort) => recordSessionEffort(routingId, 'antigravity', effort))
     this.geminiDirChoice = deps.geminiDir ?? process.env[AGY_GEMINI_DIR_ENV]
     this.requestedModel = opts.model || null
     this.model = opts.model || engineMeta('antigravity').defaultModelValue()
@@ -837,6 +851,7 @@ export class AntigravitySession extends BaseSession {
     }
     this.configSettled = true
     this.announceEffort()
+    this.recordEffort()
   }
 
   /**
@@ -903,6 +918,7 @@ export class AntigravitySession extends BaseSession {
       }
     }
     const effort = acpSelectValue(options, AGY_EFFORT_OPTION)
+    if (modelId || effort) this.effortReported = true
     // A report that names the model but no level: that model takes none (P-M4, orchestrators).
     if (modelId && !effort) this.effort = null
     if (effort) {
@@ -918,6 +934,21 @@ export class AntigravitySession extends BaseSession {
     const mode = acpSelectValue(options, 'mode')
     if (mode) this.adoptMode(mode)
     if (changed && this.ready) this.sendStatus()
+    this.recordEffort()
+  }
+
+  /**
+   * Record the level agy runs for a reopen, once our selection is applied (before that agy reports
+   * its own default, P-M3) and agy has said: agy cannot tell a later load (P-H3). Best-effort.
+   */
+  private recordEffort(): void {
+    if (!this.configSettled || !this.effortReported || this.effort === this.recordedEffort) return
+    this.recordedEffort = this.effort
+    try {
+      this.recordEffortFn(this.routingId, this.effort)
+    } catch (err) {
+      logger.warn(LOG, `could not record the thinking level for a reopen: ${errorMessage(err)}`)
+    }
   }
 
   /** Tell clients the effort agy runs, when it is not what they hold. */

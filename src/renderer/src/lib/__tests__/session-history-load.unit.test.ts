@@ -655,6 +655,42 @@ describe('a cold load restores the reasoning level the engine stored (opencode, 
   })
 })
 
+describe('a cold Antigravity load restores the level ClaudeUI recorded (session_meta.effort)', () => {
+  const AGY = { engineId: 'antigravity', vendorId: 'google', modelId: 'gemini-4-carbon' } as const
+  const read = (over: Record<string, unknown>): void => {
+    ;(window.api as unknown as Record<string, unknown>).loadAntigravityHistory = vi.fn(
+      async () => ({ messages: [message('h1')], statusLine: null, ...over })
+    )
+  }
+  const open = (): Promise<string> =>
+    loadSessionIntoStore(
+      { ...INFO, engineId: 'antigravity' },
+      { isCurrent: () => true, replace: false }
+    )
+
+  it('the load’s recorded model and level seed the reopened session', async () => {
+    read({ lastModel: AGY, lastReasoning: { effort: 'low' } })
+    expect(await open()).toBe('loaded')
+    expect(store().sessions['sess'].effort).toBe('low')
+    expect(store().sessionEngines['sess']).toMatchObject({ model: AGY, effort: 'low' })
+  })
+
+  it('the registry’s level (booted from the row) restores it when the load seeds nothing', async () => {
+    useSessionStore.setState({
+      sessionEngines: { sess: { engineId: 'antigravity', model: AGY, effort: 'medium' } }
+    })
+    read({ lastModel: null, lastReasoning: null })
+    await open()
+    expect(store().sessions['sess'].effort).toBe('medium')
+  })
+
+  it('a conversation never run in ClaudeUI keeps agy’s default (no level)', async () => {
+    read({ lastModel: null, lastReasoning: null })
+    await open()
+    expect(store().sessions['sess'].effort).toBeNull()
+  })
+})
+
 describe('finishHydrate', () => {
   it('never throws, so a post-hydrate read cannot keep the app from rendering', () => {
     // A hydrate stub that returns nothing is exactly what crashed the web entry point.

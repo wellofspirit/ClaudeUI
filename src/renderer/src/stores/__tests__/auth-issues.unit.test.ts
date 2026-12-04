@@ -312,16 +312,21 @@ describe('auth-issues — what a credential blocks', () => {
     expect(summary.issues[0].blocks).toEqual(['Claude'])
   })
 
-  it('Antigravity’s own sign-in blocks Antigravity, and offers no flow', () => {
+  it('Antigravity’s own sign-in blocks Antigravity, and is drivable (S7: agy’s --login)', () => {
     const summary = summarizeAuthIssues(
       input({ blamed: { r1: { providerId: 'antigravity:google' } } })
     )
     expect(summary.issues[0]).toMatchObject({
       providerId: 'antigravity:google',
       kind: 'expired',
-      drivable: false,
+      drivable: true,
       blocks: ['Antigravity']
     })
+  })
+
+  it('Antigravity stays reactive: providerAuth carries no agy state, so no proactive issue', () => {
+    const summary = summarizeAuthIssues(input({ inUse: ['antigravity:google'] }))
+    expect(summary.issues).toEqual([])
   })
 })
 

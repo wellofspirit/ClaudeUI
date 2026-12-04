@@ -951,7 +951,8 @@ describe('engine capability honesty (ADR-030)', () => {
     expect(on).toEqual(['interactiveApprovals', 'plan', 'queue', 'steer'])
     // `full` is agy's own auto mode: the live session adds it when agy offers it (ADR-125).
     expect(caps.autonomyModes).toEqual(['plan', 'ask', 'autoEdit'])
-    expect(caps.auth).toEqual({ canDriveLogin: false, multiAccount: false })
+    // agy's own `--login`, driven in the background (S7).
+    expect(caps.auth).toEqual({ canDriveLogin: true, multiAccount: false })
     // The derived gates follow the engine flags, whatever the model can do.
     const resolved = resolveAntigravityCapabilities()
     expect(resolved.canUseMcp).toBe(false)

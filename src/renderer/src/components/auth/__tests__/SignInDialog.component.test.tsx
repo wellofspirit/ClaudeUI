@@ -1279,6 +1279,30 @@ describe('SignInDialog — provider-list mode', () => {
     expect(useSessionStore.getState().signInDialog).toEqual({ kind: 'list' })
   })
 
+  it("an Antigravity row switches the dialog to Antigravity's own sign-in (S7)", async () => {
+    installApi('darwin')
+    useSessionStore.getState().createNewSession(DRIVABLE, '/tmp/a')
+    useSessionStore.getState().createNewSession(NATIVE, '/tmp/b')
+    blame(DRIVABLE, { providerId: 'chatgpt', accountId: 'v1' })
+    blame(NATIVE, { providerId: 'antigravity:google' })
+    await open({ kind: 'list' })
+    const deepLink = vi.fn()
+    window.addEventListener('open-settings', deepLink)
+    const agyRow = screen
+      .getAllByTestId('SignInDialog.issueSignIn')
+      .find((el) => el.getAttribute('data-id') === 'antigravity:google')
+    expect(agyRow).toHaveTextContent('Sign in')
+    await act(async () => {
+      fireEvent.click(agyRow!)
+    })
+    window.removeEventListener('open-settings', deepLink)
+    expect(deepLink).not.toHaveBeenCalled()
+    expect(useSessionStore.getState().signInDialog).toMatchObject({
+      providerId: 'antigravity:google',
+      mode: 'reauth'
+    })
+  })
+
   it('names the stopped prompts, and arms the retry only once one is takeable', async () => {
     installApi('darwin')
     seedTwoIssues()

@@ -15,6 +15,8 @@ import {
   deleteSessionMeta,
   allSessionMeta,
   renameSessionMeta,
+  moveSessionMeta,
+  setSessionEffort,
   importSessionEnginesOnce,
   runMigrations,
   closeDb,
@@ -751,6 +753,113 @@ describe('renameSessionMeta', () => {
     const meta = getSessionMeta('target')
     expect(meta?.engineId).toBe('opencode')
     expect(meta?.model?.modelId).toBe('gpt-4o')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// session_meta.effort (v43)
+// ---------------------------------------------------------------------------
+
+describe('session_meta.effort', () => {
+  const agyModel = { engineId: 'antigravity' as const, vendorId: 'google', modelId: 'gemini-3-pro' }
+
+  it('setSessionEffort updates the level on an existing row and keeps its model', () => {
+    setSessionMeta('agy-1', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('agy-1', 'antigravity', 'low')
+    expect(getSessionMeta('agy-1')).toEqual({
+      engineId: 'antigravity',
+      model: agyModel,
+      effort: 'low'
+    })
+    setSessionEffort('agy-1', 'antigravity', 'high')
+    expect(getSessionMeta('agy-1')?.effort).toBe('high')
+  })
+
+  it('setSessionEffort inserts a row naming the engine when there is none', () => {
+    setSessionEffort('agy-new', 'antigravity', 'medium')
+    expect(getSessionMeta('agy-new')).toEqual({ engineId: 'antigravity', effort: 'medium' })
+  })
+
+  it('null clears the level (a model that takes none)', () => {
+    setSessionMeta('agy-2', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('agy-2', 'antigravity', 'high')
+    setSessionEffort('agy-2', 'antigravity', null)
+    expect(getSessionMeta('agy-2')).toEqual({ engineId: 'antigravity', model: agyModel })
+  })
+
+  it('setSessionMeta (a client’s registry save) never touches the level, even one it names', () => {
+    setSessionMeta('agy-3', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('agy-3', 'antigravity', 'low')
+    const other = { ...agyModel, modelId: 'gemini-3-flash' }
+    setSessionMeta('agy-3', { engineId: 'antigravity', model: other, effort: 'high' })
+    expect(getSessionMeta('agy-3')).toEqual({
+      engineId: 'antigravity',
+      model: other,
+      effort: 'low'
+    })
+  })
+
+  it('a row no engine recorded a level for reads as before (other engines unaffected)', () => {
+    setSessionMeta('cl', {
+      engineId: 'claude',
+      model: { engineId: 'claude', vendorId: 'anthropic', modelId: 'opus' }
+    })
+    setSessionMeta('oc', { engineId: 'opencode' })
+    const all = allSessionMeta()
+    expect(all.cl).toEqual({
+      engineId: 'claude',
+      model: { engineId: 'claude', vendorId: 'anthropic', modelId: 'opus' }
+    })
+    expect(all.oc).toEqual({ engineId: 'opencode' })
+    expect('effort' in all.cl).toBe(false)
+  })
+
+  it('allSessionMeta carries the level (the registry every replica boots from)', () => {
+    setSessionMeta('agy-4', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('agy-4', 'antigravity', 'low')
+    expect(allSessionMeta()['agy-4']).toEqual({
+      engineId: 'antigravity',
+      model: agyModel,
+      effort: 'low'
+    })
+  })
+
+  it('renameSessionMeta and moveSessionMeta carry the level to the new id', () => {
+    setSessionMeta('tmp-a', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('tmp-a', 'antigravity', 'low')
+    renameSessionMeta('tmp-a', 'conv-a')
+    expect(getSessionMeta('conv-a')?.effort).toBe('low')
+
+    setSessionMeta('tmp-b', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('tmp-b', 'antigravity', 'high')
+    moveSessionMeta('tmp-b', 'conv-b')
+    expect(getSessionMeta('tmp-b')).toBeUndefined()
+    expect(getSessionMeta('conv-b')).toEqual({
+      engineId: 'antigravity',
+      model: agyModel,
+      effort: 'high'
+    })
+  })
+
+  it('moveSessionMeta onto an existing row: that row wins, the level rides along only where it has none', () => {
+    const other = { ...agyModel, modelId: 'gemini-3-flash' }
+    setSessionMeta('tmp-c', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('tmp-c', 'antigravity', 'high')
+    setSessionMeta('conv-c', { engineId: 'antigravity', model: other })
+    moveSessionMeta('tmp-c', 'conv-c')
+    expect(getSessionMeta('tmp-c')).toBeUndefined()
+    expect(getSessionMeta('conv-c')).toEqual({
+      engineId: 'antigravity',
+      model: other,
+      effort: 'high'
+    })
+
+    setSessionMeta('tmp-d', { engineId: 'antigravity', model: agyModel })
+    setSessionEffort('tmp-d', 'antigravity', 'high')
+    setSessionMeta('conv-d', { engineId: 'antigravity', model: other })
+    setSessionEffort('conv-d', 'antigravity', 'low')
+    moveSessionMeta('tmp-d', 'conv-d')
+    expect(getSessionMeta('conv-d')?.effort).toBe('low')
   })
 })
 

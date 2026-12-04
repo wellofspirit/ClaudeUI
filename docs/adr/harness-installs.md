@@ -339,6 +339,10 @@ prohibited, at the price of the user's Antigravity access.
 --login`, ACP `authenticate`); ClaudeUI learns the state from `agy`'s answers. A Gemini API key or Cloud
   project the user keeps in ClaudeUI's vault is the user's own API credential and is handed to `agy` the documented
   way (environment).
+- **Sign-in from ClaudeUI (S7, owner ruling 2026-12-04).** ClaudeUI runs `agy`'s own `agy acp --login` in the
+  background (`src/core/antigravity/agy-sign-in.ts`) and relays the one-time code the user types, once, to its
+  stdin; it never stores or logs that code and never reads `agy`'s credential store. Success is `agy` exiting 0. In
+  Settings the sign-in is a Subscriptions block feeding Antigravity only, never a provider-registry entry or a route.
 - **Usage** is what `agy` reports over ACP (the prompt response's `usage`, `usage_update`) or prints through its
   own `agy usage`; there is no quota reader built on its token.
 - **No proxying, no pooling.** `agy` is never the inference backend of another ClaudeUI component (the auto-mode

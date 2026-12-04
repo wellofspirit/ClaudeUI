@@ -27,9 +27,11 @@ export function FileReadBody({
 
   if (view.kind !== 'fileRead') return null
   const path = view.path
-  const text = result?.toolResult ?? ''
+  // The file's text as the engine's map reads it from the result (agy's carries a header of its
+  // own); the result itself on every other engine.
+  const text = result ? view.content : ''
   const hasResult = !!result
-  const showResult = hasResult && !!result?.toolResult
+  const showResult = hasResult && !!text
   const resultIsError = !!result?.isError
 
   const codeIsLong = !resultIsError && text.length > toolOutputMaxChars

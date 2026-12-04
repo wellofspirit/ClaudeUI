@@ -266,7 +266,10 @@ surface").
 remote registrars alike) reads `connection.identity.method`; the host's own connection (`'host'`) opens the host browser,
 any other method skips `shell.openExternal` and returns `manualUrl` on the `AuthFlowState`. `auth:sign-in`,
 `auth:submit-code`, `auth:cancel` and `account:add` are `config` verbs registered on the remote transport deliberately; a
-future desktop-only auth verb must be a decision.
+future desktop-only auth verb must be a decision. So are S7's `engine-auth:sign-in`, `engine-auth:submit-code`,
+`engine-auth:sign-in-status` and `engine-auth:cancel` (Antigravity's background `agy acp --login`, keyed by a host-minted
+`flowId`, paste-back parity: the client opens the link, the host never does) and `antigravity:status` /
+`antigravity:recheck`; the as-built description is `docs/architecture/security.md` ("The vendor-credential surface").
 
 - **Claude (remote).** cli.js's manual URL page displays a code; the pasted string is **`code#state`** and is split on the
   first `#` by `AuthManager.submitOAuthCode` (claude.ai joins them; cli.js's control path does not split, so posting the

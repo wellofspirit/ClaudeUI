@@ -117,7 +117,8 @@ describe('the rail', () => {
       ['harnesses', 'Installed'],
       ['claude', 'Claude Code'],
       ['opencode', 'opencode'],
-      ['pi', 'pi']
+      ['pi', 'pi'],
+      ['antigravity', 'Antigravity']
     ])
     expect(screen.getByTestId('SettingsDialog.pageTitle')).toHaveTextContent('Installed')
     // The page's own actions sit in the header, beside the title.
@@ -983,6 +984,26 @@ describe('a harness that does not run (ADR-082 §8)', () => {
     expect(railItem('pi')).not.toHaveAttribute('aria-disabled')
     fireEvent.click(railItem('pi'))
     expect(props.onSelectPage).toHaveBeenCalledWith('pi')
+  })
+
+  it('the Antigravity page opens only while agy runs (S7)', async () => {
+    harnesses(['antigravity'])
+    const { props } = renderView({ activePage: 'claude' })
+    await settle()
+    expect(railItem('antigravity')).toHaveAttribute('aria-disabled', 'true')
+    expect(railItem('antigravity')).toHaveAttribute(
+      'title',
+      'Antigravity is not installed · install it from Harnesses › Installed'
+    )
+    fireEvent.click(railItem('antigravity'))
+    expect(props.onSelectPage).not.toHaveBeenCalled()
+    harnesses([])
+    await act(async () => {
+      await harnessStore.refresh()
+    })
+    expect(railItem('antigravity')).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(railItem('antigravity'))
+    expect(props.onSelectPage).toHaveBeenCalledWith('antigravity')
   })
 
   it('an unknown readiness (no snapshot yet) is normal', async () => {

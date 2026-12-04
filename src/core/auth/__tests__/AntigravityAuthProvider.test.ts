@@ -40,6 +40,7 @@ import {
   AGY_AUTH_VENDOR_ID,
   AntigravityAuthProvider,
   agyAuthStatus,
+  agyFlowState,
   agyTierBilling,
   antigravityAuthProvider,
   onAgySignInResolved
@@ -245,12 +246,12 @@ describe('agyAuthStatus', () => {
 })
 
 describe('AntigravityAuthProvider', () => {
-  it('probe only: no sign-in, account or vendor method (sign-in is agy’s own)', () => {
+  it('drives agy’s own sign-in; no account or vendor method (agy holds one account itself)', () => {
     const provider: EngineAuthProvider = new AntigravityAuthProvider()
+    for (const method of ['signIn', 'submitCode', 'cancelSignIn', 'signInStatus'] as const) {
+      expect(typeof provider[method]).toBe('function')
+    }
     for (const method of [
-      'signIn',
-      'submitCode',
-      'cancelSignIn',
       'addAccount',
       'switchAccount',
       'deleteAccount',
@@ -267,6 +268,52 @@ describe('AntigravityAuthProvider', () => {
       expect(provider[method]).toBeUndefined()
     }
     expect(`antigravity:${AGY_AUTH_VENDOR_ID}`).toBe(AGY_AUTH_PROVIDER_ID)
+  })
+
+  it('the sign-in flow answers in the driven sign-in shape (the link only while awaiting a code)', () => {
+    const none = { account: null, error: null }
+    expect(agyFlowState({ phase: 'idle' })).toEqual({ status: 'idle', ...none })
+    expect(agyFlowState({ phase: 'starting' })).toEqual({ status: 'authorizing', ...none })
+    expect(agyFlowState({ phase: 'verifying' })).toEqual({ status: 'authorizing', ...none })
+    expect(agyFlowState({ phase: 'awaiting-code', url: 'https://accounts.google.com/x' })).toEqual({
+      status: 'authorizing',
+      ...none,
+      manualUrl: 'https://accounts.google.com/x'
+    })
+    expect(agyFlowState({ phase: 'succeeded' })).toEqual({ status: 'success', ...none })
+    expect(agyFlowState({ phase: 'failed', error: 'no' })).toEqual({
+      status: 'error',
+      account: null,
+      error: 'no'
+    })
+    expect(agyFlowState({ phase: 'verifying', flowId: 'f1' })).toEqual({
+      status: 'authorizing',
+      ...none,
+      flowId: 'f1'
+    })
+  })
+
+  it('delegates to the flow, naming the flow: start, submit, status, cancel', async () => {
+    const flow = {
+      start: vi.fn(async () => ({
+        phase: 'awaiting-code',
+        url: 'https://accounts.google.com/x',
+        flowId: 'f1'
+      })),
+      submit: vi.fn(async () => ({ phase: 'verifying', flowId: 'f1' })),
+      status: vi.fn(() => ({ phase: 'succeeded', flowId: 'f1' })),
+      cancel: vi.fn(async () => {})
+    }
+    const provider = new AntigravityAuthProvider(flow as never)
+    const started = await provider.signIn()
+    expect(started.manualUrl).toBe('https://accounts.google.com/x')
+    expect(started.flowId).toBe('f1')
+    expect((await provider.submitCode('the-code', 'f1')).status).toBe('authorizing')
+    expect(flow.submit).toHaveBeenCalledWith('the-code', 'f1')
+    expect((await provider.signInStatus('f1')).status).toBe('success')
+    expect(flow.status).toHaveBeenCalledWith('f1')
+    await provider.cancelSignIn('f1')
+    expect(flow.cancel).toHaveBeenCalledWith('f1')
   })
 
   it('signed in: one initialize and one session/list on the auxiliary agy, and the plan from the catalog', async () => {

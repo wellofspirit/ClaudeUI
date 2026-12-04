@@ -316,6 +316,20 @@ describe('rows', () => {
     expect(sourceOption('antigravity', 'system')).toHaveAttribute('aria-disabled', 'true')
   })
 
+  it('Antigravity, where ClaudeUI installs it (macOS, Linux), offers its tested version', async () => {
+    const harnesses = entries()
+    harnesses.antigravity = { ...harnesses.antigravity, installable: true }
+    api.harnessState.mockResolvedValue(snapshot({ harnesses }))
+    renderPage()
+    await loaded()
+    expect(line('antigravity')).toHaveAttribute('data-state', 'not-installed')
+    expect(line('antigravity')).toHaveTextContent('1.5.22 is not installed')
+    expect(within(row('antigravity')).getByTestId('HarnessRow.install')).toHaveAttribute(
+      'data-id',
+      '1.5.22'
+    )
+  })
+
   it('disables System when nothing usable was found; its tooltip says why', async () => {
     renderPage()
     await loaded()
