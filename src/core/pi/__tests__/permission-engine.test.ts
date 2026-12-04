@@ -907,6 +907,167 @@ describe('decide — ABSOLUTE / home-dir / Windows-absolute rule specifiers', ()
   })
 })
 
+describe('decide — `./`-prefixed cwd-relative rule specifiers', () => {
+  // Claude documents `./path` as the cwd-relative form beside a bare `path`
+  // (`Read(./.env)`). The tool path is relativised to `secret.txt`, and the rule
+  // was compared verbatim as `./secret.txt`, so it never matched: a deny rule
+  // written this way let the read through unprompted.
+  const ctx = (partial: Partial<MergedClaudeRules>, cwd = '/repo') => ({
+    mode: 'default',
+    rules: rules(partial),
+    sessionAllows: NO_SESSION_ALLOWS,
+    cwd
+  })
+  const TIERS = [
+    ['deny', 'deny-rule'],
+    ['ask', 'ask-rule'],
+    ['allow', 'allow-rule']
+  ] as const
+
+  // [pi tool, input, rule written with `./`]
+  const CASES: [string, Record<string, unknown>, string][] = [
+    ['read', { path: 'secret.txt' }, 'Read(./secret.txt)'],
+    ['read', { path: '/repo/secret.txt' }, 'Read(./secret.txt)'],
+    ['read', { path: './secret.txt' }, 'Read(./secret.txt)'],
+    ['read', { path: '/repo/.env' }, 'Read(./.env)'],
+    ['read', { path: '/repo/config/.env.local' }, 'Read(./config/.env*)'],
+    ['read', { path: '/repo/src/a/b.ts' }, 'Read(./src/**)'],
+    ['read', { path: '/repo/secret.txt' }, 'Read(././secret.txt)'],
+    ['read', { path: '/repo/secret.txt' }, 'Read(.\\secret.txt)'],
+    ['edit', { path: '/repo/src/a.ts' }, 'Edit(./src/**)'],
+    ['write', { path: '/repo/src/a.ts' }, 'Write(./src/**)'],
+    ['write', { path: '/repo/src/a.ts' }, 'Edit(./src/**)'],
+    ['grep', { pattern: 'x', path: '/repo/src' }, 'Grep(./src)'],
+    ['find', { pattern: '*.ts', path: '/repo/src' }, 'Glob(./src/**)'],
+    ['ls', { path: '/repo/src' }, 'LS(./src)'],
+    ['ls', { path: '/repo/src' }, 'Read(./src/**)']
+  ]
+
+  for (const [tier, source] of TIERS) {
+    it.each(CASES)(
+      `${tier}: %s %j matches %s exactly as its bare form does`,
+      (tool, input, rule) => {
+        const bare = rule.replace(/\((?:\.[\\/])+/, '(')
+        expect(decideWithSource(tool, input, ctx({ [tier]: [rule] }))).toEqual({
+          decision: tier,
+          source,
+          rule
+        })
+        expect(decideWithSource(tool, input, ctx({ [tier]: [bare] }))).toEqual({
+          decision: tier,
+          source,
+          rule: bare
+        })
+      }
+    )
+  }
+
+  it('a `./` rule still names only its own path (no over-broadening)', () => {
+    const c = ctx({ deny: ['Read(./secret.txt)', 'Edit(./src/**)'] })
+    expect(decide('read', { path: '/repo/other.txt' }, c)).toBe('allow')
+    expect(decide('read', { path: '/repo/sub/secret.txt' }, c)).toBe('allow')
+    expect(decide('read', { path: '/elsewhere/secret.txt' }, c)).toBe('allow')
+    expect(decide('edit', { path: '/repo/lib/a.ts' }, c)).toBe('ask')
+  })
+
+  it('`./` anchors the rule in cwd: `./**` never reaches outside it, unlike a bare `**`', () => {
+    for (const p of ['/etc/passwd', '../x', '/repo/../x']) {
+      expect(decide('read', { path: p }, ctx({ deny: ['Read(./**)'] })), p).toBe('allow')
+      expect(decide('edit', { path: p }, ctx({ allow: ['Edit(./**)'] })), p).toBe('ask')
+    }
+    expect(decide('read', { path: '/repo/a/b' }, ctx({ deny: ['Read(./**)'] }))).toBe('deny')
+    // Another drive on a Windows session is outside too.
+    expect(decide('edit', { path: 'E:\\x\\y' }, ctx({ allow: ['Edit(./**)'] }, 'D:\\repo'))).toBe(
+      'ask'
+    )
+    // Unchanged: the bare form's `*` spans `../` (opencode's Wildcard semantics).
+    expect(decide('read', { path: '/etc/passwd' }, ctx({ deny: ['Read(**)'] }))).toBe('deny')
+  })
+
+  it('a `./` rule that climbs out (`./../x`) names the same file as `../x`', () => {
+    expect(decide('read', { path: '/x' }, ctx({ deny: ['Read(./../x)'] }))).toBe('deny')
+    expect(decide('read', { path: '/repo/x' }, ctx({ deny: ['Read(./../x)'] }))).toBe('allow')
+  })
+
+  it('without a cwd (best effort) a `./` rule and a `./` path still meet', () => {
+    const noCwd = {
+      mode: 'default',
+      rules: rules({ deny: ['Read(./secret.txt)'] }),
+      sessionAllows: NO_SESSION_ALLOWS
+    }
+    expect(decide('read', { path: './secret.txt' }, noCwd)).toBe('deny')
+    expect(decide('read', { path: 'secret.txt' }, noCwd)).toBe('deny')
+  })
+
+  it('a UNC session anchors `./` rules on its share', () => {
+    const cwd = '\\\\srv\\share\\repo'
+    expect(
+      decide('read', { path: '\\\\srv\\share\\repo\\a' }, ctx({ deny: ['Read(./**)'] }, cwd))
+    ).toBe('deny')
+    expect(decide('edit', { path: '\\\\srv\\other\\a' }, ctx({ allow: ['Edit(./**)'] }, cwd))).toBe(
+      'ask'
+    )
+    expect(decide('edit', { path: 'D:\\a' }, ctx({ allow: ['Edit(./**)'] }, cwd))).toBe('ask')
+  })
+
+  it('a Windows session matches `./` and `.\\` rules too', () => {
+    for (const rule of ['Read(./secret.txt)', 'Read(.\\secret.txt)']) {
+      expect(
+        decide('read', { path: 'D:\\repo\\secret.txt' }, ctx({ deny: [rule] }, 'D:\\repo')),
+        rule
+      ).toBe('deny')
+    }
+  })
+
+  it('the other forms are unchanged', () => {
+    // `../x` is still the parent-relative name (no `./` to strip).
+    expect(decide('read', { path: '/secret.txt' }, ctx({ deny: ['Read(../secret.txt)'] }))).toBe(
+      'deny'
+    )
+    expect(
+      decide('read', { path: '/repo/secret.txt' }, ctx({ deny: ['Read(../secret.txt)'] }))
+    ).toBe('allow')
+    // A dot-name is not a `./` prefix.
+    expect(decide('read', { path: '/repo/.git/config' }, ctx({ deny: ['Read(.git/**)'] }))).toBe(
+      'deny'
+    )
+    expect(decide('read', { path: '/repo/a' }, ctx({ deny: ['Read(.)'] }))).toBe('allow')
+    expect(decide('read', { path: '/repo/.env' }, ctx({ deny: ['Read(.env)'] }))).toBe('deny')
+    expect(decide('read', { path: '/repo/env' }, ctx({ deny: ['Read(.env)'] }))).toBe('allow')
+    // `//abs`, `~/` and the single-slash settings-relative form keep their meaning.
+    expect(decide('read', { path: '/etc/passwd' }, ctx({ deny: ['Read(//etc/passwd)'] }))).toBe(
+      'deny'
+    )
+    expect(
+      decide(
+        'read',
+        { path: path.join(homedir(), '.ssh', 'id_rsa') },
+        ctx({ deny: ['Read(~/.ssh/**)'] }, path.join(homedir(), 'proj'))
+      )
+    ).toBe('deny')
+    expect(decide('read', { path: '/etc/passwd' }, ctx({ deny: ['Read(/etc/passwd)'] }))).toBe(
+      'allow'
+    )
+  })
+
+  it('`./` is stripped only from a cwd-relative rule: `./~/x` names a `~` directory in cwd, never home', () => {
+    expect(
+      decide(
+        'read',
+        { path: path.join(homedir(), 'x') },
+        ctx({ deny: ['Read(./~/x)'] }, path.join(homedir(), 'proj'))
+      )
+    ).toBe('allow')
+    expect(
+      decide(
+        'read',
+        { path: path.join(homedir(), 'proj', '~', 'x') },
+        ctx({ deny: ['Read(./~/x)'] }, path.join(homedir(), 'proj'))
+      )
+    ).toBe('deny')
+  })
+})
+
 describe('defaultMode — deliberately not consulted by the ladder (never default-allow)', () => {
   it('defaultMode present in rules does not override the live session mode', () => {
     const ctx = {
