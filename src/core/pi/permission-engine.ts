@@ -454,7 +454,8 @@ function toAbsolutePath(rawPath: string, cwd: string): string {
 }
 
 function resolveMatchPath(rawPath: string, cwd: string | undefined): string {
-  if (!cwd) return rawPath.replaceAll('\\', '/')
+  // No cwd: the raw path loses a leading `./` just as a rule does (`stripCwdPrefix`).
+  if (!cwd) return stripCwdPrefix(rawPath.replaceAll('\\', '/'))
   return pathFlavor(cwd).relative(cwd, toAbsolutePath(rawPath, cwd)).replaceAll('\\', '/')
 }
 
@@ -530,6 +531,30 @@ function absoluteSpecifierGlob(specifier: string, windows: boolean): string | nu
  */
 function resolveAbsoluteMatchPath(rawPath: string, cwd: string | undefined): string {
   return normalizeAbsolute(cwd ? toAbsolutePath(rawPath, cwd) : rawPath)
+}
+
+/**
+ * Claude documents `./path` as the cwd-relative form beside a bare `path`
+ * (`Read(./.env)`), but `resolveMatchPath` yields `.env` for that file, so a
+ * rule kept verbatim as `./.env` never matched in any tier. Drop every leading
+ * `./` (or `.\`) so the two spellings match alike inside cwd (the caller
+ * also anchors such a rule there: see `isInsideCwd`). Applied only to the
+ * cwd-relative branch: `./~/x` stays a relative name, not a home path. Only a
+ * `.` FOLLOWED by a separator goes, so `.env`, `..` and `../x` keep
+ * their meaning.
+ */
+function stripCwdPrefix(specifier: string): string {
+  return specifier.replace(/^(?:\.[\\/])+/, '')
+}
+
+/** Is a `resolveMatchPath` result inside cwd (not `..`-led, not absolute, e.g. another drive)? */
+function isInsideCwd(matchPath: string): boolean {
+  return (
+    matchPath !== '..' &&
+    !matchPath.startsWith('../') &&
+    !matchPath.startsWith('/') &&
+    !/^[A-Za-z]:/.test(matchPath)
+  )
 }
 
 const MCP_RULE_PREFIX = 'mcp__'
@@ -642,7 +667,14 @@ function ruleMatchesTool(
         claudeGlobMatches(p, absoluteGlob)
       )
     }
-    return asSearchRoot(resolveMatchPath(rawPath, cwd)).some((p) => claudeGlobMatches(p, specifier))
+    const relativeGlob = stripCwdPrefix(specifier)
+    const matchPath = resolveMatchPath(rawPath, cwd)
+    // `./` anchors the rule in cwd: unlike a bare `**` (whose `*` also spans `../`), `./**`
+    // never reaches a path outside it, so an allow rule written that way cannot lift one.
+    // A rule that itself climbs out (`./../x`) names that outside path, as `../x` does.
+    const anchored = relativeGlob !== specifier && !relativeGlob.startsWith('..')
+    if (anchored && !isInsideCwd(matchPath)) return false
+    return asSearchRoot(matchPath).some((p) => claudeGlobMatches(p, relativeGlob))
   }
 
   // No other pi kind carries a specifier-matchable argument (plan/task/
