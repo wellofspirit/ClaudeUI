@@ -149,11 +149,15 @@ export function isDrivableProvider(providerId: string): providerId is SignInProv
  * mints `pi:anthropic`, `opencode:openrouter`) and the namespace is noise to the
  * reader, who is looking at that engine's session: strip it. This replaces the
  * copy that lived inside the deleted `AuthRequiredRow`.
+ *
+ * Antigravity's (`antigravity:google`) is the engine's own sign-in, not a
+ * vendor credential ClaudeUI holds: it is named after the engine, "Antigravity"
+ * (bare "google" would read like `pi:google`/`opencode:google`).
  */
 export function providerDisplayName(providerId: string): string {
-  return isDrivableProvider(providerId)
-    ? SIGN_IN_PROVIDER_LABEL[providerId]
-    : providerId.replace(/^(?:opencode|pi):/, '')
+  if (isDrivableProvider(providerId)) return SIGN_IN_PROVIDER_LABEL[providerId]
+  if (providerId.startsWith('antigravity:')) return engineMeta('antigravity').label
+  return providerId.replace(/^(?:opencode|pi):/, '')
 }
 
 /**

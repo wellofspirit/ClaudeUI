@@ -19,6 +19,7 @@ import {
  * schemas as JSON ({@link sessionToolJsonSpecs}), so the three carriers cannot
  * describe different tools.
  */
+// Antigravity is left out: its sessions cannot run in this build.
 const engine = z.enum(['claude', 'opencode', 'pi'])
 
 export const SESSION_TOOL_SHAPES: Record<SessionToolName, Record<string, z.ZodType>> = {

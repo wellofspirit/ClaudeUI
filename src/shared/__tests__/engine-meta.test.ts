@@ -1,16 +1,24 @@
 import { describe, it, expect } from 'vitest'
-import { ENGINE_META, engineMeta, OPENCODE_DEFAULT_MODEL, PI_DEFAULT_MODEL } from '../engine-meta'
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  ENGINE_META,
+  engineMeta,
+  OPENCODE_DEFAULT_MODEL,
+  PI_DEFAULT_MODEL
+} from '../engine-meta'
+import {
+  ANTIGRAVITY_ENGINE_CAPABILITIES,
   CLAUDE_ENGINE_CAPABILITIES,
   OPENCODE_ENGINE_CAPABILITIES,
   PI_ENGINE_CAPABILITIES,
+  resolveAntigravityCapabilities,
   resolveClaudeCapabilities,
   resolveOpencodeCapabilitiesFromModel,
   resolvePiCapabilitiesFromModel
 } from '../model-capabilities'
 import type { EngineId, ModelInfo } from '../types'
 
-const ALL_ENGINE_IDS: EngineId[] = ['claude', 'opencode', 'pi']
+const ALL_ENGINE_IDS: EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
 
 describe('ENGINE_META table completeness', () => {
   it('has an entry for every EngineId, keyed by its own id', () => {
@@ -30,10 +38,11 @@ describe('engineMeta', () => {
 })
 
 describe('label', () => {
-  it('claude → Claude, opencode → opencode, pi → pi', () => {
+  it('claude → Claude, opencode → opencode, pi → pi, antigravity → Antigravity', () => {
     expect(engineMeta('claude').label).toBe('Claude')
     expect(engineMeta('opencode').label).toBe('opencode')
     expect(engineMeta('pi').label).toBe('pi')
+    expect(engineMeta('antigravity').label).toBe('Antigravity')
   })
 })
 
@@ -42,14 +51,16 @@ describe('capabilities identity', () => {
     expect(engineMeta('claude').capabilities).toBe(CLAUDE_ENGINE_CAPABILITIES)
     expect(engineMeta('opencode').capabilities).toBe(OPENCODE_ENGINE_CAPABILITIES)
     expect(engineMeta('pi').capabilities).toBe(PI_ENGINE_CAPABILITIES)
+    expect(engineMeta('antigravity').capabilities).toBe(ANTIGRAVITY_ENGINE_CAPABILITIES)
   })
 })
 
 describe('defaultVendorId', () => {
-  it('claude → anthropic, opencode → openai, pi → openai-codex', () => {
+  it('claude → anthropic, opencode → openai, pi → openai-codex, antigravity → google', () => {
     expect(engineMeta('claude').defaultVendorId).toBe('anthropic')
     expect(engineMeta('opencode').defaultVendorId).toBe('openai')
     expect(engineMeta('pi').defaultVendorId).toBe('openai-codex')
+    expect(engineMeta('antigravity').defaultVendorId).toBe('google')
   })
 })
 
@@ -71,6 +82,14 @@ describe('defaultModelValue', () => {
   })
   it('pi uses the configured default when present', () => {
     expect(engineMeta('pi').defaultModelValue('foo/bar')).toBe('foo/bar')
+  })
+  it('antigravity falls back to its own default (an effort-less Gemini id), never another engine’s', () => {
+    expect(ANTIGRAVITY_DEFAULT_MODEL).toBe('google/gemini-4-neon')
+    expect(engineMeta('antigravity').defaultModelValue()).toBe(ANTIGRAVITY_DEFAULT_MODEL)
+    expect(engineMeta('antigravity').defaultModelValue('')).toBe(ANTIGRAVITY_DEFAULT_MODEL)
+    expect(engineMeta('antigravity').defaultModelValue('anthropic/claude-sonnet-5-5')).toBe(
+      'anthropic/claude-sonnet-5-5'
+    )
   })
 })
 
@@ -166,7 +185,58 @@ describe('pi encode/decode', () => {
   })
 })
 
+describe('antigravity encode/decode', () => {
+  it('decodeModelValue splits vendor/model on the first slash', () => {
+    expect(engineMeta('antigravity').decodeModelValue('anthropic/claude-sonnet-5-5')).toEqual({
+      engineId: 'antigravity',
+      vendorId: 'anthropic',
+      modelId: 'claude-sonnet-5-5'
+    })
+    expect(engineMeta('antigravity').decodeModelValue('a/b/c')).toMatchObject({
+      vendorId: 'a',
+      modelId: 'b/c'
+    })
+  })
+  it('falls back to vendor "google" when there is no slash', () => {
+    expect(engineMeta('antigravity').decodeModelValue('gemini-4-neon')).toEqual({
+      engineId: 'antigravity',
+      vendorId: 'google',
+      modelId: 'gemini-4-neon'
+    })
+  })
+  it('round-trips encode(decode(v)) === v', () => {
+    for (const v of [ANTIGRAVITY_DEFAULT_MODEL, 'anthropic/claude-sonnet-5-5', 'a/b/c']) {
+      const meta = engineMeta('antigravity')
+      expect(meta.encodeModelValue(meta.decodeModelValue(v))).toBe(v)
+    }
+  })
+})
+
 describe('seedCapabilities parity with the pre-existing resolvers', () => {
+  it('antigravity seeds the engine-wide conservative set when no catalog row is given', () => {
+    expect(engineMeta('antigravity').seedCapabilities(ANTIGRAVITY_DEFAULT_MODEL)).toEqual(
+      resolveAntigravityCapabilities()
+    )
+  })
+  it('antigravity seeds a catalog row’s own thinking levels (S6 Part E)', () => {
+    const carbon: ModelInfo = {
+      value: 'google/gemini-4-carbon',
+      displayName: 'Gemini 4 Carbon',
+      description: 'Gemini 4 Carbon',
+      engineId: 'antigravity',
+      vendorId: 'google',
+      supportsEffort: true,
+      supportedEffortLevels: ['low', 'medium', 'high']
+    }
+    expect(engineMeta('antigravity').seedCapabilities(carbon.value, carbon).reasoning).toEqual({
+      effort: { levels: ['low', 'medium', 'high'] }
+    })
+    const orchestrator: ModelInfo = { ...carbon, supportsEffort: false }
+    delete orchestrator.supportedEffortLevels
+    expect(
+      engineMeta('antigravity').seedCapabilities(orchestrator.value, orchestrator).reasoning
+    ).toEqual({})
+  })
   it('claude("default") matches resolveClaudeCapabilities("default")', () => {
     expect(engineMeta('claude').seedCapabilities('default')).toEqual(
       resolveClaudeCapabilities('default')

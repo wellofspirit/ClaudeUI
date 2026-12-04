@@ -1,0 +1,413 @@
+{
+  "scenario": "subagent-two-turns",
+  "source": "agy 1.5.22 (paths and user name scrubbed; command and config lists cut short): live turns = captures 110 (invoke_subagent, a thought) and 118 (resume, run_command); replay = capture 120 (session/load without close, trailing updates)",
+  "sessionId": "00000000-0000-4000-8000-0000000000b2",
+  "live": [
+    {
+      "prompt": "Use the invoke_subagent tool to delegate this to a subagent: read notes.txt and run `echo from-subagent`, then report both results. Do not do it yourself.",
+      "updates": [
+        {
+          "sessionUpdate": "current_mode_update",
+          "currentModeId": "auto"
+        },
+        {
+          "sessionUpdate": "config_option_update",
+          "configOptions": []
+        },
+        {
+          "sessionUpdate": "config_option_update",
+          "configOptions": []
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "session_info_update",
+          "title": "Delegating Tasks To Subagent"
+        },
+        {
+          "sessionUpdate": "agent_thought_chunk",
+          "content": {
+            "type": "text",
+            "text": "Task requires delegation via subagent to read target notes and execute a shell command. Research agents restrict command execution, necessitating a self-type subagent inheritance to ensure full tool access for both file reading and process spawning.\n\n"
+          }
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 11156,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_13668931348353602725",
+          "name": "invoke_subagent",
+          "args": {
+            "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+            "Role": "File Reader and Runner",
+            "TypeName": "self"
+          },
+          "status": "in_progress",
+          "kind": "other",
+          "title": "Run invoke_subagent",
+          "rawInput": {
+            "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+            "Role": "File Reader and Runner",
+            "TypeName": "self"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_13668931348353602725",
+          "name": "invoke_subagent",
+          "args": {
+            "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+            "Role": "File Reader and Runner",
+            "TypeName": "self"
+          },
+          "status": "completed",
+          "kind": "other",
+          "title": "Run invoke_subagent",
+          "rawInput": {
+            "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+            "Role": "File Reader and Runner",
+            "TypeName": "self"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "I"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "'ve delegated the task to a subagent and am waiting for its results."
+          }
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 11491,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "\n\nThe subagent completed the task and reported:\n\n- **[notes.txt](file:///home/"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": ".txt)**:\n  ```\n  the secret word is kumquat\n  ```\n- **`echo from-sub"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "agent`**:\n  ```\n  from-subagent\n  ```"
+          }
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 11787,
+          "size": 1048576
+        }
+      ]
+    },
+    {
+      "prompt": "Run the shell command `echo second-turn` and report its output in one line.",
+      "updates": [
+        {
+          "sessionUpdate": "config_option_update",
+          "configOptions": []
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "session_info_update",
+          "title": "Delegating Tasks To Subagent"
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 11345,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_4849491918383691356",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          },
+          "status": "in_progress",
+          "kind": "execute",
+          "title": "echo second-turn",
+          "rawInput": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_4849491918383691356",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          },
+          "status": "pending",
+          "kind": "execute",
+          "title": "echo second-turn",
+          "rawInput": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_4849491918383691356",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          },
+          "status": "in_progress",
+          "kind": "execute",
+          "title": "echo second-turn",
+          "rawInput": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_4849491918383691356",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          },
+          "status": "completed",
+          "kind": "execute",
+          "title": "echo second-turn",
+          "rawInput": {
+            "CommandLine": "echo second-turn",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "Echo second-turn"
+          },
+          "rawOutput": {
+            "output": "Created At: 2026-12-03T22:12:55+11:00\nCompleted At: 2026-12-03T22:12:55+11:00\nCommand exited with code 0.\n\nCommand output:\nsecond-turn\r\n",
+            "exit_code": 0
+          },
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "Created At: 2026-12-03T22:12:55+11:00\nCompleted At: 2026-12-03T22:12:55+11:00\nCommand exited with code 0.\n\nCommand output:\nsecond-turn\r\n"
+              }
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "`second-turn`"
+          }
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 11454,
+          "size": 1048576
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "sessionUpdate": "user_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "Use the invoke_subagent tool to delegate this to a subagent: read notes.txt and run `echo from-subagent`, then report both results. Do not do it yourself."
+      }
+    },
+    {
+      "sessionUpdate": "agent_thought_chunk",
+      "content": {
+        "type": "text",
+        "text": "Task requires delegation via subagent to read target notes and execute a shell command. Research agents restrict command execution, necessitating a self-type subagent inheritance to ensure full tool access for both file reading and process spawning.\n\n"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_13668931348353602725",
+      "name": "invoke_subagent",
+      "args": {
+        "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+        "Role": "File Reader and Runner",
+        "TypeName": "self"
+      },
+      "status": "completed",
+      "kind": "other",
+      "title": "Run invoke_subagent",
+      "rawInput": {
+        "Prompt": "Read the file `/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt` and run the command `echo from-subagent`. Return the exact contents of `notes.txt` and the exact output of the command.",
+        "Role": "File Reader and Runner",
+        "TypeName": "self"
+      }
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "I've delegated the task to a subagent and am waiting for its results."
+      }
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "\n\nThe subagent completed the task and reported:\n\n- **[notes.txt](file:///home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-s6/ws/notes.txt)**:\n  ```\n  the secret word is kumquat\n  ```\n- **`echo from-subagent`**:\n  ```\n  from-subagent\n  ```"
+      }
+    },
+    {
+      "sessionUpdate": "user_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "Run the shell command `echo second-turn` and report its output in one line."
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_4849491918383691356",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "echo second-turn",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Echo second-turn"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "echo second-turn",
+      "rawInput": {
+        "CommandLine": "echo second-turn",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Echo second-turn"
+      },
+      "rawOutput": {
+        "output": "Created At: 2026-12-03T22:12:55+11:00\nCompleted At: 2026-12-03T22:12:55+11:00\nCommand exited with code 0.\n\nCommand output:\nsecond-turn\r\n",
+        "exit_code": 0
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Created At: 2026-12-03T22:12:55+11:00\nCompleted At: 2026-12-03T22:12:55+11:00\nCommand exited with code 0.\n\nCommand output:\nsecond-turn\r\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "`second-turn`"
+      }
+    },
+    {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+        {
+          "name": "goal",
+          "description": "Run until the specified goal is completely finished."
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 11454,
+      "size": 1048576
+    },
+    {
+      "sessionUpdate": "session_info_update",
+      "title": "Delegating Tasks To Subagent"
+    }
+  ]
+}

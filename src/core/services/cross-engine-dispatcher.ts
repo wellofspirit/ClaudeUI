@@ -2152,9 +2152,19 @@ export class CrossEngineDispatcher {
 
   private runBody(req: DispatchRequest, ctx: RunContext): Promise<DispatchResult> {
     const stop = ctx.run.stopController
-    if (req.engine === 'claude') return this.claudeTargets.resolveAndRunClaude(req, ctx, stop)
-    if (req.engine === 'pi') return this.piTargets.resolveAndRunPi(req, ctx, stop)
-    return this.opencodeTargets.resolveAndRunOpencode(req, ctx, stop)
+    switch (req.engine) {
+      case 'claude':
+        return this.claudeTargets.resolveAndRunClaude(req, ctx, stop)
+      case 'pi':
+        return this.piTargets.resolveAndRunPi(req, ctx, stop)
+      case 'opencode':
+        return this.opencodeTargets.resolveAndRunOpencode(req, ctx, stop)
+      case 'antigravity':
+        // Not a dispatch target yet: the launch guard refuses it before a run exists.
+        return Promise.resolve(
+          errorResult(`Dispatching into engine "${req.engine}" is not supported yet.`)
+        )
+    }
   }
 
   /**

@@ -23,7 +23,7 @@ beforeEach(() => {
   useSessionStore.setState({
     availableModels: [],
     modelReloadNonce: 0,
-    engineModelReloadNonces: { claude: 0, opencode: 0, pi: 0 }
+    engineModelReloadNonces: { claude: 0, opencode: 0, pi: 0, antigravity: 0 }
   })
 })
 
@@ -62,12 +62,22 @@ describe('model reload nonces', () => {
   it('reloadModels re-fetches every engine and every Settings pane', () => {
     store().reloadModels()
     expect(store().modelReloadNonce).toBe(1)
-    expect(store().engineModelReloadNonces).toEqual({ claude: 1, opencode: 1, pi: 1 })
+    expect(store().engineModelReloadNonces).toEqual({
+      claude: 1,
+      opencode: 1,
+      pi: 1,
+      antigravity: 1
+    })
   })
 
   it('reloadEngineModels re-fetches that engine only, and still nudges the Settings panes', () => {
     store().reloadEngineModels('pi')
-    expect(store().engineModelReloadNonces).toEqual({ claude: 0, opencode: 0, pi: 1 })
+    expect(store().engineModelReloadNonces).toEqual({
+      claude: 0,
+      opencode: 0,
+      pi: 1,
+      antigravity: 0
+    })
     expect(store().modelReloadNonce).toBe(1)
   })
 })

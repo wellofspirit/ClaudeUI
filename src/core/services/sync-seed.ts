@@ -44,7 +44,11 @@ import { DEFAULT_SANDBOX } from '../../shared/types/engine-config'
 import { claudeAutoModeDisabled } from '../../shared/permission-modes'
 import { listDirectories } from './session-history'
 import { historyFor } from './engine-history'
-import { mergeOpencodeIntoDirectories, mergePiIntoDirectories } from '../../shared/directory-merge'
+import {
+  mergeEngineIntoDirectories,
+  mergeOpencodeIntoDirectories,
+  mergePiIntoDirectories
+} from '../../shared/directory-merge'
 import { emitEvent } from './sync-host'
 import { syncCore } from './sync-host'
 import { logger } from './logger'
@@ -67,7 +71,9 @@ const LOG_SOURCE = 'sync-seed'
  * Claude is the base and its failure is the caller's to handle (see
  * {@link refreshCanonicalDirectories}); opencode and pi are best-effort exactly
  * as they were client-side — not installed, server down, no sessions yet — and
- * degrade to "the list without that engine's rows".
+ * degrade to "the list without that engine's rows". Antigravity is the same:
+ * its rows are the cached agy listing (`antigravity-session-list.ts`), which
+ * this read never waits for and the poll never starts agy for.
  */
 export async function listAllDirectories(): Promise<DirectoryGroup[]> {
   const claude = await listDirectories()
@@ -83,6 +89,12 @@ export async function listAllDirectories(): Promise<DirectoryGroup[]> {
     if (piInfos.length > 0) merged = mergePiIntoDirectories(merged, piInfos)
   } catch (err) {
     logger.debug(LOG_SOURCE, `pi session list unavailable: ${String(err)}`)
+  }
+  try {
+    const agyInfos = await historyFor('antigravity').list()
+    if (agyInfos.length > 0) merged = mergeEngineIntoDirectories(merged, agyInfos, 'antigravity')
+  } catch (err) {
+    logger.debug(LOG_SOURCE, `Antigravity session list unavailable: ${String(err)}`)
   }
   return markLinkedWorktrees(merged)
 }

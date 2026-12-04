@@ -153,4 +153,33 @@ describe('autoModeAvailableForEngine', () => {
       }
     )
   })
+
+  // ADR-125: Antigravity's auto mode is agy's own, offered only where agy lists it.
+  describe('for an Antigravity session', () => {
+    it('is true only when the live session reports full autonomy', () => {
+      expect(
+        autoModeAvailableForEngine('antigravity', [], false, ['plan', 'ask', 'autoEdit', 'full'])
+      ).toBe(true)
+      expect(
+        autoModeAvailableForEngine('antigravity', [], false, ['plan', 'ask', 'autoEdit'])
+      ).toBe(false)
+    })
+
+    it('is false before a session has reported, whatever Claude settings and models say', () => {
+      expect(autoModeAvailableForEngine('antigravity', [], false)).toBe(false)
+      expect(
+        autoModeAvailableForEngine(
+          'antigravity',
+          [{ engineId: 'claude', supportsAutoMode: true }],
+          false
+        )
+      ).toBe(false)
+    })
+
+    it('leaves the other engines alone: the live modes are read for Antigravity only', () => {
+      expect(autoModeAvailableForEngine('pi', [], false, ['ask'])).toBe(true)
+      expect(autoModeAvailableForEngine('opencode', [], false, [])).toBe(true)
+      expect(autoModeAvailableForEngine('claude', [], true, ['full'])).toBe(false)
+    })
+  })
 })

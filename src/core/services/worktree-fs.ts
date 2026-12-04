@@ -7,7 +7,9 @@
  * target of a link is never touched. Deleting also goes through here instead of `fs.rm` because a
  * Windows lock (EBUSY/EPERM) must come back as a per-path failure list, not abort at the first
  * error. Node has no openat-style no-follow, so a link swapped in between the `lstat` and the
- * unlink is a residual race (ADR-112).
+ * unlink is a residual race (ADR-112). A caller can also keep every directory on another device
+ * (`device`, off by default: worktree removal does not use it; Antigravity's brain removal does,
+ * ADR-025), so a volume mounted inside the tree is never walked into.
  *
  * Imports no Electron and no git, so the unit-node project tests it against plain temp dirs.
  */
@@ -108,6 +110,17 @@ interface WalkVisitor {
    * file only after all of them had run.
    */
   cheapLeaf?: boolean
+  /**
+   * When set, a directory whose `st.dev` differs is neither entered nor handled: it is a failure
+   * (`EXDEV`) and stays, so a volume mounted inside the tree is never walked into. Unset (the
+   * default), the device is not looked at.
+   */
+  device?: number
+  /**
+   * Never `chmod`: an unreadable directory is a failure rather than being made readable. For a
+   * scan that must change nothing.
+   */
+  readOnly?: boolean
 }
 
 /**
@@ -143,9 +156,14 @@ async function walkTree(root: string, visitor: WalkVisitor, tfs: TreeFs): Promis
       }
     }
 
+    if (visitor.device !== undefined && st.dev !== visitor.device) {
+      visitor.failure(p, Object.assign(new Error('on another device'), { code: 'EXDEV' }))
+      return false
+    }
+
     let names: string[]
     try {
-      names = await limit(() => readdirRetry(tfs, p, st))
+      names = await limit(() => (visitor.readOnly ? tfs.readdir(p) : readdirRetry(tfs, p, st)))
     } catch (err) {
       if (errorCode(err) === 'ENOENT') return true
       visitor.failure(p, err)
@@ -278,6 +296,11 @@ export interface RemoveTreeOptions {
   /** Throttled count of entries removed so far. */
   onProgress?: (removed: number) => void
   fs?: Partial<TreeFs>
+  /**
+   * Keep every directory not on this device (`st.dev`), never entering it: each is an `EXDEV`
+   * failure, so a mount inside the tree survives. Unset (worktree removal): not checked.
+   */
+  device?: number
 }
 
 export interface RemoveTreeResult {
@@ -302,6 +325,7 @@ export async function removeTreeLinkSafe(
   let removed = 0
   const visitor: WalkVisitor = {
     skipTopLevel: opts.keepTopLevel?.length ? new Set(opts.keepTopLevel) : undefined,
+    device: opts.device,
     async leaf(p, st) {
       await unlinkLeaf(tfs, p, st, root)
       progress.push(++removed)
@@ -325,6 +349,48 @@ export async function removeTreeLinkSafe(
     gone = errorCode(err) === 'ENOENT'
   }
   return { removed: gone, failures }
+}
+
+export interface ScanTreeOptions {
+  /** As {@link RemoveTreeOptions.device}: a directory on another device is a failure, not entered. */
+  device?: number
+  fs?: Partial<TreeFs>
+}
+
+/**
+ * Show `visit` every entry at and under `root` (directories after their children), never
+ * following a link: a link is visited itself and not entered. Changes nothing: an unreadable
+ * directory is a failure, never made readable. Returns the entries that could not be read (or
+ * were on another device): an answer that depends on seeing everything must treat any failure as
+ * "not seen".
+ */
+export async function scanTreeLinkSafe(
+  root: string,
+  visit: (p: string, st: fs.Stats) => void,
+  opts: ScanTreeOptions = {}
+): Promise<TreeFailure[]> {
+  const tfs: TreeFs = { ...nodeFs, ...opts.fs }
+  const failures: TreeFailure[] = []
+  await walkTree(
+    root,
+    {
+      device: opts.device,
+      readOnly: true,
+      cheapLeaf: true,
+      async leaf(p, st) {
+        visit(p, st)
+      },
+      async dir(p, st) {
+        visit(p, st)
+        return true
+      },
+      failure(p, err) {
+        failures.push({ path: p, code: errorCode(err) })
+      }
+    },
+    tfs
+  )
+  return failures
 }
 
 export interface MeasureOptions {

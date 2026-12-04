@@ -1,3 +1,5 @@
+import type { FileDiff } from './content'
+
 export interface PermissionSuggestion {
   type: string // 'addRules' | 'replaceRules' | 'removeRules' | 'setMode' | 'addDirectories' | 'removeDirectories'
   rules?: { toolName: string; ruleContent?: string }[]
@@ -63,6 +65,12 @@ export interface PendingApproval {
    * host resolves it as Keep blocked and withdraws the card. Engine-neutral.
    */
   autoModeBlock?: { expiresAt: number }
+  /**
+   * The file changes the call would make, when the engine sends them with its ask
+   * (Antigravity: the request's `diff` content). A pending edit has no result yet to
+   * draw them from; a view without a before/after pair takes these (`withAskDiffs`).
+   */
+  fileDiffs?: FileDiff[]
   suggestions?: PermissionSuggestion[]
   decisionReason?: string
   blockedPath?: string

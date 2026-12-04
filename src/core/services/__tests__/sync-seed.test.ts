@@ -33,7 +33,8 @@ const {
   claudeSandboxSupported,
   listDirectories,
   listOpencodeSessionsGlobal,
-  listPiSessionsGlobal
+  listPiSessionsGlobal,
+  listAgySessionsGlobal
 } = vi.hoisted(() => ({
   pruneOrphanClaudeSessionMeta: vi.fn(),
   claudeSessionsWithNoRecord: vi.fn((_ids: readonly string[]): string[] => []),
@@ -44,7 +45,8 @@ const {
   claudeSandboxSupported: vi.fn(() => true),
   listDirectories: vi.fn(),
   listOpencodeSessionsGlobal: vi.fn(),
-  listPiSessionsGlobal: vi.fn()
+  listPiSessionsGlobal: vi.fn(),
+  listAgySessionsGlobal: vi.fn()
 }))
 
 vi.mock('../ui-config', () => ({
@@ -66,6 +68,8 @@ vi.mock('../session-history', () => ({ listDirectories }))
 // ~/.pi and the developer's own opencode server.
 vi.mock('../opencode-session-list', () => ({ listOpencodeSessionsGlobal }))
 vi.mock('../pi-session-list', () => ({ listPiSessionsGlobal }))
+// ...and Antigravity's, which would ask the developer's own agy.
+vi.mock('../antigravity-session-list', () => ({ listAgySessionsGlobal }))
 vi.mock('../logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
@@ -111,6 +115,16 @@ const PI_SESSION = {
   lastActivityAt: 3,
   engineId: 'pi' as const
 }
+const AGY_SESSION = {
+  sessionId: '2bcc376d-6e8f-4a0f-9d10-ec773486d2c9',
+  cwd: '/repo',
+  projectKey: '-repo',
+  title: 'agy',
+  timestamp: 4,
+  lastActivityAt: 4,
+  aiTitle: null,
+  engineId: 'antigravity' as const
+}
 
 /**
  * The ring's seq at the start of the current test. The counter is monotonic
@@ -135,6 +149,7 @@ beforeEach(() => {
   startSeq = syncCore.currentSeq()
   listOpencodeSessionsGlobal.mockResolvedValue([])
   listPiSessionsGlobal.mockResolvedValue([])
+  listAgySessionsGlobal.mockResolvedValue([])
   loadSettings.mockReturnValue({ theme: 'monokai', uiFontScale: 1.2 })
   loadSessionConfig.mockReturnValue({
     recentSessions: ['rid-a', 'rid-b'],
@@ -523,6 +538,22 @@ describe('listAllDirectories', () => {
     expect(byKey['-repo'].sessions.map((s2) => s2.sessionId).sort()).toEqual(['cl-1', 'oc-1'])
     // pi's cwd has no Claude group at all — the merge creates one.
     expect(byKey['-other'].sessions.map((s2) => s2.sessionId)).toEqual(['pi-1'])
+  })
+
+  it('merges Antigravity rows too, newest first within the group', async () => {
+    listAgySessionsGlobal.mockResolvedValue([AGY_SESSION])
+    const merged = await listAllDirectories()
+    expect(merged.find((g) => g.projectKey === '-repo')?.sessions.map((x) => x.sessionId)).toEqual([
+      AGY_SESSION.sessionId,
+      'cl-1'
+    ])
+  })
+
+  it('an Antigravity listing that fails leaves the other engines’ rows', async () => {
+    listAgySessionsGlobal.mockRejectedValue(new Error('agy gone'))
+    listPiSessionsGlobal.mockResolvedValue([PI_SESSION])
+    const merged = await listAllDirectories()
+    expect(merged.map((g) => g.projectKey).sort()).toEqual(['-other', '-repo'])
   })
 
   it('degrades to the engines that DID answer', async () => {

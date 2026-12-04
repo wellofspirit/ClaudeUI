@@ -598,7 +598,12 @@ describe('harness:detect and harness:versions', () => {
       ids: ['pi', 'pi', 'opencode']
     })) as HarnessStateSnapshot
     expect(requestDetection).toHaveBeenCalledWith(['pi', 'opencode'], 'user')
-    expect(Object.keys(answer.harnesses).sort()).toEqual(['claude', 'opencode', 'pi'])
+    expect(Object.keys(answer.harnesses).sort()).toEqual([
+      'antigravity',
+      'claude',
+      'opencode',
+      'pi'
+    ])
 
     await call(registry, 'harness:detect', {})
     expect(requestDetection).toHaveBeenLastCalledWith(undefined, 'user')
@@ -627,6 +632,28 @@ describe('harness:detect and harness:versions', () => {
       status: 'unsupported',
       id: 'claude'
     })
+  })
+
+  it('asks upstream nothing for a harness ClaudeUI cannot install here', async () => {
+    const latestVersion = vi.fn(async () => '1.9.0')
+    const availableVersions = vi.fn(async () => ['1.9.0'])
+    const registry = registryOf(
+      commands({
+        latestVersion,
+        availableVersions,
+        installable: (id) => id !== 'antigravity'
+      })
+    )
+    await expect(call(registry, 'harness:versions', { id: 'antigravity' })).resolves.toEqual({
+      status: 'unsupported',
+      id: 'antigravity',
+      reason:
+        process.platform === 'win32'
+          ? 'Antigravity in ClaudeUI is not available on Windows yet'
+          : 'Antigravity cannot be installed by ClaudeUI on this platform'
+    })
+    expect(latestVersion).not.toHaveBeenCalled()
+    expect(availableVersions).not.toHaveBeenCalled()
   })
 })
 
@@ -897,7 +924,9 @@ describe('the upgrade prompt (ADR-082 §8)', () => {
       selections: { pi: { source: 'system' } },
       upgradePrompt: 'answered'
     })
-    expect(emit.mock.calls).toEqual(['opencode', 'pi'].map((id) => ['harness:changed', [{ id }]]))
+    expect(emit.mock.calls).toEqual(
+      ['opencode', 'pi', 'antigravity'].map((id) => ['harness:changed', [{ id }]])
+    )
     // Answered stays answered: a harness used later is not offered by the sheet.
     sessionCountsByEngine.mockReturnValue({ opencode: 1 })
     expect(await prompt()).toEqual({ pending: false, candidates: [] })
@@ -953,7 +982,7 @@ describe('events (startHarnessEvents)', () => {
     emit.mockClear()
     invalidateHarness()
     expect(emit.mock.calls).toEqual(
-      ['claude', 'opencode', 'pi'].map((id) => ['harness:changed', [{ id }]])
+      ['claude', 'opencode', 'pi', 'antigravity'].map((id) => ['harness:changed', [{ id }]])
     )
     stop()
     emit.mockClear()
@@ -991,7 +1020,8 @@ describe('events (startHarnessEvents)', () => {
     }
     expect(emit.mock.calls).toEqual([
       ['harness:changed', [{ id: 'opencode' }]],
-      ['harness:changed', [{ id: 'pi' }]]
+      ['harness:changed', [{ id: 'pi' }]],
+      ['harness:changed', [{ id: 'antigravity' }]]
     ])
   })
 

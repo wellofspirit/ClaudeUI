@@ -293,8 +293,17 @@ function reportStaleDefaultModel(routingId: string, engineId: EngineId, model: s
 
 /** The configured-but-missing default model for `engineId`, for error copy. */
 function configuredDefaultModelOf(engineId: EngineId, defaults: EngineDefaultModels): string {
-  if (engineId === 'claude') return defaults.claudeDefaultModel
-  return engineId === 'pi' ? defaults.piDefaultModel : defaults.opencodeDefaultModel
+  switch (engineId) {
+    case 'claude':
+      return defaults.claudeDefaultModel
+    case 'pi':
+      return defaults.piDefaultModel
+    case 'opencode':
+      return defaults.opencodeDefaultModel
+    case 'antigravity':
+      // No configurable default yet, so never a stale one: its built-in default.
+      return engineMeta(engineId).defaultModelValue()
+  }
 }
 
 /**
@@ -919,6 +928,9 @@ export interface PerSessionState {
    *  it), so the chat offers Retry instead of waiting. Per-client view state: set by
    *  the post-hydrate reload, cleared by any load that lands. */
   transcriptLoadFailed: boolean
+  /** Why that read failed, when the engine said it in words for the user (Antigravity: a sign-in
+   *  agy needs, a gate that cannot start); shown under Retry. Null otherwise. View-only. */
+  transcriptLoadError?: string | null
   /** Progress of the read that fills this entry (ADR-102), or null when none is running.
    *  View-only and per client: never replicated, never sealed. */
   transcriptLoadProgress: TranscriptLoadProgress | null
@@ -1064,6 +1076,7 @@ export const EMPTY_SESSION_STATE: PerSessionState = {
   itemStreamRevision: 0,
   evicted: false,
   transcriptLoadFailed: false,
+  transcriptLoadError: null,
   transcriptLoadProgress: null,
   subagentIndex: null,
   transcriptSource: null,
@@ -1484,13 +1497,28 @@ export function markViewEvicted(routingIds: readonly string[]): void {
   })
 }
 
-/** Set or clear the "couldn't load this transcript" flag. Unknown ids are skipped. */
-export function setTranscriptLoadFailed(routingId: string, failed: boolean): void {
+/**
+ * Set or clear the "couldn't load this transcript" flag, with the reason to show when there is one
+ * (clearing drops it). Unknown ids are skipped.
+ */
+export function setTranscriptLoadFailed(
+  routingId: string,
+  failed: boolean,
+  reason: string | null = null
+): void {
+  const error = failed ? reason : null
   useSessionStore.setState((state) => {
     const session = state.sessions[routingId]
-    if (!session || session.transcriptLoadFailed === failed) return state
+    if (
+      !session ||
+      (session.transcriptLoadFailed === failed && (session.transcriptLoadError ?? null) === error)
+    )
+      return state
     return {
-      sessions: updateSession(state.sessions, routingId, () => ({ transcriptLoadFailed: failed }))
+      sessions: updateSession(state.sessions, routingId, () => ({
+        transcriptLoadFailed: failed,
+        transcriptLoadError: error
+      }))
     }
   })
 }
@@ -2198,7 +2226,7 @@ export const useSessionStore = create<SessionState>((set) => ({
   autoModeDisabledBySettings: false,
   claudeSandbox: { settings: DEFAULT_SANDBOX, supported: true },
   modelReloadNonce: 0,
-  engineModelReloadNonces: { claude: 0, opencode: 0, pi: 0 },
+  engineModelReloadNonces: { claude: 0, opencode: 0, pi: 0, antigravity: 0 },
   engineConfig: {},
   settings: DEFAULT_SETTINGS,
   availableModels: [],
@@ -2591,6 +2619,7 @@ export const useSessionStore = create<SessionState>((set) => ({
           isHistorical: true,
           evicted: false,
           transcriptLoadFailed: false,
+          transcriptLoadError: null,
           transcriptLoadProgress: null,
           // The background phase restarts with every commit (R4): a new index (or
           // none, for an engine that returns its buckets inline), a new generation.

@@ -169,9 +169,11 @@
 {"channel":"session:get-session-log-path","capability":"chat","kind":"query","sessionIdArg":0,"withConnection":false,"withProgress":false}
 {"channel":"session:interrupt","capability":"chat","kind":"command","sessionIdArg":0,"withConnection":false,"withProgress":false}
 {"channel":"session:link:set-grouped","capability":"chat","kind":"command","sessionIdArg":0,"withConnection":false,"withProgress":false}
+{"channel":"session:list-antigravity","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-directories","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-opencode","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-pi","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"session:load-antigravity-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:load-background-output","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:load-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":true}
 {"channel":"session:load-opencode-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}

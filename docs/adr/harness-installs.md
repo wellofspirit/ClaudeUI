@@ -105,6 +105,10 @@ no override.
   publisher's own hash (npm `integrity`, pi `SHA256SUMS`): that catches corruption, not a compromised release, is
   recorded `publisher` and the UI labels it untested. A version outside [floor, ceiling) is refused before any
   download. After the hash, the staged executable's isolated `--version` must print the version being installed.
+- **Antigravity on macOS**: a version other than the tested pin must also carry a valid Developer ID signature from
+  Google's team `EQHXZ8M8AV` (`codesign --verify --strict` against Apple's Developer ID requirement for that team,
+  `src/core/harness/install/macos-codesign.ts`), checked on the staged executable before its `--version` runs; a
+  refusal fails the install like a digest mismatch. GitHub's release digest proves integrity, not the publisher.
 - **Limits**: 400 MB per install, 30 s for a response and 30 s without data; streamed to disk and hashed as it
   arrives. One dependency-free reader unpacks tar.gz and zip (`archive.ts`); an absolute path, drive letter, `..`
   segment, symlink, hardlink or duplicate entry anywhere fails the archive.
@@ -312,3 +316,34 @@ providers-and-models.md.
   npm release, digest-checked by the installer (ADR-082 §4); its judge transport is ADR-081, so nothing depends on
   engine internals.
 - Claude Code is the exception that is patched, at the minified cli.js level: ADR-006 and ADR-079 (claude-engine.md).
+
+## Antigravity runs as the unmodified `agy acp`; ClaudeUI never touches its credentials (ADR-124)
+
+Antigravity CLI (`agy`, Google, closed source, a signed Go binary) is driven only as the unmodified binary through
+its Agent Client Protocol server, `agy acp` (ACP v1, JSON-RPC over stdio). This is the boundary the Antigravity
+Additional Terms §6 draw, as read on 2026-12-02 (the page carries no date; a dated copy is kept with the arc that
+builds the engine): running the unmodified harness through its supported interfaces is permitted (a third-party UI
+over ACP, calling it as a tool or subagent from another harness, headless mode, its own customization mechanisms);
+(a) using entitlements or credentials directly outside the Antigravity runtime, (b) modifying or bypassing the
+runtime or using the harness as a raw model proxy, and (c) sharing, pooling or reselling an entitlement are
+prohibited, at the price of the user's Antigravity access.
+
+- **Transport.** `agy acp` only. Not `agy -p` (headless mode has no host approval: a call needing approval is
+  soft-denied, so ClaudeUI's permission ladder could not run), not the desktop app's private language-server gRPC,
+  and never a patched binary. ClaudeUI's patch model for cli.js (ADR-006, ADR-079) does not extend to `agy`.
+- **Extension.** Only through mechanisms `agy` itself offers: MCP servers passed in `session/new`, the system-prompt
+  append it advertises (`_meta.antigravity.systemPrompt.append`), and its own skills, rules, agents, hooks and
+  plugins. ClaudeUI never replaces `agy`'s system prompt or identity.
+- **Credentials.** ClaudeUI never reads, copies, stores, refreshes or uses `agy`'s Google sign-in (it lives in the
+  OS keyring), and never calls a Google endpoint with it. Sign-in runs only through `agy`'s own flows (`agy acp
+--login`, ACP `authenticate`); ClaudeUI learns the state from `agy`'s answers. A Gemini API key or Cloud
+  project the user keeps in ClaudeUI's vault is the user's own API credential and is handed to `agy` the documented
+  way (environment).
+- **Usage** is what `agy` reports over ACP (the prompt response's `usage`, `usage_update`) or prints through its
+  own `agy usage`; there is no quota reader built on its token.
+- **No proxying, no pooling.** `agy` is never the inference backend of another ClaudeUI component (the auto-mode
+  judge, a shared provider, another engine). It may be a dispatch target. One user's `agy` sign-in serves only that
+  user's sessions; remote access serves the host's owner (ADR-082 §7 unchanged).
+
+Consequences: a feature `agy` lacks is built host-side or not offered. A change to the Terms is re-read before an
+`agy` bump is adopted, and this section is revisited if §6 moves.

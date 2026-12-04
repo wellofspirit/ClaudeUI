@@ -280,6 +280,93 @@ A reader reporting one of these as a bug is reporting a recorded limit.
 - **Claude dispatch targets under auto (`bypassPermissions`):** deny/ask are cli.js's own text-prefix matcher only.
 - `PowerShell(...)` rules are cli.js's separate tool and are ignored here.
 
+## Antigravity's approvals: ClaudeUI's rule ladder through a PreToolUse hook, with ACP permission requests as the cards (ADR-126)
+
+ClaudeUI enforces the user's rules for an `agy` session itself, through a pre-tool hook, and leaves everything the
+rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its own auto mode in `full` (ADR-125).
+
+- **Why not `agy`'s rule files.** Over ACP, `agy` 1.5.22 enforces no allow, ask or deny rule from any of its stores
+  (CLI `settings.json`, the shared `config.json`, project config; upstream issues #1785, #1781, #1966), and
+  `agy acp` takes no `--settings` (#1929). Headless `agy -p` honours the same rules, so this is an ACP gap, not the
+  grammar. **Why not `toolPermission: strict`.** It makes every call ask, which also overrides the harness's auto
+  mode that ADR-125 keeps.
+- **The hook.** A PreToolUse hook sees every tool call in every mode: workspace reads `agy` never asks about, MCP
+  calls, and each subagent's calls (with the child's conversation id and the root's). ClaudeUI writes one entry into
+  the user's own global `~/.gemini/config/hooks.json` (a supported customization, ADR-124). The entry carries no
+  ClaudeUI path: it executes the hook named by an environment variable ClaudeUI sets on each `agy acp` it spawns, and
+  without that variable it answers `allow`, so the user's own `agy` runs behave as if no hook existed. The hook asks
+  the owning session over loopback, with a per-session token (pi's bridge pattern), and prints the session's verdict.
+  The entry's key is versioned, `claudeui-v<N>`, where N changes only when the entry's command does. A ClaudeUI build
+  installs and verifies only its own key and leaves other `claudeui*` keys alone, so an installed build and a
+  development build do not trip each other: two entries both ask the session's gate (or answer `allow` without its
+  environment), and `agy`'s most-severe-wins merge leaves the verdict unchanged. Only the Settings removal action
+  deletes every `claudeui*` key.
+- **When the entry is written.** Before the first `agy` process ClaudeUI starts, including the background processes
+  that list and reopen conversations for the sidebar (owner, 2026-12-03: the sidebar lists `agy` conversations from
+  the start). Those run behind a deny-all gate. So any user with `agy` installed gets the inert entry when ClaudeUI
+  first lists their conversations.
+- **The verdict per mode.** Auto (`full`, `agy`'s `auto`): a deny rule answers `deny` with the rule as the reason;
+  an ask rule or a human-only containment ask answers `force_ask`; anything else answers `allow` and `agy`'s auto
+  mode decides (an allow rule too: skipping `agy`'s monitors would need ADR-085's strict coverage checks). The other
+  modes run the ladder's verdict: `allow` as `auto_approve`, `ask` as `force_ask`, `deny` as `deny` with its reason.
+  `ask` and `plan` run `agy`'s `default` and `plan` modes. `autoEdit` also runs `agy`'s `default` mode, and the gate
+  supplies the accept-edits verdicts: `agy` ignores `force_ask` on the root's `write_file`/`edit_file` in its own
+  `accept-edits` and `auto` modes, so its accept-edits mode would turn every edit ask into a refusal. Plan mode wins
+  (ADR-085), and its refusals tell the model the user leaves plan mode from the picker. The gate decides by the
+  stricter of the mode the user chose and the mode the picker shows, never by one `agy` reports, so the picker never
+  claims more than the gate enforces; auto semantics need both the user's `full` and `agy` reporting `auto`. While a
+  mode switch is in flight, the ask allowlist reads whichever of the old and new `agy` modes honours fewer asks. The
+  reason reaches the model verbatim.
+- **Cards.** Every `session/request_permission` becomes a ClaudeUI approval card under ADR-038. The card re-runs the
+  ladder on the request for its reason, suggestions and session-allow key, and the call's path facts are taken again
+  when it is answered; a change refuses the call. A request for a call the gate never saw is refused and trips the
+  session. `agy` offers only allow-once and deny; "allow for this session" and "always allow" are ClaudeUI's
+  (session allows kept on the session object, the shared rule store).
+- **Fail closed.** `agy` fails the call when the hook exits non-zero, times out or prints something unparsable.
+  Two outputs are not closed and ClaudeUI's hook never prints them: empty output defers to `agy`, and `{}` (no
+  decision) denies with no reason. Any failure to reach the gate prints a deny.
+- **A runtime tripwire.** `agy` re-reads `hooks.json` on every call and runs no hook at all when the file does not
+  load, and one malformed but valid-JSON entry anywhere in it (a `timeout` written `30.0`, a `type` other than
+  `command`, an event given as an object) is enough. So the file is checked against `agy`'s hook schema, not merely
+  parsed, before each spawn, before each prompt and on every change (a folder watch plus a stat poll, so a linked
+  file is covered). The gate records each call it decides; a tool call `agy` reports over ACP that the gate never
+  saw, a call it answered `force_ask` that runs without asking, or one it answered `deny` that completes, trips the
+  session. A trip kills `agy`'s process group and every descendant (on Linux also every process in its session),
+  withdraws the cards, and leaves the session unsafe until it is reopened.
+- **Several hooks.** `agy` merges every PreToolUse answer most-severe-first (deny, then `force_ask`, then
+  `auto_approve`, then `allow`), so another hook (the user's, a plugin's, or a repository's `.agents/hooks.json`)
+  can tighten ClaudeUI's verdict but never loosen it.
+- **Tools `agy` cannot ask about.** `force_ask` is an allowlist of probed cases: the root's `read_file`,
+  `run_command` and MCP tools in every mode; the root's `write_file`/`edit_file` in `agy`'s `default` and `plan`; a
+  child's `run_command` and `read_file`. `agy` silently ignores it elsewhere (`invoke_subagent`, `send_message`,
+  `update_steps`, `search_web`, a child's edits) but honours `deny`, so every other ask is a refusal that names the
+  rule or reason. Consequences: a subagent cannot edit in the asking modes; in `full`, an ask rule on edits or an
+  edit to an agent-control path refuses the edit; web and browser tools are refused wherever ClaudeUI would ask.
+- **Refused outright.** `schedule`, `run_workflow`, `run_workflow_agents` and `swarm`, whose work can run later or
+  elsewhere, outside the gate; and `send_message` to a conversation outside the session's tree (`agy` does not
+  confine recipients). The tree is the root plus the children `agy` has reported over ACP.
+- **`agy`'s own folder.** `<gemini-dir>/**` is a human-only ask (it holds `agy`'s settings, hooks, sign-in and other
+  conversations), and the gate's own files (the global hooks file, the hook script folder, the workspace
+  `.agents/hooks.json`) are refused in every mode, reads included.
+- **The session's own artifact folder** (`agy`'s `brain/<conversation>/`, where plan mode writes its plan) is
+  writable in every mode, plan mode included, as a Claude session's plan file is: only the calling conversation's
+  own folder, checked host-side against the folder `agy` reports, with every spelling of the path landing inside it.
+  `.system_generated/` and agent-control names are excluded, and deny rules, ask rules and the symbolic-link fence
+  still apply.
+- **The adapter only adds asks.** Mapping `agy`'s tools onto the ladder never removes a rule check: an unknown tool
+  or an argument it cannot read is asked about, a shell command is always checked against the Bash rules.
+- **Hook runtime.** The desktop runs the hook with Electron as Node (`ELECTRON_RUN_AS_NODE` set on the hook's own
+  exec only); the headless server needs a Node 22.19 or later (its own binary under Node, else one on `PATH`), or
+  the session does not start.
+- **Accepted residuals.** A child's calls that do not ask are invisible to the tripwire (`agy` forwards only asked
+  child steps), so the file watch and the per-prompt check are what catch a broken `hooks.json` mid-turn. The gate's
+  token is in the agent's environment, so a forged request can plant a record for a future call id. `agy`'s auto
+  mode can rerun a command outside its sandbox (upstream #1964). On macOS, a background job a command deliberately
+  detached and its shell re-parented to `launchd` survives a trip, because macOS exposes no session id to find it by.
+
+Revisit when `agy` enforces its own rules over ACP: the hook may then shrink to what `agy` cannot express (path
+containment, agent-control paths).
+
 ## pi paths are contained to the workspace, a switched-off judge asks like Ask, session allows never stand in for the judge (ADR-110)
 
 pi has no sandbox and no permission system; ClaudeUI gates every pi tool call through the bridge extension's

@@ -3,6 +3,7 @@
  *
  * Claude: simplified Anthropic logomark, tinted #D97757 (Claude orange)
  * opencode / pi: monochrome marks that inherit currentColor (theme-adaptive)
+ * Antigravity: a generic monochrome glyph, not Google's artwork (ADR-124)
  *
  * Sizes: 'sm' (12px, sidebar rows), 'md' (14px, TopBar), 'lg' (16px, other uses)
  */
@@ -163,11 +164,52 @@ function PiMark({
   )
 }
 
+// ── Antigravity mark ──────────────────────────────────────────────────────────
+// A neutral glyph drawn here (a ring around an upward chevron), not Antigravity's
+// or Google's artwork: ClaudeUI does not present itself with their branding.
+
+function AntigravityMark({
+  size,
+  className,
+  testid,
+  engineId
+}: {
+  size: number
+  className: string
+  testid: string
+  engineId: EngineId
+}): React.JSX.Element {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+      aria-label="Antigravity"
+      data-testid={testid}
+      data-engine={engineId}
+      style={{ flexShrink: 0 }}
+    >
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" />
+      <path
+        d="M8 14.5L12 10.5L16 14.5"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 // Engine → SVG mark. `satisfies Record<EngineId, …>` makes a new engine a
 // compile error until its mark is added (rather than silently rendering Claude).
 type EngineMarkProps = { size: number; className: string; testid: string; engineId: EngineId }
 const ENGINE_MARK = {
   claude: ClaudeMark,
   opencode: OpencodeMark,
-  pi: PiMark
+  pi: PiMark,
+  antigravity: AntigravityMark
 } satisfies Record<EngineId, (props: EngineMarkProps) => React.JSX.Element>

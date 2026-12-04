@@ -8,8 +8,9 @@
  * its display path, so a PATH hit wins over the package directory behind it):
  *
  *   1. PATH hits for the harness's command (and its aliases), in PATH order.
- *   2. The harness's own install locations: native installers, Homebrew,
- *      WinGet, scoop, pi.dev's managed install.
+ *   2. The harness's own install locations: native installers (Antigravity's
+ *      `~/.local/bin/agy`, which a GUI-launched app's PATH often lacks),
+ *      Homebrew, WinGet, scoop, pi.dev's managed install.
  *   3. The harness's npm package in every npm-family global root (npm, nvm,
  *      nvm-windows, pnpm, bun, Homebrew's node).
  *
@@ -53,7 +54,8 @@ export interface CandidateDeps {
 export const HARNESS_COMMANDS: Record<HarnessId, string> = {
   claude: 'claude',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'agy'
 }
 
 /**
@@ -64,18 +66,20 @@ export const HARNESS_COMMANDS: Record<HarnessId, string> = {
 export const HARNESS_COMMAND_ALIASES: Record<HarnessId, readonly string[]> = {
   claude: [],
   opencode: ['opencode2'],
-  pi: []
+  pi: [],
+  antigravity: []
 }
 
 /**
  * The npm packages that install each harness. `@opencode/cli` is opencode 2.x;
  * 1.x's `opencode-ai` is found so it can be labelled too old rather than go
- * unmentioned.
+ * unmentioned. Antigravity (`agy`) is a native binary with no npm package.
  */
 export const HARNESS_PACKAGES: Record<HarnessId, readonly string[]> = {
   claude: ['@anthropic-ai/claude-code'],
   opencode: ['opencode-ai', '@opencode/cli'],
-  pi: ['@earendil-works/pi-coding-agent']
+  pi: ['@earendil-works/pi-coding-agent'],
+  antigravity: []
 }
 
 const LIST_CAP = 200
@@ -313,6 +317,11 @@ export function harnessDirCandidates(id: HarnessId, deps: CandidateDeps): Candid
       files.push(...brewBins)
       break
     }
+    case 'antigravity':
+      // The official installer (`antigravity.google/cli/install.sh`) puts the
+      // binary at `~/.local/bin/agy`. Windows is not searched (`detect.ts`).
+      if (!win) files.push(path.join(homedir, '.local', 'bin', 'agy'))
+      break
   }
 
   for (const file of files) {

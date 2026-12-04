@@ -49,6 +49,9 @@ import { terminalService } from '../services/terminal-service'
 import { vscodeWebService, type VscodeWebService } from '../services/vscode-web-service'
 import { hostConnection } from '../ipc/command-registry'
 import { opencodeServerManager } from '../opencode/OpencodeServerManager'
+import { agyAuxHost } from '../antigravity/agy-aux'
+import { sweepStaleAgyCleanHomes } from '../antigravity/agy-conversations-cli'
+import { agyHarnessChanged, startAgyAccountEvents } from '../antigravity/agy-events'
 import { onOpencodeConfigWritten } from '../opencode/opencode-config'
 import { scheduleOpencodeConfigReload } from '../opencode/opencode-config-reload'
 import { crossEngineDispatcher } from '../services/cross-engine-dispatcher'
@@ -414,13 +417,22 @@ export function startCoreServices(options: CoreServicesOptions): CoreServices {
   usageHubClient.start()
 
   // A harness install, uninstall, selection change or update replaces the
-  // binary pi's and opencode's model discovery asked, so their catalogs go with
-  // it (`harness/catalog-invalidation.ts`). Before the events below, so main has
+  // binary pi's, opencode's and Antigravity's model discovery asked, so their catalogs go
+  // with it (`harness/catalog-invalidation.ts`). Before the events below, so main has
   // already dropped them when the renderer is nudged to read models again.
   startCatalogInvalidation({
     pi: invalidatePiModelCache,
-    opencode: invalidateOpencodeModelCache
+    opencode: invalidateOpencodeModelCache,
+    antigravity: agyHarnessChanged
   })
+
+  // Antigravity's history reader (S6.0): one auxiliary `agy acp`, spawned on demand for the
+  // session list, cold loads and probes. Started here, beside the other harness-change
+  // subscribers, so an install or update of agy ends its process at once; stopped by core stop.
+  agyAuxHost.start()
+  // A delete's private HOME links to the whole agy store; one a crash left behind goes now
+  // (ADR-025, Antigravity). Fire and forget: it never throws and touches nothing else.
+  void sweepStaleAgyCleanHomes()
 
   // The Installed page and every engine-installed gate follow harnesses live:
   // each resolver invalidation goes out as `harness:changed { id }`, and each
@@ -455,6 +467,11 @@ export function startCoreServices(options: CoreServicesOptions): CoreServices {
       // No subscriber can take it (shutdown): the next models read is the truth.
     }
   })
+
+  // Antigravity's catalog filled or changed (every client reloads its models), and agy signed in
+  // again after it said signed out (`provider:auth-resolved`, ADR-070 §2; the catalog is asked
+  // again). `antigravity/agy-events.ts`; app-lifetime, like the pi subscription above.
+  startAgyAccountEvents(emitEvent)
 
   // System harness detection (ADR-082 §3), in the background: one run for
   // every harness a few seconds after boot, on an unref'd timer, and from then
@@ -636,6 +653,7 @@ export function startCoreServices(options: CoreServicesOptions): CoreServices {
     mediaJobs: stopMediaJobs,
     serviceSession,
     opencodeServerManager,
+    agyAux: agyAuxHost,
     localVoiceServer,
     onPrepareError: (err) =>
       logger.warn('main', `prepareQuit failed: ${err instanceof Error ? err.message : String(err)}`)

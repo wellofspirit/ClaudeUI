@@ -856,6 +856,11 @@ describe('sessionStart', () => {
     const bad = await sessionStart(p.caller, start({ engine: 'vim' as EngineId }))
     expect(bad.isError).toBe(true)
     expect(bad.text).toMatch(/engine "vim" is not one of/)
+    // A known engine whose sessions cannot run yet is refused too, and not offered.
+    const agy = await sessionStart(p.caller, start({ engine: 'antigravity' }))
+    expect(agy.isError).toBe(true)
+    expect(agy.text).toBe('engine "antigravity" is not one of claude, opencode, pi.')
+    expect(created).toHaveLength(3)
   })
 
   // ADR-050: `disableAutoMode` is Claude Code's own setting. It keeps a Claude

@@ -47,15 +47,20 @@ import {
   CLAUDE_ENGINE_CAPABILITIES,
   PI_ENGINE_CAPABILITIES,
   piModelCapabilities,
-  resolvePiCapabilitiesFromModel
+  resolvePiCapabilitiesFromModel,
+  ANTIGRAVITY_ENGINE_CAPABILITIES,
+  resolveAntigravityCapabilities,
+  resolveAntigravityCapabilitiesFromModel
 } from '../model-capabilities'
 
 describe('engine voice capability (ADR-101 §8)', () => {
-  it('is on for every engine in the static table — the host narrows it per platform', () => {
+  it('is on for every engine that can run in the static table — the host narrows it per platform', () => {
     // opencode and pi transcribe on-device; Claude uses cli.js's server.
     expect(CLAUDE_ENGINE_CAPABILITIES.voice).toBe(true)
     expect(OPENCODE_ENGINE_CAPABILITIES.voice).toBe(true)
     expect(PI_ENGINE_CAPABILITIES.voice).toBe(true)
+    // Antigravity has no voice path yet (ADR-030).
+    expect(ANTIGRAVITY_ENGINE_CAPABILITIES.voice).toBe(false)
   })
 
   it('reaches the resolved capabilities of the on-device engines', () => {
@@ -935,6 +940,55 @@ describe('engine capability honesty (ADR-030)', () => {
   it('pi fork/forkFromMessage are true (M5c: clone/fork RPCs wired end-to-end via PiSession.doStart)', () => {
     expect(PI_ENGINE_CAPABILITIES.fork).toBe(true)
     expect(PI_ENGINE_CAPABILITIES.forkFromMessage).toBe(true)
+  })
+
+  it('antigravity claims what its session wires end to end, and nothing else (ADR-030)', () => {
+    const caps = ANTIGRAVITY_ENGINE_CAPABILITIES
+    const on = Object.entries(caps)
+      .filter(([, v]) => v === true)
+      .map(([flag]) => flag)
+      .sort()
+    expect(on).toEqual(['interactiveApprovals', 'plan', 'queue', 'steer'])
+    // `full` is agy's own auto mode: the live session adds it when agy offers it (ADR-125).
+    expect(caps.autonomyModes).toEqual(['plan', 'ask', 'autoEdit'])
+    expect(caps.auth).toEqual({ canDriveLogin: false, multiAccount: false })
+    // The derived gates follow the engine flags, whatever the model can do.
+    const resolved = resolveAntigravityCapabilities()
+    expect(resolved.canUseMcp).toBe(false)
+    expect(resolved.canUseSubagents).toBe(false)
+  })
+
+  it('antigravity models: tools, images, a 1M window and agy’s four thought levels', () => {
+    const resolved = resolveAntigravityCapabilities()
+    expect(resolved.toolCalling).toBe(true)
+    expect(resolved.vision).toBe(true)
+    expect(resolved.contextWindow).toBe(1_048_576)
+    expect(resolved.reasoning).toEqual({ effort: { levels: ['low', 'medium', 'high', 'xhigh'] } })
+  })
+
+  it('antigravity: a model’s own levels from the catalog; none means no effort control (S6 Part E)', () => {
+    expect(resolveAntigravityCapabilities(['low', 'medium', 'high']).reasoning).toEqual({
+      effort: { levels: ['low', 'medium', 'high'] }
+    })
+    // An orchestrator takes no thinking level (P-M4).
+    expect(resolveAntigravityCapabilities([]).reasoning).toEqual({})
+    // The model's engine gates are unchanged by its levels.
+    expect(resolveAntigravityCapabilities([]).interactiveApprovals).toBe(true)
+  })
+
+  it('antigravity seeds from a discovered ModelInfo; a row that states nothing seeds the engine-wide set', () => {
+    expect(
+      resolveAntigravityCapabilitiesFromModel({
+        supportsEffort: true,
+        supportedEffortLevels: ['low', 'medium', 'high']
+      }).reasoning
+    ).toEqual({ effort: { levels: ['low', 'medium', 'high'] } })
+    expect(resolveAntigravityCapabilitiesFromModel({ supportsEffort: false }).reasoning).toEqual({})
+    for (const info of [undefined, {}, { supportsEffort: true }]) {
+      expect(resolveAntigravityCapabilitiesFromModel(info)).toEqual(
+        resolveAntigravityCapabilities()
+      )
+    }
   })
 
   it('degraded path: no-toolCalling model → canUseMcp/canUseSubagents/isAgentCapable false, engine gates unaffected', () => {

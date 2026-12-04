@@ -239,6 +239,9 @@ export function listAgentTypes(engine: EngineId, cwd?: string): AgentTypeInfo[] 
       return opencodeCatalog(cwd).types
     case 'pi':
       return piTypes(cwd)
+    case 'antigravity':
+      // Its own agent definitions are not read yet.
+      return []
   }
 }
 

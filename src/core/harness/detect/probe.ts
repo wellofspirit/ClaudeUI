@@ -9,6 +9,10 @@
  *                directories at import), autoupdate and models fetch off
  *   pi           `PI_CODING_AGENT_DIR` = a fresh directory, offline, no
  *                version check, no telemetry
+ *   Antigravity  `HOME` (and `USERPROFILE`) = a fresh directory: `agy` keeps
+ *                its state under `~/.gemini` and no variable moves it; its
+ *                self-updater off (`AGY_CLI_DISABLE_AUTO_UPDATE`). 1.5.22's
+ *                `--version` writes nothing there (checked 2026-12-03)
  *
  * Every probe starts from `minimalEnv` (never the whole parent environment),
  * has a 10 s timeout
@@ -70,6 +74,12 @@ export function isolationEnv(id: HarnessId, probeDir: string): Record<string, st
         PI_CODING_AGENT_DIR: probeDir,
         PI_OFFLINE: '1',
         PI_SKIP_VERSION_CHECK: '1'
+      }
+    case 'antigravity':
+      return {
+        HOME: probeDir,
+        USERPROFILE: probeDir,
+        AGY_CLI_DISABLE_AUTO_UPDATE: '1'
       }
   }
 }

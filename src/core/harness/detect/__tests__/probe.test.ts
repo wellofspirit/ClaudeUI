@@ -33,7 +33,9 @@ describe('parseVersionOutput', () => {
     ['opencode', 'opencode v2.0.24\n', '2.0.24'],
     ['opencode', 'opencode v2.1.0-beta.1\r\n', '2.1.0-beta.1'],
     ['opencode', '1.18.32\n', '1.18.32'],
-    ['pi', '0.87.1\n', '0.87.1']
+    ['pi', '0.87.1\n', '0.87.1'],
+    // agy prints the bare version, one line (1.5.22, checked 2026-12-03).
+    ['antigravity', '1.5.22\n', '1.5.22']
   ] as const)('%s: %j → %s', (id, stdout, version) => {
     expect(parseVersionOutput(id, stdout)).toEqual({ status: 'ok', version })
   })
@@ -55,6 +57,8 @@ describe('parseVersionOutput', () => {
   it('fails on output of the wrong shape', () => {
     expect(parseVersionOutput('claude', '2.1.280\n').status).toBe('failed')
     expect(parseVersionOutput('pi', '').status).toBe('failed')
+    expect(parseVersionOutput('antigravity', 'agy version 1.5.22\n').status).toBe('failed')
+    expect(parseVersionOutput('antigravity', 'dev\n').status).toBe('failed')
     expect(parseVersionOutput('opencode', 'Error: something broke\nat x').status).toBe('failed')
   })
 })
@@ -145,6 +149,28 @@ describe('probeVersion isolation', () => {
     if (id === 'pi') {
       expect(env).toMatchObject({ PI_OFFLINE: '1', PI_SKIP_VERSION_CHECK: '1' })
     }
+  })
+
+  it('Antigravity: HOME is the fresh dir (agy keeps its state under ~/.gemini), updater off', async () => {
+    const { run, seen } = capture('1.5.22\n')
+    const result = await probeVersion('antigravity', nativeLaunch('/x/agy'), {
+      run,
+      env: parent,
+      platform: 'darwin',
+      tmpdir: tmp
+    })
+    expect(result).toEqual({ status: 'ok', version: '1.5.22' })
+    expect(seen[0].args).toEqual(['--version'])
+    const env = seen[0].options.env ?? {}
+    // The user's own home (and so ~/.gemini) never reaches the probe.
+    expect(env.HOME).not.toBe(parent.HOME)
+    expect(path.dirname(env.HOME as string)).toBe(tmp)
+    expect(env.USERPROFILE).toBe(env.HOME)
+    expect(env).toMatchObject({ PATH: '/usr/bin', AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+    for (const secret of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GITHUB_TOKEN', 'NODE_OPTIONS']) {
+      expect(env).not.toHaveProperty(secret)
+    }
+    expect(fs.readdirSync(tmp)).toEqual([])
   })
 
   it('pi under node: the script leads the argv and the launch env is kept', async () => {

@@ -3,10 +3,11 @@
  *
  * What ships (ADR-082 §8, amending ADR-061): Claude Code is the one bundled
  * harness — its Bun binary and version metadata, and since ADR-098 no loose
- * native addons (voice captures in the renderer). opencode and pi are
- * downloaded into ClaudeUI's managed store, so no package, release zip or
- * server tarball may carry their `vendor/<id>-cli` directories, and
- * `postinstall` installs them into the store for development.
+ * native addons (voice captures in the renderer). opencode, pi and
+ * Antigravity are downloaded into ClaudeUI's managed store, so no package,
+ * release zip or server tarball may carry their `vendor/<id>-cli` directories,
+ * and `postinstall` installs opencode and pi into the store for development
+ * (Antigravity: `bun run ensure-antigravity`).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,7 +17,7 @@ import pkg from '../../../../package.json'
 
 const ROOT = join(__dirname, '..', '..', '..', '..')
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')
-const UNBUNDLED = /\b(?:opencode|pi)-cli\b/
+const UNBUNDLED = /\b(?:opencode|pi|antigravity)-cli\b/
 
 interface ExtraResource {
   from: string
@@ -75,8 +76,8 @@ describe('release workflows', () => {
     '.github/workflows/ci.yml',
     '.github/workflows/pre-release.yml',
     '.github/workflows/release.yml'
-  ])('%s copies or caches no vendored opencode or pi', (file) => {
-    expect(read(file)).not.toMatch(/vendor\/(?:opencode|pi)-cli/)
+  ])('%s copies or caches no vendored opencode, pi or Antigravity', (file) => {
+    expect(read(file)).not.toMatch(/vendor\/(?:opencode|pi|antigravity)-cli/)
   })
 })
 

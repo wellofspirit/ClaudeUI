@@ -158,6 +158,7 @@ function blockedEngines(providerId: string, routes: Partial<Record<EngineId, boo
   }
   if (providerId.startsWith('opencode:')) return [engineMeta('opencode').label]
   if (providerId.startsWith('pi:')) return [engineMeta('pi').label]
+  if (providerId.startsWith('antigravity:')) return [engineMeta('antigravity').label]
   return []
 }
 

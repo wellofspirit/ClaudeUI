@@ -138,7 +138,7 @@ function touch(p: string): void {
 beforeEach(() => {
   tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-system-')))
   setHostPaths({ getAppPath: () => path.join(tmp, 'app') })
-  for (const id of ['claude', 'opencode', 'pi'] as const) {
+  for (const id of ['claude', 'opencode', 'pi', 'antigravity'] as const) {
     savedEnv[id] = process.env[harnessEnvVar(id)]
     delete process.env[harnessEnvVar(id)]
   }
@@ -183,6 +183,25 @@ describe('a usable System install', () => {
     })
     expect(requested).toEqual([])
   })
+
+  it.skipIf(process.platform === 'win32')(
+    "runs a System agy as itself, under its own update policy (none of ClaudeUI's env)",
+    () => {
+      const install = nativeInstall('antigravity', harnessManifest('antigravity').tested, {
+        installKind: 'native-installer'
+      })
+      saveDetectionCache([detection('antigravity', [install])])
+      writeSelections({ antigravity: { source: 'system' } })
+      const resolved = resolveHarness('antigravity')
+      expect(resolved).toMatchObject({
+        source: 'system',
+        path: install.realPath,
+        version: install.version,
+        launch: { command: install.realPath, args: [] }
+      })
+      expect(resolved.launch).not.toHaveProperty('env')
+    }
+  )
 
   it('runs pi as <node> <cli.js>, with the launcher env and its node dir before the site PATH', () => {
     const base = piOnNode()

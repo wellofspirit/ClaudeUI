@@ -1,0 +1,96 @@
+/**
+ * @vitest-environment node
+ *
+ * `agyDataDirs()`: the one data-folder snapshot every agy spawn takes, and the `ANTIGRAVITY_*`
+ * environment rule (design review m4). Pure path arithmetic: no folder is created or read.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import path from 'node:path'
+import { homedir } from 'node:os'
+import { AgyGateError } from '../agy-gate'
+import {
+  AGY_GEMINI_DIR_ENV,
+  agyDataDirs,
+  agySpawnEnv,
+  sameAgyDataDirs,
+  withoutAgyEnv
+} from '../agy-data-dirs'
+import { acpSpawnSpec } from '../../acp/AcpConnection'
+
+afterEach(() => vi.unstubAllEnvs())
+
+describe('agyDataDirs', () => {
+  it('under the override: the folder ClaudeUI chose, with --gemini-dir', () => {
+    const dirs = agyDataDirs('/x/gem')
+    expect(dirs).toEqual({
+      geminiDir: '/x/gem',
+      passGeminiDir: true,
+      appDir: '/x/gem/antigravity-cli',
+      brainDir: '/x/gem/antigravity-cli/brain',
+      conversationsDir: '/x/gem/antigravity-cli/conversations',
+      geminiDirArgs: ['--gemini-dir', '/x/gem']
+    })
+  })
+
+  it('without it: agy’s own ~/.gemini and no flag', () => {
+    const dirs = agyDataDirs(undefined)
+    expect(dirs.geminiDir).toBe(path.join(homedir(), '.gemini'))
+    expect(dirs.passGeminiDir).toBe(false)
+    expect(dirs.geminiDirArgs).toEqual([])
+    expect(dirs.brainDir).toBe(path.join(homedir(), '.gemini', 'antigravity-cli', 'brain'))
+  })
+
+  it('reads CLAUDEUI_AGY_GEMINI_DIR by default', () => {
+    expect(AGY_GEMINI_DIR_ENV).toBe('CLAUDEUI_AGY_GEMINI_DIR')
+    vi.stubEnv(AGY_GEMINI_DIR_ENV, '/from/env')
+    expect(agyDataDirs().geminiDir).toBe('/from/env')
+    expect(agyDataDirs().passGeminiDir).toBe(true)
+  })
+
+  it('refuses a relative override', () => {
+    expect(() => agyDataDirs('rel/gem')).toThrow(AgyGateError)
+  })
+
+  it('compares two snapshots by folder and flag', () => {
+    expect(sameAgyDataDirs(agyDataDirs('/a'), agyDataDirs('/a'))).toBe(true)
+    expect(sameAgyDataDirs(agyDataDirs('/a'), agyDataDirs('/b'))).toBe(false)
+    const home = path.join(homedir(), '.gemini')
+    expect(sameAgyDataDirs(agyDataDirs(home), agyDataDirs(undefined))).toBe(false)
+  })
+})
+
+describe('the ANTIGRAVITY_* rule (m4)', () => {
+  const base = {
+    PATH: '/bin',
+    ANTIGRAVITY_GEMINI_DIR: '/elsewhere',
+    ANTIGRAVITY_APP_DATA_DIR: 'x',
+    ANTIGRAVITY_CONVERSATION_ID: 'c',
+    NOT_ANTIGRAVITY_X: 'kept'
+  }
+
+  it('agySpawnEnv unsets every ANTIGRAVITY_* key of the base, and the spawn removes them', () => {
+    const env = agySpawnEnv({ CLAUDEUI_AGY_HOOK: '/hook.cjs' }, base)
+    expect(env).toEqual({
+      CLAUDEUI_AGY_HOOK: '/hook.cjs',
+      ANTIGRAVITY_GEMINI_DIR: undefined,
+      ANTIGRAVITY_APP_DATA_DIR: undefined,
+      ANTIGRAVITY_CONVERSATION_ID: undefined
+    })
+    const composed = acpSpawnSpec(
+      { command: '/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+      { args: ['acp'], env },
+      base
+    ).env
+    expect(Object.keys(composed).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
+    expect(composed).toMatchObject({
+      PATH: '/bin',
+      NOT_ANTIGRAVITY_X: 'kept',
+      CLAUDEUI_AGY_HOOK: '/hook.cjs',
+      AGY_CLI_DISABLE_AUTO_UPDATE: '1'
+    })
+  })
+
+  it('withoutAgyEnv drops them from a complete environment', () => {
+    expect(withoutAgyEnv(base)).toEqual({ PATH: '/bin', NOT_ANTIGRAVITY_X: 'kept' })
+  })
+})

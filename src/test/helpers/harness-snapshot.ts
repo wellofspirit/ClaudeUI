@@ -1,14 +1,16 @@
 /**
  * A `harness:state` snapshot for renderer tests (ADR-082): every harness
  * installed at a tested version and running, except the ones named missing
- * (ClaudeUI's copy selected, not installed, installable here).
+ * (ClaudeUI's copy selected, not installed, installable here). Antigravity is
+ * missing and not installable: the host ClaudeUI cannot run it on (Windows).
  */
 import type { HarnessId, HarnessStateEntry, HarnessStateSnapshot } from '../../shared/harness-types'
 
 export const TEST_TESTED: Record<HarnessId, string> = {
   claude: '2.1.280',
   opencode: '1.18.32',
-  pi: '0.87.4'
+  pi: '0.87.4',
+  antigravity: '1.5.22'
 }
 
 export function harnessEntry(id: HarnessId, running = true): HarnessStateEntry {
@@ -28,7 +30,7 @@ export function harnessEntry(id: HarnessId, running = true): HarnessStateEntry {
     managed: running
       ? [{ version: tested, verified: 'reviewed', installedAt: '2026-09-29T00:00:00.000Z' }]
       : [],
-    installable: id !== 'claude'
+    installable: id !== 'claude' && id !== 'antigravity'
   }
 }
 
@@ -38,7 +40,12 @@ export function harnessSnapshot(
 ): HarnessStateSnapshot {
   const of = (id: HarnessId): HarnessStateEntry => harnessEntry(id, !missing.includes(id))
   return {
-    harnesses: { claude: of('claude'), opencode: of('opencode'), pi: of('pi') },
+    harnesses: {
+      claude: of('claude'),
+      opencode: of('opencode'),
+      pi: of('pi'),
+      antigravity: harnessEntry('antigravity', false)
+    },
     detection: { running: false },
     installs: [],
     updates: { mode: 'ask', available: [], status: { running: false, results: [] } },

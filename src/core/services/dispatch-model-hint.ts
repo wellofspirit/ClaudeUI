@@ -68,6 +68,14 @@ function genericHint(targetEngine: EngineId): { long: string; short: string } {
       short: 'Use "provider/modelId" format (e.g. "openai-codex/gpt-5.6-luna").'
     }
   }
+  // Antigravity is not a dispatch target yet (`DISPATCH_TARGETS`); its picker
+  // value is `"<vendor>/<model>"` (engine-meta.ts), never a Claude alias.
+  if (targetEngine === 'antigravity') {
+    return {
+      long: 'Models use the "vendor/modelId" format (e.g. "google/gemini-4-neon").',
+      short: 'Use "vendor/modelId" format (e.g. "google/gemini-4-neon").'
+    }
+  }
   return {
     long: 'Claude model aliases, e.g. "sonnet", "haiku", "opus".',
     short: 'A Claude alias, e.g. "sonnet", "haiku", "opus".'

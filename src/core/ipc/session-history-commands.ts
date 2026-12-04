@@ -19,6 +19,11 @@ import {
   loadOpencodeSessionHistory
 } from '../services/opencode-session-list'
 import { listPiSessionsGlobal, loadPiSessionHistory } from '../services/pi-session-list'
+import {
+  listAgySessionsGlobal,
+  loadAntigravitySessionHistory
+} from '../services/antigravity-session-list'
+import { assertAgyConversationId } from '../antigravity/agy-ids'
 import { withDispatchTasks } from '../services/dispatch-task-history'
 import { withMediaTasks } from '../services/media-task-history'
 import type { EngineId, LoadSessionHistoryOptions } from '../../shared/types'
@@ -57,7 +62,7 @@ export function sessionHistoryCommands(): Array<Omit<CommandRegistration, 'trans
         return await listAllDirectories()
       }
     },
-    // Multi-engine session listing + history (opencode + pi) for the sidebar.
+    // Multi-engine session listing + history (opencode, pi, Antigravity) for the sidebar.
     {
       channel: 'session:list-opencode',
       capability: 'fs-read',
@@ -95,6 +100,29 @@ export function sessionHistoryCommands(): Array<Omit<CommandRegistration, 'trans
         return withMediaTasks(
           sessionId,
           withDispatchTasks(sessionId, await loadPiSessionHistory(sessionId))
+        )
+      }
+    },
+    {
+      channel: 'session:list-antigravity',
+      capability: 'fs-read',
+      kind: 'query',
+      handler: async () => {
+        // The sidebar's open/focus nudge: answered from the cached listing at once; a stale
+        // one may be refreshed in the background (S6 P-X3: agy is started rarely).
+        return await listAgySessionsGlobal({ interaction: true })
+      }
+    },
+    {
+      channel: 'session:load-antigravity-history',
+      capability: 'fs-read',
+      kind: 'query',
+      handler: async (sessionId: string) => {
+        // The id reaches agy (`session/load`): only a canonical conversation id passes.
+        assertAgyConversationId(sessionId)
+        return withMediaTasks(
+          sessionId,
+          withDispatchTasks(sessionId, await loadAntigravitySessionHistory(sessionId))
         )
       }
     },

@@ -106,6 +106,8 @@ export function ChatPanel(): React.JSX.Element {
   )
   const evicted = useActiveSession((s) => s.evicted)
   const transcriptLoadFailed = useActiveSession((s) => s.transcriptLoadFailed)
+  // Why it failed, when the engine said it for the user (Antigravity's sign-in, its gate).
+  const transcriptLoadError = useActiveSession((s) => s.transcriptLoadError ?? null)
   // A field selector, not the whole session: progress changes four times a second.
   const transcriptLoadProgress = useActiveSession((s) => s.transcriptLoadProgress)
   // The background phase (status line, subagent transcripts): also a field selector.
@@ -302,7 +304,7 @@ export function ChatPanel(): React.JSX.Element {
             transcriptLoadFailed ? (
               <div
                 data-testid="TranscriptLoadFailed"
-                className="h-full flex items-center justify-center"
+                className="h-full flex flex-col items-center justify-center"
               >
                 <div className="flex items-center gap-3 -mt-16 animate-fade-in">
                   <span className="text-[13px] text-text-muted">
@@ -318,6 +320,14 @@ export function ChatPanel(): React.JSX.Element {
                     Retry
                   </button>
                 </div>
+                {transcriptLoadError && (
+                  <p
+                    data-testid="TranscriptLoadFailed.reason"
+                    className="mt-2 max-w-md px-4 text-center text-[12px] text-text-muted break-words"
+                  >
+                    {transcriptLoadError}
+                  </p>
+                )}
               </div>
             ) : (
               <div

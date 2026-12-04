@@ -52,10 +52,15 @@ import {
   fakeHarnessInstall,
   writeHarnessPayload
 } from '../../../test/helpers/fake-harness'
+import { onHostPlatform } from '../../../test/helpers/host-platform'
 
-const ENV_VARS = ['claude', 'opencode', 'pi'].map((id) => harnessEnvVar(id as HarnessId))
+const ENV_VARS = ['claude', 'opencode', 'pi', 'antigravity'].map((id) =>
+  harnessEnvVar(id as HarnessId)
+)
 const TESTED = harnessManifest('opencode').tested
 const PI_TESTED = harnessManifest('pi').tested
+const AGY_TESTED = harnessManifest('antigravity').tested
+const WIN = process.platform === 'win32'
 const UNBUNDLED = ['opencode', 'pi'] as const
 
 let tmp: string
@@ -219,6 +224,71 @@ describe('opencode and pi are not bundled (ADR-082 §8)', () => {
     expect(harnessUnavailableMessage('claude')).toBe(
       'Claude Code was not found in this ClaudeUI build (development: run `bun run ensure-cli` to vendor it)'
     )
+  })
+
+  it.skipIf(WIN)('names the script that installs Antigravity in a development tree', () => {
+    expect(harnessAvailable('antigravity')).toBe(false)
+    expect(harnessUnavailableMessage('antigravity')).toBe(
+      `Antigravity ${AGY_TESTED} is not installed (development: run \`bun run ensure-antigravity\` to install it)`
+    )
+  })
+})
+
+describe('Antigravity', () => {
+  it.skipIf(WIN)(
+    "runs ClaudeUI's copy (the archive's `antigravity`) with agy's self-updater off",
+    () => {
+      const dir = fakeHarnessInstall(store, 'antigravity', AGY_TESTED)
+      const bin = path.join(dir, 'antigravity')
+      expect(resolveHarness('antigravity')).toEqual({
+        id: 'antigravity',
+        path: bin,
+        launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+        dir,
+        source: 'managed',
+        version: AGY_TESTED
+      })
+      expect(harnessLaunch('antigravity')?.env).toEqual({ AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+    }
+  )
+
+  it.skipIf(WIN)('leaves an environment override to its own update policy', () => {
+    const bin = writeHarnessPayload(path.join(tmp, 'custom'), 'antigravity')
+    process.env[harnessEnvVar('antigravity')] = bin
+    expect(resolveHarness('antigravity')).toMatchObject({
+      path: bin,
+      source: 'env',
+      launch: { command: bin, args: [] }
+    })
+    expect(harnessLaunch('antigravity')).not.toHaveProperty('env')
+  })
+
+  it('does not run on Windows at all: no install, override or script makes it resolve', () => {
+    fakeHarnessInstall(store, 'antigravity', AGY_TESTED)
+    process.env[harnessEnvVar('antigravity')] = writeHarnessPayload(
+      path.join(tmp, 'custom'),
+      'antigravity'
+    )
+    const reason = 'Antigravity in ClaudeUI is not available on Windows yet'
+    onHostPlatform('win32', 'x64', () => {
+      invalidateHarness('antigravity')
+      expect(resolveHarness('antigravity')).toEqual({
+        id: 'antigravity',
+        path: null,
+        launch: null,
+        dir: null,
+        source: 'managed',
+        version: null,
+        reason
+      })
+      expect(harnessAvailable('antigravity')).toBe(false)
+      expect(engineInstalled('antigravity')).toBe(false)
+      // No development script: it could not help.
+      expect(harnessUnavailableMessage('antigravity')).toBe(reason)
+      // The other harnesses are unaffected.
+      expect(resolveHarness('pi').reason).toBe(`pi ${PI_TESTED} is not installed`)
+      invalidateHarness()
+    })
   })
 })
 
@@ -453,10 +523,10 @@ describe('caching', () => {
     expect(resolveHarness('opencode')).toMatchObject({ dir, source: 'managed' })
 
     invalidateHarness()
-    expect(changed).toEqual(['opencode', 'claude', 'opencode', 'pi'])
+    expect(changed).toEqual(['opencode', 'claude', 'opencode', 'pi', 'antigravity'])
     off()
     invalidateHarness('pi')
-    expect(changed).toHaveLength(4)
+    expect(changed).toHaveLength(5)
   })
 
   it('does not keep a resolution made before the host wired its app path', () => {

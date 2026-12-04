@@ -1476,3 +1476,94 @@ export function resolvePiCapabilitiesFromModel(
 ): ResolvedCapabilities {
   return resolvePiCapabilities(m)
 }
+
+/**
+ * Antigravity (`agy acp`, ADR-124). A flag is true only when its end-to-end path
+ * works (ADR-030); each of the others turns true with the slice that builds it.
+ *
+ * - `interactiveApprovals`: agy's `session/request_permission` is a ClaudeUI
+ *   card and the answer goes back as agy's allow-once or deny option.
+ * - `queue`, `steer`: a prompt sent while a turn runs is held (ADR-053) and
+ *   forwarded as a second `session/prompt` when one of the agent's own tool
+ *   calls ends; agy folds it into the running turn at its next step.
+ * - `plan` and `autonomyModes`: ClaudeUI's Plan, Ask and Auto-edit are agy's
+ *   `plan`, `default` and `accept-edits` session modes. `full` is agy's own
+ *   auto mode (ADR-125), offered only by a session whose agy lists it, so it is
+ *   absent here and added by the session (`AntigravitySession.capabilities`).
+ * - Effort is the model's `reasoning.effort` (agy's `thought_level`), applied
+ *   live.
+ *
+ * Still false: voice, MCP and hosted tools, background tasks, subagent cards,
+ * fork, typed slash commands and skills, side questions, dispatch, sign-in.
+ */
+export const ANTIGRAVITY_ENGINE_CAPABILITIES: EngineCapabilities = {
+  voice: false,
+  hostedMcp: false,
+  backgroundTasks: false,
+  subagents: false,
+  plan: true,
+  fork: false,
+  forkFromMessage: false,
+  steer: true,
+  queue: true,
+  slashCommands: false,
+  skills: false,
+  sideQuestion: false,
+  interactiveApprovals: true,
+  sandbox: false,
+  proxy: false,
+  autonomyModes: ['plan', 'ask', 'autoEdit'],
+  auth: { canDriveLogin: false, multiAccount: false },
+  crossEngineDispatch: false
+}
+
+/**
+ * `agy`'s reasoning dial: its `thought_level` session option, separate from the model. The
+ * engine-wide set, used while a model's own levels are not known (a cold catalog).
+ */
+export const ANTIGRAVITY_EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh']
+
+/**
+ * Model capabilities for an Antigravity model. `agy` advertises image prompts
+ * (`promptCapabilities.image`) and every model it offers calls tools. The effort
+ * tiers are the model's own `thought_level` values when the model catalog knows
+ * them (`src/core/antigravity/model-discovery.ts`; `[]` for a model with none,
+ * the orchestrators), else the engine-wide set. `contextWindow` is the size
+ * `agy`'s `usage_update` reported for a Gemini model (a live session reports
+ * its own); `maxOutput` is a placeholder (agy reports none).
+ */
+export function antigravityModelCapabilities(levels?: readonly EffortLevel[]): ModelCapabilities {
+  const effort = levels ?? ANTIGRAVITY_EFFORT_LEVELS
+  return {
+    reasoning: effort.length > 0 ? { effort: { levels: [...effort] } } : {},
+    vision: true,
+    toolCalling: true,
+    contextWindow: 1_048_576,
+    maxOutput: 8192,
+    promptCaching: false
+  }
+}
+
+/**
+ * ResolvedCapabilities for an Antigravity session or a pre-spawn seed: `levels` are the model's
+ * thinking levels when known, omitted for the engine-wide set.
+ */
+export function resolveAntigravityCapabilities(
+  levels?: readonly EffortLevel[]
+): ResolvedCapabilities {
+  return resolveCapabilities(ANTIGRAVITY_ENGINE_CAPABILITIES, antigravityModelCapabilities(levels))
+}
+
+/**
+ * Seed ResolvedCapabilities for an Antigravity session from a discovered ModelInfo (renderer
+ * pre-spawn gating, before the session's own report). The catalog states each model's effort
+ * explicitly (`supportsEffort`, `supportedEffortLevels`); a row that states nothing, or no row,
+ * seeds the engine-wide set.
+ */
+export function resolveAntigravityCapabilitiesFromModel(m?: {
+  supportsEffort?: boolean
+  supportedEffortLevels?: readonly EffortLevel[]
+}): ResolvedCapabilities {
+  if (m?.supportsEffort === false) return resolveAntigravityCapabilities([])
+  return resolveAntigravityCapabilities(m?.supportsEffort ? m.supportedEffortLevels : undefined)
+}

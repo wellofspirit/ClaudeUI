@@ -244,6 +244,16 @@ vi.mock('../../core/services/media-jobs', () => ({
     stop: vi.fn(() => false)
   }
 }))
+// Antigravity's history reader: it spawns `agy acp` on demand and subscribes to harness
+// changes; boot only starts it and core stop stops it.
+vi.mock('../../core/antigravity/agy-aux', () => ({
+  agyAuxHost: { start: vi.fn(), stop: vi.fn() }
+}))
+// The boot sweep of a crashed delete's private HOME (Antigravity, ADR-025): a no-op here.
+vi.mock('../../core/antigravity/agy-conversations-cli', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  sweepStaleAgyCleanHomes: vi.fn(async () => {})
+}))
 // ClaudeUI's own updates: a leaf that would reach GitHub once a host seam exists
 // (boot-core wires one for packaged builds only, and this boot is unpackaged, so
 // the real one is inert); mocked like the other network leaves.

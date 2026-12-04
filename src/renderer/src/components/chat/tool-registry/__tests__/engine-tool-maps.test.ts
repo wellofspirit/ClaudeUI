@@ -8,6 +8,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { engineToolMap } from '../engine-tool-maps'
+import { AntigravityEngineToolMap } from '../AntigravityEngineToolMap'
 import { ClaudeEngineToolMap } from '../ClaudeEngineToolMap'
 import { OpencodeEngineToolMap } from '../OpencodeEngineToolMap'
 import { PiEngineToolMap } from '../PiEngineToolMap'
@@ -26,8 +27,12 @@ describe('engineToolMap', () => {
     expect(engineToolMap('pi')).toBe(PiEngineToolMap)
   })
 
+  it('resolves antigravity to AntigravityEngineToolMap', () => {
+    expect(engineToolMap('antigravity')).toBe(AntigravityEngineToolMap)
+  })
+
   it('has a defined tool map for every EngineId', () => {
-    const ids: EngineId[] = ['claude', 'opencode', 'pi']
+    const ids: EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
     for (const id of ids) {
       expect(engineToolMap(id)).toBeTruthy()
     }

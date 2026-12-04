@@ -16,6 +16,8 @@ import {
   accountDisplayName,
   anthropicAuthState,
   chatgptAuthFromRegistry,
+  isDrivableProvider,
+  providerDisplayName,
   signInProviderFor,
   UNKNOWN_PROVIDER_AUTH,
   type ProviderAuthView
@@ -195,5 +197,33 @@ describe('accountDisplayName', () => {
     expect(accountDisplayName(null)).toBe('Account')
     expect(accountDisplayName('')).toBe('Account')
     expect(accountDisplayName('   ')).toBe('Account')
+  })
+})
+
+/**
+ * How a blamed provider is named (ADR-070 §4): the engine namespace is noise to a reader looking
+ * at that engine's session. Antigravity's sessions blame `antigravity:google` (S6 Part D), which
+ * no ClaudeUI flow can sign in: its entry point opens Settings, never a dialog.
+ */
+describe('providerDisplayName', () => {
+  it('names the drivable providers by their dialog headings', () => {
+    expect(providerDisplayName('anthropic')).toBe('Claude')
+    expect(providerDisplayName('chatgpt')).toBe('ChatGPT')
+  })
+
+  it('strips the pi and opencode namespaces', () => {
+    expect(providerDisplayName('pi:anthropic')).toBe('anthropic')
+    expect(providerDisplayName('opencode:openrouter')).toBe('openrouter')
+    expect(providerDisplayName('pi:google')).toBe('google')
+  })
+
+  it('names Antigravity’s own sign-in after the engine, never a bare vendor id', () => {
+    expect(providerDisplayName('antigravity:google')).toBe('Antigravity')
+    expect(providerDisplayName('antigravity:google')).not.toBe(providerDisplayName('pi:google'))
+  })
+
+  it('Antigravity’s sign-in is not drivable from ClaudeUI (agy signs in on its own)', () => {
+    expect(isDrivableProvider('antigravity:google')).toBe(false)
+    expect(signInProviderFor('antigravity', 'google', signedOut)).toBeNull()
   })
 })

@@ -21,6 +21,7 @@ import { cmdShim, writeNative, writePackage, writeText } from './layout'
 const CLAUDE_TESTED = harnessManifest('claude').tested
 const OPENCODE_TESTED = harnessManifest('opencode').tested
 const PI_TESTED = harnessManifest('pi').tested
+const AGY_TESTED = harnessManifest('antigravity').tested
 
 const WIN = process.platform === 'win32'
 const EXE = WIN ? '.exe' : ''
@@ -135,6 +136,47 @@ describe('classification', () => {
       verdict: 'failed',
       reason: '--version exited with code 1'
     })
+  })
+})
+
+describe('Antigravity', () => {
+  // Detection runs it only off Windows (below), so these use the host's own rules there.
+  it.skipIf(WIN).each([
+    [AGY_TESTED, 'tested'],
+    ['1.9.3', 'untested'],
+    ['1.4.0', 'too-old'],
+    ['2.0.0', 'incompatible']
+  ])('labels the agy at ~/.local/bin %s as %s, probed isolated', async (version, verdict) => {
+    const bin = writeNative(path.join(home, '.local', 'bin', 'agy'))
+    const deps = depsFor({ [bin]: `${version}\n` })
+    const [install] = mine(await detectHarness('antigravity', deps))
+    expect(install).toMatchObject({
+      id: 'antigravity',
+      displayPath: bin,
+      realPath: bin,
+      installKind: 'native-installer',
+      launch: { command: bin, args: [] },
+      version,
+      verdict
+    })
+    const [, args, options] = vi.mocked(deps.probeRun!).mock.calls[0]
+    expect(args).toEqual(['--version'])
+    expect(options.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+    expect(options.env?.HOME?.startsWith(tmp)).toBe(true)
+  })
+
+  it('is neither looked for nor run on Windows, where ClaudeUI does not run it', async () => {
+    const dir = path.join(tmp, 'bin')
+    writeNative(path.join(dir, 'agy.exe'))
+    writeNative(path.join(home, '.local', 'bin', 'agy'))
+    const deps = depsFor({}, { platform: 'win32', pathEntries: [dir] })
+    const detection = await detectHarness('antigravity', deps)
+    expect(detection).toEqual({
+      id: 'antigravity',
+      detectedAt: '2026-09-30T00:00:00.000Z',
+      installs: []
+    })
+    expect(deps.probeRun).not.toHaveBeenCalled()
   })
 })
 
@@ -292,21 +334,30 @@ describe('detectHarnesses', () => {
   it('detects every harness, one probe at a time when asked', async () => {
     const claude = writeNative(path.join(tmp, 'bin', `claude${EXE}`))
     const opencode = writeNative(path.join(tmp, 'bin', `opencode${EXE}`))
+    const agy = writeNative(path.join(tmp, 'bin', `agy${EXE}`))
     let active = 0
     let peak = 0
     const probeRun = vi.fn<RunFn>(async (command) => {
       peak = Math.max(peak, ++active)
       await new Promise((r) => setTimeout(r, 5))
       active--
+      if (command === agy) return ok(`${AGY_TESTED}\n`)
       return ok(
         command === claude ? `${CLAUDE_TESTED} (Claude Code)` : `opencode v${OPENCODE_TESTED}`
       )
     })
     const deps = depsFor({}, { probeRun, pathEntries: [path.join(tmp, 'bin')], concurrency: 1 })
     const detections = await detectHarnesses(undefined, deps)
-    expect(detections.map((d) => d.id)).toEqual(['claude', 'opencode', 'pi'])
+    expect(detections.map((d) => d.id)).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     expect(mine(detections[0])[0]).toMatchObject({ realPath: claude, verdict: 'tested' })
     expect(mine(detections[1])[0]).toMatchObject({ realPath: opencode, verdict: 'tested' })
+    if (WIN) {
+      // Not run on Windows (`host-support.ts`).
+      expect(detections[3].installs).toEqual([])
+      expect(probeRun.mock.calls.map(([command]) => command)).not.toContain(agy)
+    } else {
+      expect(mine(detections[3])[0]).toMatchObject({ realPath: agy, verdict: 'tested' })
+    }
     expect(peak).toBe(1)
   })
 })

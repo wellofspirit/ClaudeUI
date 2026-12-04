@@ -28,6 +28,7 @@ function harness(prepareQuit: () => Promise<void> = () => Promise.resolve()): {
       mediaJobs: { stop: rec('mediaJobs.stop') },
       serviceSession: { stop: rec('serviceSession.stop') },
       opencodeServerManager: { dispose: rec('opencodeServerManager.dispose') },
+      agyAux: { stop: rec('agyAux.stop') },
       localVoiceServer: {
         stop: () => {
           calls.push('localVoiceServer.stop')
@@ -53,6 +54,7 @@ describe('createCoreStop', () => {
       'mediaJobs.stop',
       'serviceSession.stop',
       'opencodeServerManager.dispose',
+      'agyAux.stop',
       'localVoiceServer.stop'
     ])
   })

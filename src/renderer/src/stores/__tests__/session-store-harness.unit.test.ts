@@ -51,7 +51,8 @@ async function harnesses(
     harnesses: {
       claude: entry('claude', 'ready'),
       opencode: entry('opencode', states.opencode ?? 'ready'),
-      pi: entry('pi', states.pi ?? 'ready')
+      pi: entry('pi', states.pi ?? 'ready'),
+      antigravity: entry('antigravity', states.antigravity ?? 'unavailable')
     },
     detection: { running: false },
     installs: [],

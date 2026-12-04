@@ -4,6 +4,7 @@
 
 import type { EngineId } from '../../../../../shared/types'
 import type { EngineToolMap } from '../../../../../shared/tool-kinds'
+import { AntigravityEngineToolMap } from './AntigravityEngineToolMap'
 import { ClaudeEngineToolMap } from './ClaudeEngineToolMap'
 import { OpencodeEngineToolMap } from './OpencodeEngineToolMap'
 import { PiEngineToolMap } from './PiEngineToolMap'
@@ -13,7 +14,8 @@ import { PiEngineToolMap } from './PiEngineToolMap'
 const ENGINE_TOOL_MAP = {
   claude: ClaudeEngineToolMap,
   opencode: OpencodeEngineToolMap,
-  pi: PiEngineToolMap
+  pi: PiEngineToolMap,
+  antigravity: AntigravityEngineToolMap
 } satisfies Record<EngineId, EngineToolMap>
 
 export function engineToolMap(engineId: EngineId): EngineToolMap {

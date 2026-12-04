@@ -40,7 +40,8 @@ import { classifyVersion, versionReason } from './version-gate'
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 /** The launcher environment a cached pi launch may carry, besides Electron's. */

@@ -4,7 +4,7 @@ Turns an engine's tool call into a neutral `ToolView` and picks the card that dr
 
 ## What lives here
 
-- `ClaudeEngineToolMap.ts`, `OpencodeEngineToolMap.ts`, `PiEngineToolMap.ts`: per engine, `kindOf` (tool name to kind), `normalize` (kind plus input to `ToolView`), `displayName`; `engine-tool-maps.ts` picks one by engine id.
+- `ClaudeEngineToolMap.ts`, `OpencodeEngineToolMap.ts`, `PiEngineToolMap.ts`, `AntigravityEngineToolMap.ts`: per engine, `kindOf` (tool name to kind), `normalize` (kind plus input to `ToolView`), `displayName`; `engine-tool-maps.ts` picks one by engine id.
 - `claude-tool-specs.ts`: `CLAUDE_TOOL_SPECS`, the card shape (`detail`, `findings` or `note`) of each Claude tool that has no kind of its own.
 - `kinds/`: one body per kind; `kinds/index.ts` holds `TOOL_RENDERERS`. `summary.ts` is the header text, `chips.ts` the header chips, `approval-action.ts` the approval card's tool label.
 - `src/shared/hosted-tools.ts`: `HOSTED_TOOLS`, one row per ClaudeUI-owned tool (Claude server, kind, label), its three spellings, and `hostedToolView` (the `diagram` and `mockup` views). `src/shared/pi-tool-kinds.ts`: `piToolKind`, pi's name to kind, which is `PiEngineToolMap.kindOf` and what the permission ladder reads. `src/shared/session-tools-description.ts` names the session tools.
@@ -39,7 +39,7 @@ Turns an engine's tool call into a neutral `ToolView` and picks the card that dr
 ## Invariants
 
 - `summary.ts` and both switches in `estimate-height.ts` are exhaustive (`satisfies never`): a new kind fails to compile there. `chips.ts` ends in `default:`.
-- pi's `kindOf` is `piToolKind` in `src/shared/pi-tool-kinds.ts`, the function `decideWithSource` in `src/core/pi/permission-engine.ts` reads: a kind that moves is a permission change. `tool-kind-matrix.test.ts` pins the kind and label of every known name on every engine; a diff in its snapshot gets the review a ladder change gets.
+- pi's `kindOf` is `piToolKind` in `src/shared/pi-tool-kinds.ts`, the function `decideWithSource` in `src/core/pi/permission-engine.ts` reads: a kind that moves is a permission change. Antigravity's is `antigravityToolKind` in `src/shared/antigravity-tool-kinds.ts`, rendering only: no permission code imports it (agy's approval hook maps its tools itself, ADR-126). `tool-kind-matrix.test.ts` pins the kind and label of every known name on every engine; a diff in its snapshot gets the review a ladder change gets.
 - `TOOL_RENDERERS` is a `Record<PassiveToolKind, KindRenderer>`: a new passive kind without a body is a type error. The lifted kinds are excluded from `PassiveToolKind`.
 - `hostedMcpKind` is consulted before each engine's `kindOf`, so it wins for a name it recognises.
 - Table lookups by tool name go through `Object.hasOwn` (`claudeToolSpec`, the display-name tables, `HOSTED_TOOLS`): `constructor` is a legal tool name.

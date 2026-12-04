@@ -38,6 +38,16 @@ vi.mock('../../services/media-jobs', () => ({
     stop: vi.fn(() => false)
   }
 }))
+// Antigravity's history reader: it spawns `agy acp` on demand and subscribes to harness
+// changes; boot only starts it and core stop stops it.
+vi.mock('../../antigravity/agy-aux', () => ({
+  agyAuxHost: { start: vi.fn(), stop: vi.fn() }
+}))
+// The boot sweep of a crashed delete's private HOME (Antigravity, ADR-025): a no-op here.
+vi.mock('../../antigravity/agy-conversations-cli', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  sweepStaleAgyCleanHomes: vi.fn(async () => {})
+}))
 vi.mock('../../services/usage-fetcher', () => usageMocks)
 
 vi.mock('../../services/logger', () => ({

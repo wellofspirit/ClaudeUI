@@ -79,7 +79,7 @@ import {
   onHarnessUpdatesChanged,
   updateAllHarnesses
 } from '../harness/install/updater'
-import { harnessInstallable } from '../harness/installable'
+import { harnessInstallable, notInstallableReason } from '../harness/installable'
 import { harnessManifest } from '../harness/manifests'
 import {
   bundledClaudeVersion,
@@ -129,7 +129,8 @@ export const HARNESS_CHANNELS = [
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 // ── State snapshot ────────────────────────────────────────────────────────────
@@ -365,6 +366,8 @@ export interface HarnessCommandDeps {
   activeInstalls?: () => HarnessInstallProgress[]
   latestVersion?: (id: HarnessId) => Promise<string | null>
   availableVersions?: (id: HarnessId) => Promise<string[]>
+  /** Can ClaudeUI install `id` on this host (default: `harnessInstallable`)? */
+  installable?: (id: HarnessId) => boolean
   requestDetection?: (ids: readonly HarnessId[] | undefined, reason: 'user') => Promise<void>
   detectionStatus?: () => HarnessDetectionStatus
   requests?: InstallRequests
@@ -490,6 +493,7 @@ export function harnessCommands(
   const install = deps.install ?? installHarness
   const latest = deps.latestVersion ?? latestVersion
   const available = deps.availableVersions ?? ((id: HarnessId) => availableVersions(id))
+  const installable = deps.installable ?? ((id: HarnessId) => harnessInstallable(id))
   const detect =
     deps.requestDetection ??
     ((ids: readonly HarnessId[] | undefined, reason: 'user') => requestDetection(ids, reason))
@@ -519,6 +523,10 @@ export function harnessCommands(
         const id = harnessIdOf(payload)
         if (id === 'claude') {
           return { status: 'unsupported', id, reason: 'Claude Code has no ClaudeUI-managed copy' }
+        }
+        // Nothing ClaudeUI could install here (Antigravity on Windows): no upstream request.
+        if (!installable(id)) {
+          return { status: 'unsupported', id, reason: notInstallableReason(id, LABELS[id]) }
         }
         const [newest, versions] = await Promise.all([latest(id), available(id)])
         return { status: 'ok', id, latest: newest, available: versions }

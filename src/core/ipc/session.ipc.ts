@@ -29,6 +29,7 @@ import {
 import type { ModelInfo } from '../../shared/types'
 import { logger } from '../services/logger'
 import { onOpencodeSessionListChanged } from '../services/opencode-session-list'
+import { onAgySessionListChanged } from '../services/antigravity-session-list'
 import type { ISession } from '../providers/ISession'
 import { prepareAndCreateSession } from './create-session'
 import { freshClaudeModels, queryClaudeModels } from '../services/claude-model-catalog'
@@ -155,6 +156,8 @@ const SESSION_IPC_CHANNELS = [
   'session:load-opencode-history',
   'session:list-pi',
   'session:load-pi-history',
+  'session:list-antigravity',
+  'session:load-antigravity-history',
   'session:load-history',
   'session:load-status-line',
   'session:load-subagent-history',
@@ -609,6 +612,8 @@ function startProjectsWatcher(): void {
   // opencode's list is refreshed from its server in the background (ADR-097
   // §6, S9): a refresh that changed it re-emits the merged listing at once.
   onOpencodeSessionListChanged(() => void refreshCanonicalDirectories())
+  // So is Antigravity's, from ClaudeUI's auxiliary agy process (S6 Part A).
+  onAgySessionListChanged(() => void refreshCanonicalDirectories())
 
   const projectsDir = path.join(os.homedir(), '.claude', 'projects')
   if (!fs.existsSync(projectsDir)) return

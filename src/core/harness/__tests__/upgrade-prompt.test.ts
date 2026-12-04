@@ -40,7 +40,8 @@ function harnesses(
   return {
     claude: entry('claude', patch.claude),
     opencode: entry('opencode', patch.opencode),
-    pi: entry('pi', patch.pi)
+    pi: entry('pi', patch.pi),
+    antigravity: entry('antigravity', patch.antigravity)
   }
 }
 
@@ -99,6 +100,14 @@ describe('upgradeCandidates', () => {
     const all = harnesses({ opencode: { installable: false } })
     expect(upgradeCandidates(all, { opencode: 4, pi: 1 })).toEqual([{ id: 'pi', sessions: 1 }])
   })
+
+  it('offers Antigravity where ClaudeUI can install it, and not where it cannot (Windows)', () => {
+    expect(upgradeCandidates(harnesses(), { antigravity: 2 })).toEqual([
+      { id: 'antigravity', sessions: 2 }
+    ])
+    const windows = harnesses({ antigravity: { installable: false } })
+    expect(upgradeCandidates(windows, { antigravity: 2 })).toEqual([])
+  })
 })
 
 describe('harnessInstallable', () => {
@@ -114,5 +123,18 @@ describe('harnessInstallable', () => {
     expect(harnessInstallable('opencode', 'freebsd', 'x64')).toBe(false)
     expect(harnessInstallable('pi', 'win32', 'arm64')).toBe(true)
     expect(harnessInstallable('pi', 'darwin', 'x64')).toBe(true)
+  })
+
+  it('is true for Antigravity on macOS and Linux (arm64, x64), never on Windows', () => {
+    for (const platform of ['darwin', 'linux']) {
+      for (const arch of ['arm64', 'x64']) {
+        expect(harnessInstallable('antigravity', platform, arch)).toBe(true)
+      }
+    }
+    // ClaudeUI does not run it on Windows yet, though upstream ships Windows zips.
+    expect(harnessInstallable('antigravity', 'win32', 'x64')).toBe(false)
+    expect(harnessInstallable('antigravity', 'win32', 'arm64')).toBe(false)
+    expect(harnessInstallable('antigravity', 'linux', 'ia32')).toBe(false)
+    expect(harnessInstallable('antigravity', 'freebsd', 'x64')).toBe(false)
   })
 })

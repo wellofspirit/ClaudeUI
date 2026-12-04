@@ -7,11 +7,15 @@
 
 import type { EngineId } from '../../shared/types'
 
-/** Every OTHER engine (ADR-033's same-engine guard, `launchRun`). */
+/**
+ * Every OTHER engine (ADR-033's same-engine guard, `launchRun`), except
+ * Antigravity: it is neither a dispatch target nor a dispatch source yet.
+ */
 export const DISPATCH_TARGETS: Readonly<Record<EngineId, readonly EngineId[]>> = {
   claude: ['opencode', 'pi'],
   opencode: ['claude', 'pi'],
-  pi: ['claude', 'opencode']
+  pi: ['claude', 'opencode'],
+  antigravity: []
 }
 
 /** Whether a session on `from` may dispatch into `to`. */

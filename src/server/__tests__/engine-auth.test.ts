@@ -18,15 +18,25 @@
 import { describe, it, expect, vi } from 'vitest'
 
 const providers = vi.hoisted(() => ({
-  pi: { probe: vi.fn(), __id: 'pi' }
+  pi: { probe: vi.fn(), __id: 'pi' },
+  antigravity: { probe: vi.fn(), __id: 'antigravity' }
 }))
 vi.mock('../../core/auth/PiAuthProvider', () => ({ piAuthProvider: providers.pi }))
+vi.mock('../../core/auth/AntigravityAuthProvider', () => ({
+  antigravityAuthProvider: providers.antigravity
+}))
 
 import { requireServerEngineAuth, DESKTOP_ONLY_SIGN_IN_MESSAGE } from '../engine-auth'
 
 describe('requireServerEngineAuth', () => {
   it('drives pi — the ChatGPT vault is shared and device code was built for this box (GUARD)', () => {
     expect(requireServerEngineAuth('pi')).toBe(providers.pi)
+  })
+
+  it('answers Antigravity’s probe here: agy is asked itself, and holds its own sign-in (S6 Part D)', () => {
+    // The provider has no sign-in methods, so the sign-in channels still answer "does not
+    // support" for it: a remote user signs agy in with `agy` over SSH.
+    expect(requireServerEngineAuth('antigravity')).toBe(providers.antigravity)
   })
 
   it('refuses claude and opencode, and says why THOSE two are desktop-bound', () => {

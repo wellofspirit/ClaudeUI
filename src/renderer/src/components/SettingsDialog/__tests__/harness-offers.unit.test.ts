@@ -22,7 +22,8 @@ import {
 const TESTED: Record<HarnessId, string> = {
   claude: '2.1.280',
   opencode: '1.18.32',
-  pi: '0.87.4'
+  pi: '0.87.4',
+  antigravity: '1.5.22'
 }
 
 function entry(id: HarnessId, patch: Partial<HarnessStateEntry> = {}): HarnessStateEntry {
@@ -64,7 +65,8 @@ function snapshot(
     harnesses: {
       claude: entry('claude', patch.claude),
       opencode: entry('opencode', patch.opencode),
-      pi: entry('pi', patch.pi)
+      pi: entry('pi', patch.pi),
+      antigravity: entry('antigravity', { ...MISSING, installable: false, ...patch.antigravity })
     },
     detection: { running: false },
     installs: [],

@@ -320,6 +320,11 @@ export const API_INVOKES = {
   listDirectories: { channel: 'session:list-directories', arity: 0, mode: 'invoke' },
   listOpencodeSessionsGlobal: { channel: 'session:list-opencode', arity: 0, mode: 'invoke' },
   listPiSessionsGlobal: { channel: 'session:list-pi', arity: 0, mode: 'invoke' },
+  listAntigravitySessionsGlobal: {
+    channel: 'session:list-antigravity',
+    arity: 0,
+    mode: 'invoke'
+  },
   loadBackgroundOutput: { channel: 'session:load-background-output', arity: 3, mode: 'invoke' },
   loadSessionHistory: {
     channel: 'session:load-history',
@@ -330,6 +335,11 @@ export const API_INVOKES = {
   },
   loadOpencodeHistory: { channel: 'session:load-opencode-history', arity: 1, mode: 'invoke' },
   loadPiHistory: { channel: 'session:load-pi-history', arity: 1, mode: 'invoke' },
+  loadAntigravityHistory: {
+    channel: 'session:load-antigravity-history',
+    arity: 1,
+    mode: 'invoke'
+  },
   loadSessionStatusLine: {
     channel: 'session:load-status-line',
     arity: 3,

@@ -20,12 +20,13 @@ import type { EngineId, ModelInfo } from '../../../../shared/types'
 
 const store = (): ReturnType<typeof useSessionStore.getState> => useSessionStore.getState()
 
-const ENGINES: EngineId[] = ['claude', 'opencode', 'pi']
+const ENGINES: EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
 
 const MODEL: Record<EngineId, string> = {
   claude: 'claude-x',
   opencode: 'opencode/plain-free',
-  pi: 'openai-codex/plain'
+  pi: 'openai-codex/plain',
+  antigravity: 'google/plain'
 }
 
 const MODELS = ENGINES.map(
@@ -41,11 +42,17 @@ const MODELS = ENGINES.map(
 
 /**
  * Every engine with both values of the setting, and the mode a run must start
- * in: only Claude with the setting on is kept out of auto.
+ * in: only Claude with the setting on is kept out of auto, and Antigravity,
+ * whose auto mode is agy's own, starts in Ask until a live session reports it
+ * (ADR-125).
  */
 const CASES = ENGINES.flatMap((engineId) => [
-  { engineId, disabled: true, mode: engineId === 'claude' ? 'default' : 'auto' },
-  { engineId, disabled: false, mode: 'auto' }
+  {
+    engineId,
+    disabled: true,
+    mode: engineId === 'claude' || engineId === 'antigravity' ? 'default' : 'auto'
+  },
+  { engineId, disabled: false, mode: engineId === 'antigravity' ? 'default' : 'auto' }
 ])
 
 /**
@@ -213,6 +220,18 @@ describe('switching the engine of a session that has not started', () => {
     expect(store().sessions['rid-switch'].selectedEngineId).toBe(to)
     expect(store().sessions['rid-switch'].permissionMode).toBe('auto')
   })
+
+  // ADR-125: before a session runs, nothing says agy offers its auto mode.
+  it.each(['claude', 'opencode', 'pi'] as const)(
+    '%s to antigravity drops auto, whatever the setting',
+    (from) => {
+      staged('rid-switch', from, 'auto')
+      useSessionStore.setState({ activeSessionId: 'rid-switch' })
+      store().setSelectedEngine('antigravity')
+      expect(store().sessions['rid-switch'].selectedEngineId).toBe('antigravity')
+      expect(store().sessions['rid-switch'].permissionMode).toBe('default')
+    }
+  )
 
   it.each([
     { from: 'claude', to: 'opencode' },

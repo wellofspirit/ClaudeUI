@@ -8,7 +8,15 @@
  *   pi        GitHub's release list for `earendil-works/pi` (the newest 100),
  *             not drafts or prereleases, and only releases that carry this
  *             host's asset and `SHA256SUMS`
+ *   Antigravity  GitHub's release list for `google-antigravity/antigravity-cli`
+ *             (the newest 100; tags are bare versions), not drafts or
+ *             prereleases, and only releases whose API record gives this
+ *             host's asset a SHA-256 digest (the installer's publisher check)
  *   Claude    nothing (Claude Code has no ClaudeUI-managed copy)
+ *
+ * A harness ClaudeUI cannot install on this host (`harnessInstallable`:
+ * Claude Code, Antigravity on Windows) is answered with nothing at once: no
+ * request, no warning.
  *
  * Only stable versions (`x.y.z`) at or above the floor and below the ceiling
  * are listed, newest first. Answers are cached in memory for an hour, and a
@@ -18,14 +26,25 @@
 import type { HarnessId, HarnessManifest } from '../../../shared/harness-types'
 import { logger } from '../../services/logger'
 import { pickNetFetch } from '../../services/net-fetch'
+import { harnessInstallable } from '../installable'
 import { harnessManifest } from '../manifests'
 import { compareVersions } from '../store'
-import { GITHUB_API, NPM_REGISTRY, fetchJson } from './download'
 import {
+  GITHUB_API,
+  GITHUB_API_HEADERS,
+  GITHUB_RATE_LIMIT_REASON,
+  NPM_REGISTRY,
+  fetchJson,
+  isGithubRateLimit
+} from './download'
+import {
+  ANTIGRAVITY_REPO,
   OPENCODE_PLATFORM_PACKAGE,
+  antigravityPlatformKey,
   npmPackageUrl,
   opencodePlatformKey,
-  piPlatformKey
+  piPlatformKey,
+  releaseAssetDigest
 } from './sources'
 
 export const UPSTREAM_TTL_MS = 60 * 60 * 1000
@@ -40,6 +59,8 @@ export interface UpstreamDeps {
   now?: () => number
   platform?: string
   arch?: string
+  /** Can ClaudeUI install `id` here (default: `harnessInstallable` for `platform`/`arch`)? */
+  installable?: (id: HarnessId) => boolean
 }
 
 export interface UpstreamReadOptions {
@@ -78,6 +99,8 @@ export function createUpstream(deps: UpstreamDeps = {}): Upstream {
   const now = deps.now ?? Date.now
   const platform = deps.platform ?? process.platform
   const arch = deps.arch ?? process.arch
+  const installable =
+    deps.installable ?? ((id: HarnessId) => harnessInstallable(id, platform, arch))
 
   const cache = new Map<HarnessId, { at: number; versions: string[] | null }>()
   const inflight = new Map<HarnessId, Promise<string[] | null>>()
@@ -101,23 +124,32 @@ export function createUpstream(deps: UpstreamDeps = {}): Upstream {
       .map(([version]) => version)
   }
 
+  /** A GitHub repository's newest 100 releases, without drafts and prereleases. */
+  async function githubReleases(repo: string): Promise<Array<Record<string, unknown>>> {
+    let releases: unknown
+    try {
+      releases = await fetchJson(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+        fetch: await getFetch(),
+        policy: GITHUB_API,
+        headers: { ...GITHUB_API_HEADERS },
+        maxBytes: MAX_METADATA_BYTES
+      })
+    } catch (err) {
+      if (isGithubRateLimit(err)) throw new Error(GITHUB_RATE_LIMIT_REASON, { cause: err })
+      throw err
+    }
+    if (!Array.isArray(releases)) throw new Error('the GitHub release list is not a list')
+    return (releases as Array<Record<string, unknown> | null>).filter(
+      (r): r is Record<string, unknown> => !!r && r.draft === false && r.prerelease === false
+    )
+  }
+
   async function piVersions(manifest: HarnessManifest): Promise<string[]> {
     const key = piPlatformKey(platform, arch)
     const asset = Object.hasOwn(manifest.platforms, key) ? manifest.platforms[key].asset : null
     if (typeof asset !== 'string') throw new Error(`no pi asset for ${key}`)
-    const releases = await fetchJson(
-      'https://api.github.com/repos/earendil-works/pi/releases?per_page=100',
-      {
-        fetch: await getFetch(),
-        policy: GITHUB_API,
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ClaudeUI' },
-        maxBytes: MAX_METADATA_BYTES
-      }
-    )
-    if (!Array.isArray(releases)) throw new Error('the GitHub release list is not a list')
     const versions: string[] = []
-    for (const r of releases as Array<Record<string, unknown> | null>) {
-      if (!r || r.draft !== false || r.prerelease !== false) continue
+    for (const r of await githubReleases('earendil-works/pi')) {
       const tag = r.tag_name
       if (typeof tag !== 'string' || !tag.startsWith('v')) continue
       const names = Array.isArray(r.assets)
@@ -128,11 +160,29 @@ export function createUpstream(deps: UpstreamDeps = {}): Upstream {
     return versions
   }
 
+  async function antigravityVersions(manifest: HarnessManifest): Promise<string[]> {
+    const key = antigravityPlatformKey(platform, arch)
+    const asset =
+      key && Object.hasOwn(manifest.platforms, key) ? manifest.platforms[key].asset : null
+    if (typeof asset !== 'string') throw new Error(`no Antigravity asset for ${platform}-${arch}`)
+    const versions: string[] = []
+    for (const r of await githubReleases(ANTIGRAVITY_REPO)) {
+      // The tag is the bare version, and it is what the download URL names.
+      const tag = r.tag_name
+      if (typeof tag !== 'string' || !STABLE.test(tag)) continue
+      if (releaseAssetDigest(r, asset)) versions.push(tag)
+    }
+    return versions
+  }
+
   async function load(id: HarnessId): Promise<string[] | null> {
+    // Nothing to offer, so nothing to ask (or to warn about) on this host.
+    if (!installable(id)) return []
     const manifest = manifestOf(id)
     try {
       if (id === 'opencode') return newestFirst(manifest, await opencodeVersions(manifest))
       if (id === 'pi') return newestFirst(manifest, await piVersions(manifest))
+      if (id === 'antigravity') return newestFirst(manifest, await antigravityVersions(manifest))
       return []
     } catch (err) {
       logger.warn(

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * `bun run ensure-{opencode,pi}` / `update-*` (`scripts/ensure-harness.mjs`,
+ * `bun run ensure-{opencode,pi,antigravity}` / `update-*` (`scripts/ensure-harness.mjs`,
  * ADR-082 §8): a thin wrapper over the app's installer. Its own logic is the
  * arguments, the unsupported-host skip, `update-*`'s move-aside, and the exit code;
  * the installer is replaced here, so nothing downloads.
@@ -16,6 +16,7 @@ function harness(overrides: Partial<Deps> = {}) {
   const err: string[] = []
   const deps = {
     tested: vi.fn(() => '1.2.3'),
+    hostRefusal: vi.fn((): string | null => null),
     hostSupported: vi.fn(() => true),
     isValid: vi.fn(() => false),
     exists: vi.fn(() => false),
@@ -111,6 +112,26 @@ describe('ensureHarness', () => {
     })
     expect(await ensureHarness('pi', ['--quiet'], deps)).toBe(1)
     expect(err).toEqual(['[ensure-pi] the reviewed digest did not match'])
+  })
+
+  it('installs Antigravity under its own label', async () => {
+    const { deps, out } = harness()
+    expect(await ensureHarness('antigravity', ['--quiet'], deps)).toBe(0)
+    expect(deps.install).toHaveBeenCalledWith('antigravity', '1.2.3')
+    expect(out).toEqual([
+      '[ensure-antigravity] Antigravity 1.2.3 installed and verified (reviewed) in /store/antigravity/1.2.3'
+    ])
+  })
+
+  it('skips a harness ClaudeUI does not run on this host with that reason, and exit 0', async () => {
+    const reason = 'Antigravity in ClaudeUI is not available on Windows yet'
+    const { deps, out } = harness({
+      hostRefusal: vi.fn(() => reason),
+      hostSupported: vi.fn(() => false)
+    })
+    expect(await ensureHarness('antigravity', [], deps)).toBe(0)
+    expect(deps.install).not.toHaveBeenCalled()
+    expect(out).toEqual([`[ensure-antigravity] skipped: ${reason}`])
   })
 
   it('skips a harness with one line and exit 0 on a host without a reviewed release', async () => {

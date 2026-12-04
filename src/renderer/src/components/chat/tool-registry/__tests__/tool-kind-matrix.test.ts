@@ -16,6 +16,7 @@ import { piToolKind } from '../../../../../../core/pi/permission-engine'
 import { HOSTED_TOOL_NAMES } from '../../../../../../shared/hosted-tools'
 import { SESSION_TOOL_NAMES } from '../../../../../../shared/session-tools-description'
 import { hostedMcpKind } from '../../../../../../shared/tool-kinds'
+import { AntigravityEngineToolMap } from '../AntigravityEngineToolMap'
 import { ClaudeEngineToolMap } from '../ClaudeEngineToolMap'
 import { OpencodeEngineToolMap } from '../OpencodeEngineToolMap'
 import { PiEngineToolMap } from '../PiEngineToolMap'
@@ -124,6 +125,30 @@ const PI_TOOLS = [
   'pause_goal'
 ]
 
+/** agy's own names (`send_message` is listed with pi's). Rendering only: agy's approval hook maps tools itself. */
+const ANTIGRAVITY_TOOLS = [
+  'read_file',
+  'view_file',
+  'write_file',
+  'write_to_file',
+  'edit_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'sed_file',
+  'run_command',
+  'grep_search',
+  'find_by_name',
+  'list_dir',
+  'update_steps',
+  'invoke_subagent',
+  'read_url_content',
+  'search_web',
+  'open_browser_url',
+  'browser_click',
+  'ask_question',
+  'mcp_probe_echo_echo'
+]
+
 const NOT_OURS = [
   'mcp__github__create_issue',
   'mcp__some-server__tool',
@@ -169,6 +194,7 @@ const NAMES = [
   ...CLAUDE_TOOLS,
   ...OPENCODE_TOOLS,
   ...PI_TOOLS,
+  ...ANTIGRAVITY_TOOLS,
   ...NOT_OURS
 ]
 
@@ -313,6 +339,26 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "task_stop": - | unknown | unknown | note | note
       "list_models": - | unknown | unknown | note | note
       "pause_goal": - | unknown | unknown | note | note
+      "read_file": - | unknown | unknown | unknown | unknown
+      "view_file": - | unknown | unknown | unknown | unknown
+      "write_file": - | unknown | unknown | unknown | unknown
+      "write_to_file": - | unknown | unknown | unknown | unknown
+      "edit_file": - | unknown | unknown | unknown | unknown
+      "replace_file_content": - | unknown | unknown | unknown | unknown
+      "multi_replace_file_content": - | unknown | unknown | unknown | unknown
+      "sed_file": - | unknown | unknown | unknown | unknown
+      "run_command": - | unknown | unknown | unknown | unknown
+      "grep_search": - | unknown | unknown | unknown | unknown
+      "find_by_name": - | unknown | unknown | unknown | unknown
+      "list_dir": - | unknown | unknown | unknown | unknown
+      "update_steps": - | unknown | unknown | unknown | unknown
+      "invoke_subagent": - | unknown | unknown | unknown | unknown
+      "read_url_content": - | unknown | unknown | unknown | unknown
+      "search_web": - | unknown | unknown | unknown | unknown
+      "open_browser_url": - | unknown | unknown | unknown | unknown
+      "browser_click": - | unknown | unknown | unknown | unknown
+      "ask_question": - | unknown | unknown | unknown | unknown
+      "mcp_probe_echo_echo": - | unknown | unknown | unknown | unknown
       "mcp__github__create_issue": mcp | mcp | mcp | mcp | mcp
       "mcp__some-server__tool": mcp | mcp | mcp | mcp | mcp
       "mcp__claude-ui__dispatch_agent": mcp | mcp | mcp | mcp | mcp
@@ -479,6 +525,26 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "task_stop": task_stop | task_stop | task_stop
       "list_models": list_models | list_models | Models
       "pause_goal": pause_goal | pause_goal | pause_goal
+      "read_file": read_file | read_file | read_file
+      "view_file": view_file | view_file | view_file
+      "write_file": write_file | write_file | write_file
+      "write_to_file": write_to_file | write_to_file | write_to_file
+      "edit_file": edit_file | edit_file | edit_file
+      "replace_file_content": replace_file_content | replace_file_content | replace_file_content
+      "multi_replace_file_content": multi_replace_file_content | multi_replace_file_content | multi_replace_file_content
+      "sed_file": sed_file | sed_file | sed_file
+      "run_command": run_command | run_command | run_command
+      "grep_search": grep_search | grep_search | grep_search
+      "find_by_name": find_by_name | find_by_name | find_by_name
+      "list_dir": list_dir | list_dir | list_dir
+      "update_steps": update_steps | update_steps | update_steps
+      "invoke_subagent": invoke_subagent | invoke_subagent | invoke_subagent
+      "read_url_content": read_url_content | read_url_content | read_url_content
+      "search_web": search_web | search_web | search_web
+      "open_browser_url": open_browser_url | open_browser_url | open_browser_url
+      "browser_click": browser_click | browser_click | browser_click
+      "ask_question": ask_question | ask_question | ask_question
+      "mcp_probe_echo_echo": mcp_probe_echo_echo | mcp_probe_echo_echo | mcp_probe_echo_echo
       "mcp__github__create_issue": mcp__github__create_issue | mcp__github__create_issue | mcp__github__create_issue
       "mcp__some-server__tool": mcp__some-server__tool | mcp__some-server__tool | mcp__some-server__tool
       "mcp__claude-ui__dispatch_agent": mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent | mcp__claude-ui__dispatch_agent
@@ -515,6 +581,193 @@ describe('tool kinds and labels, every known name on every engine', () => {
       "mcp__claude-ui__constructor": mcp__claude-ui__constructor | mcp__claude-ui__constructor | mcp__claude-ui__constructor
       "mcp__constructor__constructor": mcp__constructor__constructor | mcp__constructor__constructor | mcp__constructor__constructor
       "mcp____proto____render_mermaid": mcp____proto____render_mermaid | mcp____proto____render_mermaid | mcp____proto____render_mermaid"
+    `)
+  })
+})
+
+describe('Antigravity tool kinds and labels, every known name', () => {
+  it('kind | label (rendering only)', () => {
+    expect(
+      table((name) => [
+        AntigravityEngineToolMap.kindOf(name),
+        AntigravityEngineToolMap.displayName(name)
+      ])
+    ).toMatchInlineSnapshot(`
+      ""mcp__claude-ui__render_mermaid": diagram | Diagram
+      "claudeui_render_mermaid": unknown | claudeui_render_mermaid
+      "render_mermaid": unknown | render_mermaid
+      "mcp__claude-ui-mockup__create_mockup": mockup | Mockup
+      "claudeui_create_mockup": unknown | claudeui_create_mockup
+      "create_mockup": unknown | create_mockup
+      "mcp__claude-ui-mockup__show_mockup": mockup | Mockup
+      "claudeui_show_mockup": unknown | claudeui_show_mockup
+      "show_mockup": unknown | show_mockup
+      "mcp__claude-ui-collab__dispatch_agent": task | X-Agent
+      "claudeui_dispatch_agent": unknown | claudeui_dispatch_agent
+      "dispatch_agent": unknown | dispatch_agent
+      "mcp__claude-ui-handback__hand_back": mcp | Hand back
+      "claudeui_hand_back": unknown | claudeui_hand_back
+      "hand_back": unknown | hand_back
+      "mcp__claude-ui-media__generate_image": media | Generate image
+      "claudeui_generate_image": unknown | claudeui_generate_image
+      "generate_image": unknown | generate_image
+      "mcp__claude-ui-media__generate_video": media | Generate video
+      "claudeui_generate_video": unknown | claudeui_generate_video
+      "generate_video": unknown | generate_video
+      "mcp__claude-ui-sessions__session_list": mcp | Session · list
+      "claudeui_session_list": unknown | claudeui_session_list
+      "session_list": unknown | session_list
+      "mcp__claude-ui-sessions__session_get": mcp | Session · get
+      "claudeui_session_get": unknown | claudeui_session_get
+      "session_get": unknown | session_get
+      "mcp__claude-ui-sessions__session_read": mcp | Session · read
+      "claudeui_session_read": unknown | claudeui_session_read
+      "session_read": unknown | session_read
+      "mcp__claude-ui-sessions__session_message": mcp | Session · message
+      "claudeui_session_message": unknown | claudeui_session_message
+      "session_message": unknown | session_message
+      "mcp__claude-ui-sessions__session_start": mcp | Session · start
+      "claudeui_session_start": unknown | claudeui_session_start
+      "session_start": unknown | session_start
+      "mcp__claude-ui-sessions__session_dismiss_proposal": mcp | Session · dismiss proposal
+      "claudeui_session_dismiss_proposal": unknown | claudeui_session_dismiss_proposal
+      "session_dismiss_proposal": unknown | session_dismiss_proposal
+      "mcp__claude-ui-sessions__session_hand_off": mcp | Session · hand off
+      "claudeui_session_hand_off": unknown | claudeui_session_hand_off
+      "session_hand_off": unknown | session_hand_off
+      "mcp__claude-ui-sessions__session_usage": mcp | Session · usage
+      "claudeui_session_usage": unknown | claudeui_session_usage
+      "session_usage": unknown | session_usage
+      "mcp__claude-ui-sessions__session_stop": mcp | Session · stop
+      "claudeui_session_stop": unknown | claudeui_session_stop
+      "session_stop": unknown | session_stop
+      "Bash": unknown | Bash
+      "Edit": unknown | Edit
+      "MultiEdit": unknown | MultiEdit
+      "NotebookEdit": unknown | NotebookEdit
+      "Write": unknown | Write
+      "Read": unknown | Read
+      "Glob": unknown | Glob
+      "Grep": unknown | Grep
+      "WebFetch": unknown | WebFetch
+      "WebSearch": unknown | WebSearch
+      "ExitPlanMode": unknown | ExitPlanMode
+      "AskUserQuestion": unknown | AskUserQuestion
+      "TodoWrite": unknown | TodoWrite
+      "Agent": unknown | Agent
+      "Task": unknown | Task
+      "EnterPlanMode": unknown | EnterPlanMode
+      "TaskCreate": unknown | TaskCreate
+      "TaskUpdate": unknown | TaskUpdate
+      "TaskList": unknown | TaskList
+      "TaskGet": unknown | TaskGet
+      "Skill": unknown | Skill
+      "Monitor": unknown | Monitor
+      "TaskOutput": unknown | TaskOutput
+      "Workflow": unknown | Workflow
+      "Artifact": unknown | Artifact
+      "ListAgents": unknown | ListAgents
+      "SendMessage": unknown | SendMessage
+      "ScheduleWakeup": unknown | ScheduleWakeup
+      "CronCreate": unknown | CronCreate
+      "RemoteTrigger": unknown | RemoteTrigger
+      "EnterWorktree": unknown | EnterWorktree
+      "ShareOnboardingGuide": unknown | ShareOnboardingGuide
+      "DesignSync": unknown | DesignSync
+      "SubagentHandback": unknown | SubagentHandback
+      "ReportFindings": unknown | ReportFindings
+      "ToolSearch": unknown | ToolSearch
+      "TaskStop": unknown | TaskStop
+      "PushNotification": unknown | PushNotification
+      "CronDelete": unknown | CronDelete
+      "CronList": unknown | CronList
+      "ExitWorktree": unknown | ExitWorktree
+      "SendUserFile": unknown | SendUserFile
+      "bash": unknown | bash
+      "shell": unknown | shell
+      "edit": unknown | edit
+      "apply_patch": unknown | apply_patch
+      "patch": unknown | patch
+      "write": unknown | write
+      "read": unknown | read
+      "glob": unknown | glob
+      "grep": unknown | grep
+      "list": unknown | list
+      "webfetch": unknown | webfetch
+      "websearch": unknown | websearch
+      "task": unknown | task
+      "subagent": unknown | subagent
+      "todowrite": unknown | todowrite
+      "question": unknown | question
+      "plan_exit": unknown | plan_exit
+      "execute": unknown | execute
+      "skill": unknown | skill
+      "lsp": unknown | lsp
+      "invalid": unknown | invalid
+      "find": unknown | find
+      "ls": unknown | ls
+      "exit_plan": unknown | exit_plan
+      "agent": unknown | agent
+      "send_message": detail | Message
+      "task_stop": unknown | task_stop
+      "list_models": unknown | list_models
+      "pause_goal": unknown | pause_goal
+      "read_file": fileRead | Read
+      "view_file": fileRead | Read
+      "write_file": fileWrite | Write
+      "write_to_file": fileWrite | Write
+      "edit_file": fileEdit | Edit
+      "replace_file_content": fileEdit | Edit
+      "multi_replace_file_content": fileEdit | Edit
+      "sed_file": fileEdit | Sed
+      "run_command": command | Shell
+      "grep_search": search | Grep
+      "find_by_name": search | Find
+      "list_dir": search | List
+      "update_steps": todo | Steps
+      "invoke_subagent": task | Subagent
+      "read_url_content": web | Fetch
+      "search_web": web | Web search
+      "open_browser_url": web | Browser
+      "browser_click": web | browser_click
+      "ask_question": question | Question
+      "mcp_probe_echo_echo": mcp | mcp_probe_echo_echo
+      "mcp__github__create_issue": mcp | mcp__github__create_issue
+      "mcp__some-server__tool": mcp | mcp__some-server__tool
+      "mcp__claude-ui__dispatch_agent": mcp | mcp__claude-ui__dispatch_agent
+      "mcp__claude-ui-collab__render_mermaid": mcp | mcp__claude-ui-collab__render_mermaid
+      "mcp__claude-ui-collab__session_start": mcp | mcp__claude-ui-collab__session_start
+      "mcp__claude-ui-sessions__dispatch_agent": mcp | mcp__claude-ui-sessions__dispatch_agent
+      "mcp__claude-ui-sessions__session_nope": mcp | mcp__claude-ui-sessions__session_nope
+      "mcp__github__hand_back": mcp | mcp__github__hand_back
+      "mcp__claude-ui-collab__dispatch_agent__x": mcp | mcp__claude-ui-collab__dispatch_agent__x
+      "mcp__claude-ui__render_mermaid__": mcp | mcp__claude-ui__render_mermaid__
+      "mcp____render_mermaid": mcp | mcp____render_mermaid
+      "mcp__claude-ui__": mcp | mcp__claude-ui__
+      "mcp__": mcp | mcp__
+      "mcp_claude-ui_render_mermaid": mcp | mcp_claude-ui_render_mermaid
+      "mcp__claude_ui__render_mermaid": mcp | mcp__claude_ui__render_mermaid
+      "mcp__claude_ui_sessions__session_list": mcp | mcp__claude_ui_sessions__session_list
+      "claudeui_": unknown | claudeui_
+      "claudeui_bash": unknown | claudeui_bash
+      "claudeui_session_nope": unknown | claudeui_session_nope
+      "claudeui_claudeui_render_mermaid": unknown | claudeui_claudeui_render_mermaid
+      "claudeui_mcp__claude-ui__render_mermaid": unknown | claudeui_mcp__claude-ui__render_mermaid
+      "session_nope": unknown | session_nope
+      "session_": unknown | session_
+      "RENDER_MERMAID": unknown | RENDER_MERMAID
+      "render_mermaid ": unknown | render_mermaid 
+      "mystery": unknown | mystery
+      "": unknown | 
+      "constructor": unknown | constructor
+      "toString": unknown | toString
+      "hasOwnProperty": unknown | hasOwnProperty
+      "__proto__": unknown | __proto__
+      "claudeui_constructor": unknown | claudeui_constructor
+      "claudeui___proto__": unknown | claudeui___proto__
+      "mcp__claude-ui__constructor": mcp | mcp__claude-ui__constructor
+      "mcp__constructor__constructor": mcp | mcp__constructor__constructor
+      "mcp____proto____render_mermaid": mcp | mcp____proto____render_mermaid"
     `)
   })
 })

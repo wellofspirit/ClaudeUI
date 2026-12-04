@@ -22,7 +22,7 @@ import type {
   PermissionDenialBlock
 } from '../../../../../shared/types'
 import { useSessionStore, useActiveSession } from '../../../stores/session-store'
-import { hostedMcpKind } from '../../../../../shared/tool-kinds'
+import { hostedMcpKind, withAskDiffs } from '../../../../../shared/tool-kinds'
 import { engineToolMap } from '../tool-registry/engine-tool-maps'
 import { ToolCard } from '../tool-registry/ToolCard'
 import { bashMovedToBackground, latestNotification } from '../task-state'
@@ -101,7 +101,11 @@ export const ToolCallBlock = memo(function ToolCallBlock({
   // hostedMcpKind (mermaid/mockup/mcp) is engine-independent and resolves first.
   const toolMap = engineToolMap(toolEngineId ?? sessionEngineId)
   const kind = hostedMcpKind(block.toolName) ?? toolMap.kindOf(block.toolName)
-  const view = toolMap.normalize(kind, block.toolInput, result, block.toolName)
+  // A pending edit draws from the diffs its ask carried until its result does.
+  const view = withAskDiffs(
+    toolMap.normalize(kind, block.toolInput, result, block.toolName),
+    approval?.fileDiffs
+  )
   const toolDisplayName = toolMap.displayName(block.toolName)
 
   // Start file polling as soon as a background bash tool_use renders, independent of

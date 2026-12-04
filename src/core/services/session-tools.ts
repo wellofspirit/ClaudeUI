@@ -1373,7 +1373,11 @@ export type SessionHandOffInput = {
   effort?: string
 }
 
-const ENGINES: readonly EngineId[] = ENGINE_IDS
+/**
+ * The engines a session tool may start: not Antigravity, whose sessions cannot
+ * run yet (as `session-tool-specs.ts`).
+ */
+const ENGINES: readonly EngineId[] = ENGINE_IDS.filter((id) => id !== 'antigravity')
 
 interface NewSessionPlan {
   engine: EngineId

@@ -43,7 +43,8 @@ const CATALOGS: Record<EngineId, AgentTypeInfo[]> = {
   pi: [
     { type: 'general-purpose', source: 'builtin' },
     { type: 'Plan', source: 'project' }
-  ]
+  ],
+  antigravity: []
 }
 
 function Section({ engine }: { engine: EngineId }): React.JSX.Element {

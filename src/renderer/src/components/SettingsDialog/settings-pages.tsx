@@ -613,10 +613,12 @@ const engineFile = (engine: EngineId): string => `engines/${engine}.json`
 const AGENT_COLOURS_NOTE =
   'One palette for every harness. Auto follows the agent file\u2019s own colour where it has one, else a colour picked from the name.'
 
-const DISPATCH_CALLERS: Record<EngineId, string> = {
+/** Null: not a dispatch target (Antigravity, which has no "Dispatch into" segment yet). */
+const DISPATCH_CALLERS: Record<EngineId, string | null> = {
   claude: 'an opencode or pi',
   opencode: 'a Claude or pi',
-  pi: 'a Claude or opencode'
+  pi: 'a Claude or opencode',
+  antigravity: null
 }
 
 /**
@@ -627,7 +629,8 @@ const DISPATCH_CALLERS: Record<EngineId, string> = {
 const DEFAULT_MODEL_NOTES: Record<EngineId, string> = {
   claude: 'Applies to new Claude sessions.',
   opencode: 'Changes here apply when the opencode server restarts for a working directory.',
-  pi: 'Applies to new pi sessions.'
+  pi: 'Applies to new pi sessions.',
+  antigravity: 'Applies to new Antigravity sessions.'
 }
 
 // ── The 12 pages ─────────────────────────────────────────────────────
@@ -894,8 +897,12 @@ export const PAGES: SettingsPage[] = [
         label: 'Limits',
         engineFrom: 'into',
         dispatchTargets: true,
-        note: (engine) =>
-          `Governs dispatch_agent calls into ${engineMeta(engine).label} from ${DISPATCH_CALLERS[engine]} session. Each target has its own budget.`,
+        note: (engine) => {
+          const callers = DISPATCH_CALLERS[engine]
+          return callers === null
+            ? undefined
+            : `Governs dispatch_agent calls into ${engineMeta(engine).label} from ${callers} session. Each target has its own budget.`
+        },
         byEngine: {
           claude: itemsOf('claude-dispatch', ['claudeDispatchLimits']),
           opencode: itemsOf('opencode-dispatch', ['opencodeDispatchLimits']),

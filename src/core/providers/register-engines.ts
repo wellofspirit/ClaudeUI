@@ -3,6 +3,8 @@
  * Import this once during app bootstrap (e.g. from session-manager.ts).
  * Adding a new engine = add a factory registration here.
  */
+import { AntigravitySession } from '../antigravity/AntigravitySession'
+import { antigravitySpawnPrep } from '../antigravity/antigravity-spawn-prep'
 import { ClaudeSession } from '../services/claude-session'
 import { OpencodeSession } from '../opencode/OpencodeSession'
 import { PiSession } from '../pi/PiSession'
@@ -30,3 +32,9 @@ engineRegistry.register(
 spawnPrepRegistry.register('claude', claudeSpawnPrep)
 spawnPrepRegistry.register('opencode', opencodeSpawnPrep)
 spawnPrepRegistry.register('pi', piSpawnPrep)
+
+engineRegistry.register(
+  'antigravity',
+  (routingId, win, cwd, opts) => new AntigravitySession(routingId, win, cwd, opts)
+)
+spawnPrepRegistry.register('antigravity', antigravitySpawnPrep)

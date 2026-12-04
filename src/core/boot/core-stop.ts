@@ -21,6 +21,8 @@ export interface CoreStopDeps {
   mediaJobs: { stop(): void }
   serviceSession: { stop(): void }
   opencodeServerManager: { dispose(): void }
+  /** Antigravity's history reader (`agy-aux.ts`): refuse new jobs, end its `agy acp` process. */
+  agyAux: { stop(): void }
   localVoiceServer: { stop(): Promise<unknown> }
   /** Reports a `prepareStop` failure; it never rejects. */
   onPrepareError: (err: unknown) => void
@@ -64,6 +66,9 @@ export function createCoreStop(deps: CoreStopDeps): CoreStop {
       // Reap any shared opencode servers (Windows tree-kill) so opencode.exe
       // children don't orphan on quit. Idempotent — safe to run on every invocation.
       deps.opencodeServerManager.dispose()
+      // The auxiliary `agy acp` (list, cold load, probes): stdin EOF, which agy exits on; a
+      // SIGKILL follows after its grace if this process is still alive by then.
+      deps.agyAux.stop()
       // The on-device speech worker (~0.8 GB while loaded). Fire-and-forget:
       // stdin EOF ends it anyway once this process is gone.
       void deps.localVoiceServer.stop()

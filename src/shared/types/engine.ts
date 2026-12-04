@@ -1,4 +1,4 @@
-export const ENGINE_IDS = ['claude', 'opencode', 'pi'] as const
+export const ENGINE_IDS = ['claude', 'opencode', 'pi', 'antigravity'] as const
 
 export type EngineId = (typeof ENGINE_IDS)[number]
 
@@ -35,6 +35,11 @@ export function opencodeModel(vendorId: VendorId, modelId: string): ModelRef {
 /** Construct a pi ModelRef (engine 'pi', vendor = provider id, e.g. 'openai-codex'). */
 export function piModel(vendorId: VendorId, modelId: string): ModelRef {
   return { engineId: 'pi', vendorId, modelId }
+}
+
+/** Construct an Antigravity ModelRef (engine 'antigravity', vendor 'google' or 'anthropic'). */
+export function antigravityModel(vendorId: VendorId, modelId: string): ModelRef {
+  return { engineId: 'antigravity', vendorId, modelId }
 }
 
 // ---------------------------------------------------------------------------

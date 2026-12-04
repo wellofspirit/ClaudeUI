@@ -44,7 +44,12 @@ function snapshot(
   const of = (id: HarnessId): HarnessStateEntry =>
     entry(id, revisions[id] ?? `${id}-r1`, !missing.includes(id))
   return {
-    harnesses: { claude: of('claude'), opencode: of('opencode'), pi: of('pi') },
+    harnesses: {
+      claude: of('claude'),
+      opencode: of('opencode'),
+      pi: of('pi'),
+      antigravity: entry('antigravity', 'antigravity-r1', false)
+    },
     detection: { running: false },
     installs: [],
     updates: { mode: 'ask', available: [], status: { running: false, results: [] } },

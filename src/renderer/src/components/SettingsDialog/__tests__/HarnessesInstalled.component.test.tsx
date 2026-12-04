@@ -116,6 +116,26 @@ function entries(): Record<HarnessId, HarnessStateEntry> {
       },
       managed: [],
       installable: true
+    },
+    antigravity: {
+      id: 'antigravity',
+      manifest: { tested: '1.5.22', floor: '1.5.22', ceiling: '2.0.0' },
+      selection: { source: 'managed', version: 'tested' },
+      // Not installable yet and never detected: nothing runs.
+      resolved: {
+        source: 'managed',
+        version: null,
+        path: null,
+        reason: 'Antigravity 1.5.22 is not installed',
+        available: false
+      },
+      system: {
+        detectedAt: '2026-09-30T00:00:00.000Z',
+        installs: [],
+        choice: { kind: 'fallback', reason: 'No Antigravity found on this computer' }
+      },
+      managed: [],
+      installable: false
     }
   }
 }
@@ -211,7 +231,7 @@ function piWants(version: string): HarnessStateSnapshot {
 }
 
 async function loaded(): Promise<void> {
-  await waitFor(() => expect(screen.getAllByTestId('HarnessRow')).toHaveLength(3))
+  await waitFor(() => expect(screen.getAllByTestId('HarnessRow')).toHaveLength(4))
 }
 
 const progress = (patch: Partial<HarnessInstallProgress>): HarnessInstallProgress => ({
@@ -239,7 +259,8 @@ describe('rows', () => {
     expect(screen.getAllByTestId('HarnessRow').map((el) => el.dataset.id)).toEqual([
       'claude',
       'opencode',
-      'pi'
+      'pi',
+      'antigravity'
     ])
     // Claude Code: Bundled | System, the bundled version locked.
     expect(within(row('claude')).getByTestId('HarnessRow.source')).toHaveAttribute(
@@ -281,6 +302,18 @@ describe('rows', () => {
     expect(line('pi')).toHaveTextContent('0.87.4 is not installed')
     expect(line('pi')).not.toHaveTextContent(/bundled/i)
     expect(within(row('pi')).getByTestId('HarnessRow.install')).toHaveAttribute('data-id', '0.87.4')
+  })
+
+  it('Antigravity, which ClaudeUI cannot install yet, says why it does not run and offers no Install', async () => {
+    renderPage()
+    await loaded()
+    expect(line('antigravity')).toHaveAttribute('data-state', 'unavailable')
+    expect(line('antigravity')).toHaveTextContent('Antigravity 1.5.22 is not installed')
+    expect(within(row('antigravity')).queryByTestId('HarnessRow.install')).toBeNull()
+    expect(within(row('antigravity')).getByTestId('HarnessRow.lockedVersion')).toHaveTextContent(
+      '1.5.22'
+    )
+    expect(sourceOption('antigravity', 'system')).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('disables System when nothing usable was found; its tooltip says why', async () => {

@@ -18,6 +18,7 @@ import {
   clearViewEvicted,
   markViewEvicted,
   setBackgroundLoad,
+  setTranscriptLoadFailed,
   setTranscriptLoadProgress,
   useSessionStore
 } from '../../../../stores/session-store'
@@ -415,6 +416,28 @@ describe('ChatPanel — an evicted active entry (ADR-087 §2)', () => {
     await waitFor(() => expect(screen.queryByTestId('TranscriptLoadFailed')).toBeNull())
     expect(useSessionStore.getState().sessions[ROUTE].messages).toHaveLength(1)
     expect(useSessionStore.getState().sessions[ROUTE].evicted).toBe(false)
+    unmount()
+  })
+
+  it('shows the reason a failed read gave for the user, under Retry, and none otherwise', async () => {
+    markViewEvicted([ROUTE])
+    const { unmount } = await renderChatPanel()
+    await act(async () => {
+      setTranscriptLoadFailed(ROUTE, true)
+    })
+    expect(screen.getByTestId('TranscriptLoadFailed')).toBeInTheDocument()
+    expect(screen.queryByTestId('TranscriptLoadFailed.reason')).toBeNull()
+    await act(async () => {
+      setTranscriptLoadFailed(
+        ROUTE,
+        true,
+        'Antigravity needs you to sign in to read this conversation'
+      )
+    })
+    expect(screen.getByTestId('TranscriptLoadFailed.reason').textContent).toBe(
+      'Antigravity needs you to sign in to read this conversation'
+    )
+    expect(screen.getByTestId('TranscriptLoadFailed.retry')).toBeInTheDocument()
     unmount()
   })
 
