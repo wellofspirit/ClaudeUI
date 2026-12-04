@@ -435,6 +435,24 @@ describe('sanctioned local writes', () => {
     expect(store().sessions['r1'].messages[0].content[0]).toMatchObject({ text: 'live' })
   })
 
+  it('seedColdSession never lets an EMPTY read wipe a held transcript', () => {
+    // Reopen a past session, send at once: the turn folds in, then the history
+    // read resolves late and empty (failed or raced). The turn must stay.
+    seed.created('r1', { cwd: '/p' })
+    seed.message('r1', makeAssistantMessage('live'))
+    const applied = seedColdSession('r1', { messages: [], todos: [], activeTasks: {} })
+    expect(applied).toBe(false)
+    expect(store().sessions['r1'].messages).toHaveLength(1)
+    expect(store().sessions['r1'].messages[0].content[0]).toMatchObject({ text: 'live' })
+    expect(getReplicaState().sessions['r1'].seeded).toBe(true)
+  })
+
+  it('seedColdSession applies an empty read to an empty entry', () => {
+    patchLocalSession('r1', { cwd: '/p' }, { create: true })
+    expect(seedColdSession('r1', { messages: [] })).toBe(true)
+    expect(getReplicaState().sessions['r1'].seeded).toBe(true)
+  })
+
   it('seedWatchedSession REPLACES, where the cold seed would have frozen it', () => {
     seed.created('r1', { cwd: '/p' })
     seed.message('r1', makeAssistantMessage('live'))

@@ -508,7 +508,8 @@ function resolveActiveSessionId(
  * Idempotent by id, with the same guard `SyncCore.seedSession` uses: a seed that
  * arrives after live events have already streamed in records that it happened and
  * leaves the content alone. Without that, a slow `loadSessionHistory` resolving
- * mid-turn would blow away the turn.
+ * mid-turn would blow away the turn — and so would an EMPTY read, which is why the
+ * guard looks only at what the entry holds, never at the seed.
  *
  * Returns whether the seed was APPLIED. `false` is the no-clobber refusal: the
  * entry keeps what it holds, which is a tail, not the conversation — a caller that
@@ -519,7 +520,10 @@ export function seedColdSession(
   seed: Partial<CanonicalSessionState> & { cwd?: string }
 ): boolean {
   const existing = canonical.sessions[routingId]
-  if (existing && existing.messages.length > 0 && (seed.messages?.length ?? 0) > 0) {
+  // Whatever the seed carries: an EMPTY read (failed or raced) over a held turn
+  // would otherwise replace it with `[]`, and its derived fields (todos, sentFiles,
+  // activeTasks) would wipe theirs too.
+  if (existing && existing.messages.length > 0) {
     commit({
       ...canonical,
       sessions: { ...canonical.sessions, [routingId]: { ...existing, seeded: true } }
