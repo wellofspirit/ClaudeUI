@@ -229,11 +229,11 @@ export function AntigravityHookView({ hooksFile }: AntigravityHookViewProps): Re
         label="Approval hook"
         description={
           <>
-            ClaudeUI adds an inert entry to{' '}
+            ClaudeUI adds entries to{' '}
             <code data-testid={`${ROOT}.hookFile`} className="font-mono text-[11.5px] break-all">
               {hooksFile === undefined ? '…' : file}
             </code>
-            ; outside ClaudeUI it does nothing.
+            ; outside ClaudeUI they do nothing.
           </>
         }
       />

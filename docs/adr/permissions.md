@@ -296,10 +296,9 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   ClaudeUI path: it executes the hook named by an environment variable ClaudeUI sets on each `agy acp` it spawns, and
   without that variable it answers `allow`, so the user's own `agy` runs behave as if no hook existed. The hook asks
   the owning session over loopback, with a per-session token (pi's bridge pattern), and prints the session's verdict.
-  The entry's key is versioned, `claudeui-v<N>`, where N changes only when the entry's command does. A ClaudeUI build
-  installs and verifies only its own key and leaves other `claudeui*` keys alone, so an installed build and a
-  development build do not trip each other: two entries both ask the session's gate (or answer `allow` without its
-  environment), and `agy`'s most-severe-wins merge leaves the verdict unchanged. ClaudeUI never removes the entry
+  The decision entry has a versioned key (`claudeui-v<N>`) and switch variable. ClaudeUI leaves other builds' keys
+  alone, sets only its own switch and unsets inherited switches at spawn. Exactly one entry asks the session's gate;
+  two requests for a hosted call would trip it as a duplicate. ClaudeUI never removes the entry
   (owner, 2026-12-04): it is inert outside ClaudeUI, and a removal would not hold, since the next listing writes it
   again. The Settings page names the file and says the entry is inert.
 - **When the entry is written.** Before the first `agy` process ClaudeUI starts, including the background processes
@@ -311,8 +310,8 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   mode decides (an allow rule too: skipping `agy`'s monitors would need ADR-085's strict coverage checks). The other
   modes run the ladder's verdict: `allow` as `auto_approve`, `ask` as `force_ask`, `deny` as `deny` with its reason.
   `ask` and `plan` run `agy`'s `default` and `plan` modes. `autoEdit` also runs `agy`'s `default` mode, and the gate
-  supplies the accept-edits verdicts: `agy` ignores `force_ask` on the root's `write_file`/`edit_file` in its own
-  `accept-edits` and `auto` modes, so its accept-edits mode would turn every edit ask into a refusal. Plan mode wins
+  supplies the accept-edits verdicts. This mapping stays unchanged even though its original reason (ignored edit
+  asks in `accept-edits`) no longer applies on 1.5.25. Plan mode wins
   (ADR-085), and its refusals tell the model the user leaves plan mode from the picker. The gate decides by the
   stricter of the mode the user chose and the mode the picker shows, never by one `agy` reports, so the picker never
   claims more than the gate enforces; auto semantics need both the user's `full` and `agy` reporting `auto`. While a
@@ -323,9 +322,11 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   when it is answered; a change refuses the call. A request for a call the gate never saw is refused and trips the
   session. `agy` offers only allow-once and deny; "allow for this session" and "always allow" are ClaudeUI's
   (session allows kept on the session object, the shared rule store).
-- **Fail closed.** `agy` fails the call when the hook exits non-zero, times out or prints something unparsable.
-  Two outputs are not closed and ClaudeUI's hook never prints them: empty output defers to `agy`, and `{}` (no
-  decision) denies with no reason. Any failure to reach the gate prints a deny.
+- **Fail closed (updated 2026-12-05 for 1.5.25).** `agy` now runs the call on hook errors; an empty answer still
+  defers, and `{}` denies without a reason. ClaudeUI's wrapper instead drains stdin and exits zero with an explicit
+  decision. The script writes one serialized decision and a completion marker separated by a raw newline (impossible
+  inside serialized JSON). The wrapper strips the marker; incomplete, missing or unknown answers become an explicit
+  denial. The script answers within 15 s of its process start under normal scheduling, well before the entry's 60 s timeout.
 - **A runtime tripwire.** `agy` re-reads `hooks.json` on every call and runs no hook at all when the file does not
   load, and one malformed but valid-JSON entry anywhere in it (a `timeout` written `30.0`, a `type` other than
   `command`, an event given as an object) is enough. So the file is checked against `agy`'s hook schema, not merely
@@ -333,16 +334,20 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   file is covered). The gate records each call it decides; a tool call `agy` reports over ACP that the gate never
   saw, a call it answered `force_ask` that runs without asking, or one it answered `deny` that completes, trips the
   session. A trip kills `agy`'s process group and every descendant (on Linux also every process in its session),
-  withdraws the cards, and leaves the session unsafe until it is reopened.
+  withdraws the cards, and leaves the session unsafe until it is reopened. A `failed` call during the user's stop
+  is excused, as is `agy`'s plain-string `tool call denied by pre-tool hook:` from an earlier hook on an explicitly allowlisted built-in. Unknown tools and MCP servers do not get that exception:
+  their text cannot prove a call did not run. Even a genuine hook-unavailable denial on an unseen MCP call trips. Hook execution and JSON errors no longer stop calls.
 - **Several hooks.** `agy` merges every PreToolUse answer most-severe-first (deny, then `force_ask`, then
   `auto_approve`, then `allow`), so another hook (the user's, a plugin's, or a repository's `.agents/hooks.json`)
   can tighten ClaudeUI's verdict but never loosen it.
-- **Tools `agy` cannot ask about.** `force_ask` is an allowlist of probed cases: the root's `read_file`,
-  `run_command` and MCP tools in every mode; the root's `write_file`/`edit_file` in `agy`'s `default` and `plan`; a
-  child's `run_command` and `read_file`. `agy` silently ignores it elsewhere (`invoke_subagent`, `send_message`,
-  `update_steps`, `search_web`, a child's edits) but honours `deny`, so every other ask is a refusal that names the
-  rule or reason. Consequences: a subagent cannot edit in the asking modes; in `full`, an ask rule on edits or an
-  edit to an agent-control path refuses the edit; web and browser tools are refused wherever ClaudeUI would ask.
+- **Tools `agy` can ask about.** Root `read_file`, `write_file`, `edit_file`, `run_command` and MCP calls can raise a
+  card in every mode. A child can ask for the same tools in `default`, `accept-edits` and `auto`; in `plan` or an
+  unknown mode only its reads and commands can ask. In `default`, a child edit raises a request natively too, so
+  honouring the hook there is inferred; `auto_approve` suppresses that native ask. A subagent can edit with approval
+  in asking modes; in `full`, an ask rule on edits or an agent-control edit raises a card instead of a refusal.
+  Every ask outside this table (including web and browser tools) is refused with its reason. Live sessions and
+  dispatch targets refuse an unreadable or below-floor `initialize.agentInfo.version` before opening a conversation;
+  deny-all auxiliary reads are not subject to that runtime check.
 - **Refused outright.** `schedule`, `run_workflow`, `run_workflow_agents` and `swarm`, whose work can run later or
   elsewhere, outside the gate; and `send_message` to a conversation outside the session's tree (`agy` does not
   confine recipients). The tree is the root plus the children `agy` has reported over ACP.
@@ -359,8 +364,14 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
 - **Hook runtime.** The desktop runs the hook with Electron as Node (`ELECTRON_RUN_AS_NODE` set on the hook's own
   exec only); the headless server needs a Node 22.19 or later (its own binary under Node, else one on `PATH`), or
   the session does not start.
-- **Accepted residuals.** A child's calls that do not ask are invisible to the tripwire (`agy` forwards only asked
-  child steps), so the file watch and the per-prompt check are what catch a broken `hooks.json` mid-turn. The gate's
+- **Accepted residuals.** If `agy` kills the wrapper at 60 s or cannot spawn it (for example, the process limit is
+  exhausted, which an agent can provoke), the call can run. A root call unseen by the gate trips, subject to the
+  other-hook-denial and user-stop exceptions above. A tool the gate denied that runs and then reports `failed`
+  (for example an MCP error or a failed edit) does not trip; a command that ran reports `completed` even on nonzero
+  exit and does trip. A child's ignored `force_ask` can trip through its post-tool record after execution; an unseen
+  or deny-decided child call that runs without asking stays invisible. The file watch detects a broken `hooks.json`
+  mid-turn; the per-prompt check catches it before the next prompt. In `default`, top-level workspace `.env`,
+  `.git/…` and `.vscode/…` reads can raise a native card even after `auto_approve`: an extra card, not a bypass. The gate's
   token is in the agent's environment, so a forged request can plant a record for a future call id. `agy`'s auto
   mode can rerun a command outside its sandbox (upstream #1964). On macOS, a background job a command deliberately
   detached and its shell re-parented to `launchd` survives a trip, because macOS exposes no session id to find it by. A server removed in ClaudeUI comes back when an

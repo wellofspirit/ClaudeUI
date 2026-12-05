@@ -290,21 +290,16 @@ const UNKNOWN_KIND_TOOLS: ReadonlySet<string> = new Set([
 ])
 
 /**
- * The tools agy was probed to honour force_ask on (H4), by agy's own session mode: every other ask
- * is refused instead. agy ignores force_ask on the root's `write_file` and `edit_file` in its
- * edit-accepting modes (captures 96 auto, 98 accept-edits: no request, the files were written) and
- * honours it there in `default` and `plan` (captures 53, 99). A child's `run_command` and
- * `read_file` raise the request in `default` and `auto` (captures 50, 71, 90, 97); its `write_file`
- * and `edit_file` never do (capture 91). accept-edits is probed for edits only; its other rows are
- * those of the modes on either side of it.
+ * H4, agy 1.5.25 (captures 208–213): root and child edits now raise a card even in auto and
+ * accept-edits. In default a child edit raises a request natively too: honouring the hook there
+ * is inferred. Child edits and MCP in plan remain unprobed, so refuse those asks.
  */
-const ROOT_FORCE_ASK_ASKING: ReadonlySet<string> = new Set([
+const ROOT_FORCE_ASK: ReadonlySet<string> = new Set([
   'read_file',
   'write_file',
   'edit_file',
   'run_command'
 ])
-const ROOT_FORCE_ASK_EDIT_ACCEPTING: ReadonlySet<string> = new Set(['read_file', 'run_command'])
 const CHILD_FORCE_ASK: ReadonlySet<string> = new Set(['run_command', 'read_file'])
 
 const MCP_PREFIX = 'mcp_'
@@ -336,32 +331,22 @@ export function isKnownAgyTool(name: string): boolean {
   )
 }
 
-/** Does agy honour `force_ask` on the root's edits in this mode (`default`, `plan`)? */
-export function agyModeHonoursEditAsks(agyMode: string | null | undefined): boolean {
-  return agyMode === 'default' || agyMode === 'plan'
+/** The smaller row (plan or unknown) honours fewer child asks during a mode switch. */
+export function agyAskRank(mode: string | null | undefined): number {
+  return mode === 'default' || mode === 'auto' || mode === 'accept-edits' ? 1 : 0
 }
 
 /**
  * Does agy, in its session mode `agyMode`, honour `force_ask` on this tool (probed, H4)? A child's
- * call is `conversationId !== rootConversationId`. A mode the table does not know gets the edit-
- * accepting row (the smaller one).
+ * call is `conversationId !== rootConversationId`. A mode the table does not know gets plan's row.
  */
 export function agyForceAskHonoured(
   name: string,
   child: boolean,
   agyMode: string | null | undefined
 ): boolean {
-  if (child)
-    return (
-      CHILD_FORCE_ASK.has(name) ||
-      (name.startsWith(MCP_PREFIX) &&
-        (agyMode === 'default' || agyMode === 'accept-edits' || agyMode === 'auto'))
-    )
-  const asking = agyModeHonoursEditAsks(agyMode)
-  return (
-    (asking ? ROOT_FORCE_ASK_ASKING : ROOT_FORCE_ASK_EDIT_ACCEPTING).has(name) ||
-    name.startsWith(MCP_PREFIX)
-  )
+  if (child && agyAskRank(agyMode) === 0) return CHILD_FORCE_ASK.has(name)
+  return ROOT_FORCE_ASK.has(name) || name.startsWith(MCP_PREFIX)
 }
 
 // ---------------------------------------------------------------------------

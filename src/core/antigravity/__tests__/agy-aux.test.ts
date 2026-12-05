@@ -150,7 +150,7 @@ const MANAGED: HarnessLaunch = {
 const INIT = {
   protocolVersion: 1,
   agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, load: {} } },
-  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.22' },
+  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.25' },
   authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }]
 }
 
@@ -419,7 +419,7 @@ function makeHost(
   const gates: FakeAuxGate[] = []
   const dir = { value: path.join(base, 'gem-default') }
   const host = new AgyAuxHost({
-    locate: () => ({ launch: MANAGED, version: '1.5.22' }),
+    locate: () => ({ launch: MANAGED, version: '1.5.25' }),
     connect: async (launch, opts) => {
       const p = spawnFake(launch, opts, { exitOnEof, diesOnKill })
       spawned.push(p)
@@ -524,7 +524,7 @@ function makeLive(
       ready: false,
       close: async () => {}
     }),
-    locate: () => ({ launch: MANAGED, version: '1.5.22' }),
+    locate: () => ({ launch: MANAGED, version: '1.5.25' }),
     connect,
     createGate
   })
@@ -745,7 +745,7 @@ describe('AgyAuxHost — lifecycle', () => {
 })
 
 describe('AgyAuxHost — the deny-all gate (ADR-126; Q7 "Aux gate")', () => {
-  it('installs the entry, hands agy the four CLAUDEUI_AGY_* keys, and answers every hook call deny', async () => {
+  it('installs the entry, hands agy its gate environment, and answers every hook call deny', async () => {
     const tree = gateTree()
     const made: AgyGate[] = []
     const { host, spawned } = makeHost({
@@ -1736,7 +1736,7 @@ describe('Fix round — risky paths the review found untested', () => {
 
   it('a changed launch between jobs ends the old process and spawns the new launch', async () => {
     let launch: HarnessLaunch = MANAGED
-    const { host, spawned } = makeHost({ locate: () => ({ launch, version: '1.5.22' }) })
+    const { host, spawned } = makeHost({ locate: () => ({ launch, version: '1.5.25' }) })
     await host.run(list, LIST)
     launch = { command: '/usr/local/bin/agy', args: [] }
     await host.run(list, LIST)

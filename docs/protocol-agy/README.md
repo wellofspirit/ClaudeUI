@@ -1,14 +1,15 @@
 # Antigravity (agy) ACP protocol
 
-ClaudeUI drives the **unmodified** Antigravity CLI through `agy acp`. This is the contract seen
-on **1.5.22**, not a promise made by every ACP agent. The engine-neutral transport lives in
+ClaudeUI drives the **unmodified** Antigravity CLI through `agy acp`. These observations began on
+**1.5.22**; hooks, edit approvals, steering and deletion were rechecked on **1.5.25**. They are not
+promises made by every ACP agent. The engine-neutral transport lives in
 `src/core/acp/`; `src/core/antigravity/` owns the agy-specific settings, hooks and session policy.
 [ADR-124](../adr/harness-installs.md#antigravity-runs-as-the-unmodified-agy-acp-claudeui-never-touches-its-credentials-adr-124)
 sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use it as a model proxy.
 
 ## Pin and platforms
 
-- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.22**;
+- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.25**;
   the floor is the pin and the exclusive ceiling is **2.0.0**.
 - The managed assets are the macOS and Linux (glibc) tarballs for arm64 and x64. Windows is
   disabled, including system installs and executable overrides.
@@ -50,8 +51,10 @@ owns its permission gate, hosted tools, conversation claim and process lifetime.
 
 1. `initialize` exchanges protocol version **1**, agent/client info and capabilities. ClaudeUI
    does not offer client-side filesystem or terminal tools. A version mismatch stops startup.
-   agy advertises images and embedded context, not audio; list, load, resume and close, not
-   fork or delete. The handshake alone works signed out: it is **not** a sign-in check.
+   agy advertises images and embedded context, not audio; list, load, resume, close and now fork, but not delete.
+   ClaudeUI does not use `session/fork` or 1.5.25's `autoReview` metadata. Live sessions and dispatch targets
+   require a readable `agentInfo.version` at or above the manifest floor; deny-all auxiliary reads do not.
+   The handshake alone works signed out: it is **not** a sign-in check.
 2. `session/new` takes `cwd` and `mcpServers`, returning a UUID `sessionId`, `models`, `modes`
    and `configOptions`. Initial backend startup took about 1.3–1.5 s in probes, much longer
    than `initialize`. The answer can name the account tier in `_meta.antigravity.tier`.
@@ -130,7 +133,8 @@ work. The steer took effect after the tool. A written prompt cannot be retracted
 
 A pending permission or question is different: the **new** request can fail immediately with
 `-32603` and a message saying the running prompt is waiting for a permission or question answer.
-The original prompt stays open. The runner holds the steer and retries at a later boundary; it
+The original prompt stays open (1.5.25: unchanged refusal text and code).
+The runner holds the steer and retries at a later boundary; it
 does not count the refusal as acceptance or as a finished turn. Other internal errors are not
 blanket-retried as busy.
 
@@ -168,7 +172,8 @@ isolation was probed on macOS, **not Linux**.
 - A dry run names the main conversation and subagents it would delete. ClaudeUI admits full,
   lowercase ids, not CLI prefixes, locks the conversations and quiesces its holders before the
   real run. `clean` itself is **not** an in-use check.
-- `clean --yes <id>` removed the matched databases but left the brains intact. An exit code
+- `clean --yes <id>` removed the matched databases but left the brains intact. On 1.5.25 the dry-run, delete
+  and not-found output and the root/child disk layout were unchanged. An exit code
   of zero alone doesn't establish deletion. The host checks the database is gone before
   removing its brain without following links. For child brains the preview and actual table
   must agree on the exact set. For an unlisted, previously opened ghost, absence of the database
@@ -203,9 +208,10 @@ The running hook asks its session's gate for the shared ladder's verdict over lo
   calls to agy. For a uniquely attributed ClaudeUI-passed or hosted MCP call, explicit allow
   rules and session grants can authorize the call: agy otherwise asks natively even in auto.
   For a card, the gate evaluates the actual request again and rechecks path facts on answer.
-- A hook failure (nonzero exit, timeout, invalid output) failed the call. Two valid-looking
-  responses are **not interchangeable**: empty stdout defers; `{}` denies with no reason.
-  ClaudeUI sends an explicit denial if it cannot obtain a verdict.
+- From 1.5.25 a hook error (nonzero exit, timeout, missing runtime, invalid JSON or unknown decision) **fails open**.
+  Empty stdout defers; `{}` denies with no reason. ClaudeUI drains stdin and returns an explicit decision with exit
+  zero, denying unless the script returned a recognized decision with its completion marker. The script's deadline
+  is 15 s from process start. If agy cannot spawn the wrapper or kills it at its 60 s timeout, the call can run.
 - The file itself can fail open in agy. Valid JSON isn't enough: one malformed sibling can
   prevent **all** hooks in that file from loading. For example, `timeout` must be an integer
   literal; a handler of the wrong type or a tool event of the wrong shape can invalidate it.
@@ -221,17 +227,18 @@ This is the **gate's allowlist** by agy's effective mode. Outside it an **ask be
 with the reason: returning `force_ask` for a tool that ignores it would grant the call silently.
 The table describes policy, not a claim that every tool/mode combination was reached in a probe.
 
-| Caller and tool                                            | Modes in which the gate can return `force_ask`                   |
-| ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| Root: `read_file`, `run_command`, `mcp_*`                  | All four                                                         |
-| Root: `write_file`, `edit_file`                            | `default`, `plan` only                                           |
-| Child: `read_file`, `run_command`                          | All four                                                         |
-| Child: `mcp_*`                                             | `default`, `accept-edits`, `auto`; excluded in `plan` (unprobed) |
-| Anything else, including child edits and web/browser tools | None                                                             |
+| Caller and tool                            | Modes in which the gate can return `force_ask`                   |
+| ------------------------------------------ | ---------------------------------------------------------------- |
+| Root: `read_file`, `run_command`, `mcp_*`  | All four                                                         |
+| Root: `write_file`, `edit_file`            | All four                                                         |
+| Child: `read_file`, `run_command`          | All four                                                         |
+| Child: `write_file`, `edit_file`, `mcp_*`  | `default`, `accept-edits`, `auto`; excluded in `plan` (unprobed) |
+| Anything else, including web/browser tools | None                                                             |
 
-Children cannot edit when the edit would require a human. Accept Edits can still grant an
-ordinary in-workspace edit directly. Web tools are refused where the policy would ask, **not**
-implicitly approved. In auto, an explicit ask rule on a root edit also means refusal. The calling
+In `accept-edits` and `auto`, root and child edit requests carry `autoReview.trigger.type = force_ask_hook`.
+In `default`, a child edit asks natively too, so honouring the hook there is inferred. Accept Edits still grants
+ordinary workspace edits directly. A default-mode root read of the workspace's top-level `.env`, `.git/…` or
+`.vscode/…` can ask natively even after `auto_approve`. Web tools are refused where policy would ask. The calling
 conversation's own artifact directory is writable in every mode, plan included; the path and rule
 checks still apply.
 
@@ -242,8 +249,9 @@ unseen after a grace period, a broken `hooks.json` trips it; a sound file earns 
 not an indefinite wait. A `force_ask` call that ran unasked or a `deny` that completed also trips
 the session. On a trip ClaudeUI withdraws cards, kills the tree and refuses prompts until reopened.
 
-A `failed` frame is excused if its output identifies an earlier hook that stopped the call, or
-if the user's stop is pending. A third exception covers calls **queued but never started**:
+A `failed` frame is excused if an explicitly allowlisted built-in returns agy's plain-string `tool call denied by pre-tool hook:`
+from an earlier denial, or if the user's stop is pending. A command's own output arrives inside an object; an MCP
+server's text is verbatim. JSON hook errors now appear only in agy's log, not as terminal failures. A third exception covers calls **queued but never started**:
 after a non-allow card answer agy may cancel other calls in that prompt. For a
 previously unseen id in that prompt, a first `tool_call` already `failed` with neither output
 nor content is not evidence of a missed hook. This exception does **not** excuse a later

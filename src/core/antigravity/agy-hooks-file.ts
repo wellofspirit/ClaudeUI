@@ -13,8 +13,8 @@
  *   every call and runs NO hook when it does not parse, so this is checked before every spawn and
  *   prompt and on every change of the file (H5).
  * - Never removed (owner ruling, 2026-12-04): without ClaudeUI's environment the permission entry
- *   answers `allow` and the recorder prints nothing, so both are inert outside ClaudeUI. Settings › Antigravity
- *   says so, with the file's path.
+ *   answers `allow` and the recorder prints nothing. The decision entry also defers under a build
+ *   using a different switch. Settings › Antigravity explains this and names the file.
  */
 import {
   closeSync,

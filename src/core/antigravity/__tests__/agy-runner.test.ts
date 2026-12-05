@@ -77,7 +77,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
       ...overrides
     },
     {
-      locate: () => ({ launch: { command: 'scripted', args: [] }, version: '1.5.22' }),
+      locate: () => ({ launch: { command: 'scripted', args: [] }, version: '1.5.25' }),
       connect: link,
       createGate
     }
@@ -96,9 +96,13 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
   function reply(frame: { id?: unknown }, result: unknown) {
     agent.send({ jsonrpc: '2.0', id: frame.id, result })
   }
-  async function start(resume = false) {
+  async function start(resume = false, version = '1.5.25') {
     const starting = runner.start(resume ? ROOT : undefined)
-    reply(await next('initialize'), { protocolVersion: 1, agentCapabilities: {} })
+    reply(await next('initialize'), {
+      protocolVersion: 1,
+      agentCapabilities: {},
+      agentInfo: { version }
+    })
     const session = await next(resume ? 'session/resume' : 'session/new')
     expect(session.params).toEqual({
       cwd: WORKSPACE,
@@ -143,6 +147,44 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
 }
 
 describe('AgyRunner — spawn, handshake, claims and the one end sequence', () => {
+  it.each(['1.5.22', undefined, 'not-a-version'])(
+    'refuses an unsupported initialize version (%s) before opening a conversation',
+    async (version) => {
+      const h = fixture()
+      const dispose = vi.spyOn(h.conn, 'dispose')
+      const started = h.runner.start()
+      h.reply(await h.next('initialize'), {
+        protocolVersion: 1,
+        ...(version ? { agentInfo: { version } } : {})
+      })
+      await expect(started).rejects.toThrow(/1\.5\.25.*Settings › Harnesses/)
+      expect(h.agent.received.map((frame) => frame.method)).toEqual(['initialize'])
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(h.gate.dispose).toHaveBeenCalledOnce()
+      expect(h.gate.arm).not.toHaveBeenCalled()
+    }
+  )
+
+  it('refuses an old agent before resume and releases its conversation claim on exit', async () => {
+    const h = fixture()
+    const started = h.runner.start(ROOT)
+    const init = await h.next('initialize')
+    expect(agyHolders(ROOT, ['live'])).toHaveLength(1)
+    h.reply(init, { protocolVersion: 1, agentInfo: { version: '1.5.22' } })
+    await expect(started).rejects.toThrow(/older than/)
+    expect(agyHolders(ROOT, ['live'])).toHaveLength(1)
+    h.child.exit(0)
+    await h.conn.exited
+    expect(agyHolders(ROOT)).toEqual([])
+    expect(h.agent.received.map((frame) => frame.method)).toEqual(['initialize'])
+  })
+
+  it('accepts a version above the floor', async () => {
+    const h = fixture()
+    await h.start(false, '1.5.26')
+    expect(h.gate.arm).toHaveBeenCalledOnce()
+  })
+
   it.each([false, true])(
     'claims the conversation on new and before resume (resume=%s); only an exit releases it',
     async (resume) => {

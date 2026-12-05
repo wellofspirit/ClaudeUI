@@ -21,7 +21,9 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
 - `src/shared/harness-manifests/antigravity.json`: move `tested` and `floor` together. Review the
   release's four macOS/Linux asset names and `archiveSha256` values against the GitHub release
   API's `assets[].digest` for `google-antigravity/antigravity-cli` (tag `<version>`, no `v`),
-  checking each downloaded archive. No `SHA256SUMS` file. Windows remains disabled.
+  checking each downloaded archive. No `SHA256SUMS` file. Windows remains disabled. Live sessions
+  and dispatch targets check `initialize.agentInfo.version` against the manifest floor before
+  new/resume; an older or unreadable version is refused. The H4 table assumes that floor.
 - Update the tested-version stamps in `docs/protocol-agy/README.md`. Separate behaviour verified
   on the new pin from historical findings; publish wire behaviour and ClaudeUI design only.
 
@@ -31,6 +33,13 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   the real `~/.gemini`. agy alone uses the existing sign-in; never login, logout, `authenticate`
   or read credentials. Set `AGY_CLI_DISABLE_AUTO_UPDATE=1`. Keep paid turns few and use
   `gemini-4-hydrogen` with effort `low`.
+- On **every bump**, re-probe `PreToolUse`: nonzero exit, garbage, truncated JSON, unknown decision,
+  timeout, missing binary, lone-surrogate output, `{}`, empty stdout and a well-formed deny control.
+  Record whether the call ran, the ACP status/output, and what appeared only in agy's log.
+- Re-probe the H4 `force_ask` table by **root vs child**, tool and mode (`default`, `plan`,
+  `accept-edits`, `auto`). Verify a request surfaces and rejecting it blocks the effect; distinguish
+  native asks from hook-triggered asks using a control. Record unprobed cells as such; do not expand
+  the gate allowlist on the strength of an advertised capability.
 - `clean` has **no** `--gemini-dir` on the old pin. Check the new help first. Only under a
   private `HOME` pointing `.gemini` at the isolated directory, confirm a dry run finds the exact
   fixture id before allowing a real clean. Do not substitute the real HOME if isolation fails.

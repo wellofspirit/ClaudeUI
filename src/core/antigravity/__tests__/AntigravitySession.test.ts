@@ -8,6 +8,7 @@
  * session agy no longer has, and the fence after dispose. Frame shapes follow agy 1.5.22
  * captures with synthetic values.
  */
+import { AGY_HOOK_ENV } from '../agy-hook-source'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const emitEvent = vi.hoisted(() => vi.fn())
@@ -171,7 +172,7 @@ const INIT = {
     promptCapabilities: { image: true, audio: false, embeddedContext: true },
     sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} }
   },
-  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.22' },
+  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.25' },
   authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }]
 }
 
@@ -239,7 +240,7 @@ class FakeGate implements AgySessionGate {
   async start() {
     this.started++
     this.active = true
-    return { args: [], env: { CLAUDEUI_AGY_HOOK: '/hook.cjs' } }
+    return { args: [], env: { [AGY_HOOK_ENV.hook]: '/hook.cjs' } }
   }
   verify() {
     return this.problem
@@ -289,7 +290,7 @@ function makeSession(
   const session = new AntigravitySession('rid', null, WS, opts, {
     recordEffort,
     locate: () =>
-      locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.22' } : null,
+      locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.25' } : null,
     createGate: (gateOpts) => {
       const gate = new FakeGate(gateOpts)
       gates.push(gate)
@@ -300,7 +301,7 @@ function makeSession(
       expect(spawnOpts).toEqual({
         args: ['acp', '--disable-telemetry'],
         cwd: WS,
-        env: { CLAUDEUI_AGY_HOOK: '/hook.cjs' },
+        env: { [AGY_HOOK_ENV.hook]: '/hook.cjs' },
         detached: true
       })
       const made = connectFake(agents.length === 0 ? (child ?? undefined) : undefined)
@@ -1733,7 +1734,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       {},
       {
         geminiDir: '/isolated/gem',
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.22' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
         createGate: (o) => {
           const g = new FakeGate(o)
           gates.push(g)
@@ -1755,7 +1756,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
         WS,
         {},
         {
-          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.22' }),
+          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
           createGate: (o) => {
             const g = new FakeGate(o)
             envGates.push(g)
@@ -1781,7 +1782,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       WS,
       {},
       {
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.22' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
         createGate: (o) => {
           const g = new FakeGate(o)
           g.start = async () => {
@@ -2053,13 +2054,29 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     await expectRequest(agent, 'session/prompt')
     expect(h.session.getAutonomyMode()).toBe('default')
     expect(h.gates[0].opts.live()).toMatchObject({ mode: 'default', agyMode: 'accept-edits' })
-    // Not auto-approved: an ask agy cannot raise in accept-edits is a refusal.
-    const write = gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` })
-    expect(write.decision).toBe('deny')
-    expect(write.reason).toContain('Antigravity cannot ask about write_file')
+    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('force_ask')
   })
 
-  it('during a switch into auto, a write is refused, not left to trip (R4)', async () => {
+  it.each([
+    ['plan', 'auto'],
+    ['default', 'plan']
+  ] as const)(
+    'while switching from %s to %s the gate sees the smaller row (R4)',
+    async (from, to) => {
+      const h = makeSession({ permissionMode: from })
+      const { agent, prompt } = await startTurn(h)
+      reply(agent, prompt, { stopReason: 'end_turn' })
+      await settle()
+      const switching = h.session.applyConfig({ permissionMode: to })
+      const setMode = await expectRequest(agent, 'session/set_mode')
+      expect(h.gates[0].opts.live().agyMode).toBe('plan')
+      reply(agent, setMode, {})
+      await switching
+      expect(h.gates[0].opts.live().agyMode).toBe(to)
+    }
+  )
+
+  it('during a switch into auto, a root write still asks until auto is active (R4)', async () => {
     const h = makeSession({ permissionMode: 'default' })
     const { agent, prompt } = await startTurn(h)
     reply(agent, prompt, { stopReason: 'end_turn' })
@@ -2068,11 +2085,8 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     const switching = h.session.applyConfig({ permissionMode: 'auto' })
     const setMode = await expectRequest(agent, 'session/set_mode')
     expect(setMode.params.modeId).toBe('auto')
-    // In flight: agy may already run auto, where it ignores force_ask on a root write.
-    expect(h.gates[0].opts.live()).toMatchObject({ agyMode: 'auto', agyAuto: false })
-    const mid = gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` })
-    expect(mid.decision).toBe('deny')
-    expect(mid.reason).toContain('Antigravity cannot ask about write_file')
+    expect(h.gates[0].opts.live()).toMatchObject({ agyMode: 'default', agyAuto: false })
+    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('force_ask')
     reply(agent, setMode, {})
     await switching
     expect(h.gates[0].opts.live()).toMatchObject({ mode: 'auto', agyAuto: true, agyMode: 'auto' })
@@ -2604,7 +2618,7 @@ describe('AntigravitySession — sign-in and the model catalog (S6 Parts D and E
     const [state, version] = catalog.noteAgyCatalogFromSession.mock.calls[0]
     expect(state).toMatchObject({ sessionId: SID, configOptions: expect.any(Array) })
     // The version of the agy that answered (a later agy makes the catalog stale).
-    expect(version).toBe('1.5.22')
+    expect(version).toBe('1.5.25')
   })
 
   it('a resume feeds its answer too', async () => {

@@ -5,8 +5,8 @@
  * - Permission modes (ADR-125): ClaudeUI's `default`, `plan` and `auto` are agy's session modes
  *   `default`, `plan` and `auto`, set with `session/set_mode`. ClaudeUI's `acceptEdits` runs agy in
  *   its `default` mode: the permission gate (ADR-126) answers every call itself in the asking modes
- *   and supplies the accept-edits semantics, and agy's own `accept-edits` mode would only cost the
- *   gate its `force_ask` on the root's edits (captures 96/98: agy ignores it there). `auto` is
+ *   and supplies the accept-edits semantics. This mapping is retained even though 1.5.25 honours
+ *   edit asks in agy's `accept-edits`. `auto` is
  *   agy's own auto mode, offered only when agy lists it (not for every account or platform);
  *   without it the session runs in `default` and reports Ask. ClaudeUI's judge never stands in for
  *   it.

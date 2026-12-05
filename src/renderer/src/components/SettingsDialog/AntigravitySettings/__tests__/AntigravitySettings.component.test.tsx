@@ -124,7 +124,7 @@ describe('Settings › Antigravity', () => {
     expect(calls.filter((c) => c === 'status')).toHaveLength(1)
     expect(calls).toContain('models:antigravity')
     await waitFor(() => expect(tid('version')).toHaveAttribute('data-state', 'running'))
-    expect(tid('version')).toHaveTextContent("ClaudeUI's copy · 1.5.22")
+    expect(tid('version')).toHaveTextContent("ClaudeUI's copy · 1.5.25")
     fireEvent.click(tid('manage'))
     expect(navigate).toHaveBeenCalledWith({ page: 'harnesses' })
   })

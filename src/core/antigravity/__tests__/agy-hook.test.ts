@@ -6,7 +6,8 @@
  * transport, and the `hooks.json` writer on real files. Never the user's `~/.gemini`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi, type Mock } from 'vitest'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { runInNewContext } from 'node:vm'
 import {
   renameSync,
   unlinkSync,
@@ -35,6 +36,7 @@ vi.mock('../../services/logger', () => ({
 
 import {
   AGY_HOOK_COMMAND,
+  AGY_HOOK_END,
   AGY_HOOK_ENV,
   AGY_HOOK_KEY,
   AGY_HOOK_SOURCE,
@@ -52,6 +54,8 @@ import {
 import { AGY_REC_KEY, agyRecordEntry } from '../agy-record-source'
 import { AgyGateHost } from '../AgyGateHost'
 import { writeAgyHookScript } from '../agy-gate'
+import { agySpawnEnv } from '../agy-data-dirs'
+import { acpSpawnSpec } from '../../acp/AcpConnection'
 
 const POSIX = process.platform !== 'win32'
 let base: string
@@ -77,18 +81,22 @@ const PAYLOAD = {
 
 /** Run the entry's command as agy does (`sh -c`), stdin = the payload. */
 function runEntry(
-  env: Record<string, string>,
-  stdin = JSON.stringify(PAYLOAD)
+  env: NodeJS.ProcessEnv,
+  stdin = JSON.stringify(PAYLOAD),
+  shell: readonly string[] = ['/bin/sh'],
+  command = AGY_HOOK_COMMAND
 ): Promise<{ stdout: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn('sh', ['-c', AGY_HOOK_COMMAND], {
+    const child = spawn(shell[0], [...shell.slice(1), '-c', command], {
       env: { PATH: process.env.PATH ?? '', ...env },
       stdio: ['pipe', 'pipe', 'pipe']
     })
     let stdout = ''
-    child.stdout.on('data', (chunk) => (stdout += String(chunk)))
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
     child.on('error', reject)
     child.on('close', (code) => resolve({ stdout, code }))
+    child.stderr.resume()
+    child.stdin.on('error', reject)
     child.stdin.end(stdin)
   })
 }
@@ -126,6 +134,50 @@ function hookEnv(url: string, extra: Record<string, string> = {}): Record<string
 describe.runIf(POSIX)('the hook entry and script', () => {
   it('answers allow without ClaudeUI’s environment (the user’s own agy)', async () => {
     expect(await runEntry({})).toEqual({ stdout: '{"decision":"allow"}', code: 0 })
+  })
+
+  it.each([false, true])(
+    'prints well-formed reasons after truncating to 4000 code units (fallback=%s)',
+    async (fallback) => {
+      let source = script
+      if (fallback) {
+        source = path.join(base, 'hook-without-toWellFormed.cjs')
+        writeFileSync(source, 'delete String.prototype.toWellFormed;\n' + AGY_HOOK_SOURCE)
+      }
+      let reason = ''
+      const gate = await fakeGate((_body, res) =>
+        res.end(JSON.stringify({ decision: 'force_ask', reason }))
+      )
+      try {
+        for (const [input, expected] of [
+          ['a'.repeat(3999) + '😀tail', 'a'.repeat(3999) + '\uFFFD'],
+          ['left\ud800middle\udfffright😀', 'left\uFFFDmiddle\uFFFDright😀']
+        ]) {
+          reason = input
+          const out = await runEntry(hookEnv(gate.url, { [AGY_HOOK_ENV.hook]: source }))
+          expect(out.code).toBe(0)
+          expect(out.stdout).not.toMatch(/\\u[dD][89a-fA-F][0-9a-fA-F]{2}/)
+          expect(JSON.parse(out.stdout)).toEqual({ decision: 'force_ask', reason: expected })
+        }
+      } finally {
+        gate.server.close()
+      }
+    }
+  )
+
+  it.each([
+    [250, 50],
+    [700, 0]
+  ])('subtracts %i ms of process startup from the gate timer', (startup, remaining) => {
+    // Inspect the timer the real generated script arms, without wall-clock timing under CI load.
+    const setTimeout = vi.fn()
+    runInNewContext(AGY_HOOK_SOURCE, {
+      require: () => ({}),
+      process: { env: { [AGY_HOOK_TIMEOUT_ENV]: '300' }, stdin: { on: vi.fn() } },
+      performance: { now: () => startup },
+      setTimeout
+    })
+    expect(setTimeout).toHaveBeenCalledExactlyOnceWith(expect.any(Function), remaining)
   })
 
   it('posts the payload without its content fields and prints the gate’s decision, re-serialised', async () => {
@@ -217,17 +269,72 @@ describe.runIf(POSIX)('the hook entry and script', () => {
     }
   })
 
-  it('prints a deny when the runtime prints nothing (the shell’s guard against an empty answer)', async () => {
-    const out = await runEntry(hookEnv('http://127.0.0.1:9', { [AGY_HOOK_ENV.node]: '/bin/true' }))
-    expect(JSON.parse(out.stdout)).toEqual({
-      decision: 'deny',
-      reason: 'ClaudeUI permission gate unavailable: the hook printed nothing'
+  const shells = [['/bin/sh'], ['dash'], ['bash', '--posix'], ['zsh', '--emulate', 'sh']]
+  for (const shell of shells.filter(
+    ([bin, ...args]) => POSIX && spawnSync(bin, [...args, '-c', ':']).status === 0
+  )) {
+    it(`${shell.join(' ')}: forwards only complete decisions, byte for byte`, async () => {
+      const file = path.join(base, 'stub-output')
+      const env = { [AGY_HOOK_ENV.hook]: file, [AGY_HOOK_ENV.node]: '/bin/cat' }
+      const end = `\n${AGY_HOOK_END}`
+      const allow = '{"decision":"allow"}'
+      const fixed = {
+        code: 0,
+        stdout:
+          '{"decision":"deny","reason":"ClaudeUI permission gate unavailable: the hook gave no complete answer"}'
+      }
+      const check = async (output: string, expected?: string) => {
+        writeFileSync(file, output)
+        expect(await runEntry(env, '', shell)).toEqual(
+          expected === undefined ? fixed : { code: 0, stdout: expected }
+        )
+      }
+      for (const decision of ['allow', 'auto_approve', 'force_ask', 'deny']) {
+        for (const reason of [undefined, `quoted "} ${AGY_HOOK_END}\nnext line`]) {
+          const answer = JSON.stringify({ decision, reason })
+          await check(answer + end, answer)
+        }
+      }
+      const large = JSON.stringify({ decision: 'deny', reason: '\u0001'.repeat(4000) })
+      await check(large + end, large)
+      await check(allow + end + '\n', allow)
+      for (const bad of [
+        '',
+        'garbage',
+        '{}' + end,
+        '{"decision":"bogus"}' + end,
+        '{"decision":"allowx"}' + end,
+        allow,
+        '{"decision":"deny","reason":"cut',
+        '{"decision":"deny","reason":"cut}',
+        `{"decision":"deny","reason":"} ${AGY_HOOK_END}`,
+        allow + end + end,
+        allow + end + '\n' + allow + end,
+        'noise\n' + allow + end,
+        'x'.repeat(10 * 1024 * 1024)
+      ]) {
+        await check(bad)
+      }
+      // The failed exec does not consume stdin. A closed pipe rejects runEntry on EPIPE.
+      expect(
+        await runEntry(
+          { ...env, [AGY_HOOK_ENV.node]: '/no/such/runtime' },
+          'x'.repeat(2 * 1024 * 1024),
+          shell
+        )
+      ).toEqual(fixed)
+      expect(
+        await runEntry(
+          { ...env, [AGY_HOOK_ENV.node]: process.execPath, [AGY_HOOK_ENV.hook]: '/no/such/script' },
+          '',
+          shell
+        )
+      ).toEqual(fixed)
+      expect(await runEntry({ ...env, [AGY_HOOK_ENV.node]: '/usr/bin/false' }, '', shell)).toEqual(
+        fixed
+      )
     })
-    const missing = await runEntry(
-      hookEnv('http://127.0.0.1:9', { [AGY_HOOK_ENV.node]: '/no/such/node' })
-    )
-    expect(JSON.parse(missing.stdout).decision).toBe('deny')
-  })
+  }
 
   it('clears NODE_OPTIONS for the hook (a --require there must not run)', async () => {
     const evil = path.join(base, 'evil.cjs')
@@ -241,18 +348,29 @@ describe.runIf(POSIX)('the hook entry and script', () => {
     }
   })
 
-  it('a second ClaudeUI entry (another build) asks the same gate: agy’s merge changes nothing (m8)', async () => {
-    const gate = await fakeGate((_b, res) => res.end('{"decision":"deny","reason":"rule"}'))
+  it('only the session build’s entry asks its gate, even with both switches inherited', async () => {
+    const v1 = `if [ -n "$CLAUDEUI_AGY_HOOK" ]; then out=$(ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS= "$CLAUDEUI_AGY_NODE" "$CLAUDEUI_AGY_HOOK"); if [ -n "$out" ]; then printf '%s' "$out"; else printf '%s' '{"decision":"deny","reason":"ClaudeUI permission gate unavailable: the hook printed nothing"}'; fi; else cat >/dev/null; printf '%s' '{"decision":"allow"}'; fi`
+    const allow = '{"decision":"allow"}'
+    const deny = '{"decision":"deny","reason":"rule"}'
+    const gate = await fakeGate((_b, res) => res.end(deny))
     try {
-      // Two keys, the same env-driven command: both ask the session's gate and agree.
-      const [a, b] = await Promise.all([runEntry(hookEnv(gate.url)), runEntry(hookEnv(gate.url))])
-      expect(JSON.parse(a.stdout)).toEqual({ decision: 'deny', reason: 'rule' })
-      expect(JSON.parse(b.stdout)).toEqual(JSON.parse(a.stdout))
+      const own = hookEnv(gate.url)
+      const inherited = { CLAUDEUI_AGY_HOOK: script, CLAUDEUI_AGY_HOOK_V2: '/stale' }
+      const clean = acpSpawnSpec(
+        'agy',
+        { args: [], env: agySpawnEnv(own, inherited) },
+        inherited
+      ).env
+      for (const env of [own, clean]) {
+        const before = gate.bodies.length
+        expect((await runEntry(env, undefined, undefined, v1)).stdout).toBe(allow)
+        expect((await runEntry(env)).stdout).toBe(deny)
+        expect(gate.bodies.length).toBe(before + 1)
+      }
+      expect((await runEntry({ CLAUDEUI_AGY_HOOK: script })).stdout).toBe(allow)
     } finally {
       gate.server.close()
     }
-    // Without ClaudeUI's environment both answer allow (no hook, as far as agy is concerned).
-    expect((await runEntry({})).stdout).toBe('{"decision":"allow"}')
   })
 
   it('writes the script version-keyed, and rewrites a copy that differs', () => {
@@ -340,7 +458,8 @@ describe('hooks.json', () => {
   it('creates the file with both versioned entries', () => {
     const file = fresh()
     installAgyHooksEntry(file, entry)
-    expect(AGY_HOOK_KEY).toMatch(/^claudeui-v\d+$/)
+    expect(AGY_HOOK_KEY).toBe('claudeui-v2')
+    expect(AGY_HOOK_ENV.hook).toBe('CLAUDEUI_AGY_HOOK_V2')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
       [AGY_HOOK_KEY]: entry,
       [AGY_REC_KEY]: agyRecordEntry()

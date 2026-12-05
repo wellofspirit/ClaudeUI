@@ -23,7 +23,7 @@ const TESTED: Record<HarnessId, string> = {
   claude: '2.1.280',
   opencode: '1.18.32',
   pi: '0.87.4',
-  antigravity: '1.5.22'
+  antigravity: '1.5.25'
 }
 
 function entry(id: HarnessId, patch: Partial<HarnessStateEntry> = {}): HarnessStateEntry {

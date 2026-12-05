@@ -78,8 +78,7 @@ const TABLE: Row[] = [
   [
     'write_file',
     () => ({ Path: out('new.txt'), Content: 'x' }),
-    // accept-edits: agy ignores force_ask on a write (capture 98), so the ask is a refusal.
-    ['force_ask', 'deny', 'deny', 'allow']
+    ['force_ask', 'force_ask', 'deny', 'allow']
   ],
   [
     'edit_file',
@@ -263,12 +262,10 @@ describe("the user's rules", () => {
     expect(gate(tree, 'edit_file', { Path: ws('notes.txt') }, { rules: r }).decision).toBe(
       'force_ask'
     )
-    // agy ignores force_ask on an edit in accept-edits and auto (captures 96, 98): refused.
     for (const mode of ['acceptEdits', 'auto'] as const) {
       expect(gate(tree, 'edit_file', { Path: ws('notes.txt') }, { mode, rules: r })).toMatchObject({
-        decision: 'deny',
-        reason:
-          "ClaudeUI's ask rule Edit cannot be asked about on Antigravity, so the call was refused"
+        decision: 'force_ask',
+        rule: 'Edit'
       })
     }
     expect(
@@ -662,10 +659,23 @@ describe('S8 vetted MCP and hosted calls', () => {
         { ...ctx, rules: { allow: ['WebFetch(domain:example.org)'] } }
       ).decision
     ).toBe('auto_approve')
-    expect(gate(tree, 'write_file', { Path: path.join(tree.ws, 'notes.txt') }, ctx)).toMatchObject({
+    expect(
+      gate(
+        tree,
+        'read_url_content',
+        { Url: 'https://example.org' },
+        {
+          ...ctx,
+          rules: { ask: ['WebFetch(domain:example.org)'] }
+        }
+      )
+    ).toMatchObject({
       decision: 'deny',
-      reason: expect.stringContaining('did not come from you')
+      reason: expect.stringContaining('This turn follows a message that did not come from you.')
     })
+    expect(gate(tree, 'write_file', { Path: path.join(tree.ws, 'notes.txt') }, ctx).decision).toBe(
+      'force_ask'
+    )
     expect(
       gate(
         tree,
@@ -782,14 +792,13 @@ describe('paths agy cannot be trusted to spell exactly (B4)', () => {
     expect(gate(tree, 'list_dir', { DirectoryPath: `${ws('src')}/` }).decision).toBe('auto_approve')
   })
 
-  it('an edit a link carries out of the workspace asks a person, refused where agy cannot ask', () => {
+  it('an edit a link carries out of the workspace asks a person even in auto', () => {
     expect(gate(tree, 'write_file', { Path: ws('escape', 'x.txt') })).toMatchObject({
       decision: 'force_ask',
       source: 'path-scope'
     })
     const auto = gate(tree, 'write_file', { Path: ws('escape', 'x.txt') }, { mode: 'auto' })
-    expect(auto).toMatchObject({ decision: 'deny', source: 'path-scope' })
-    expect(auto.reason).toContain('Antigravity cannot ask about write_file')
+    expect(auto).toMatchObject({ decision: 'force_ask', source: 'path-scope' })
   })
 
   it('a write through a leaf symlink is refused in every mode', () => {
@@ -800,14 +809,12 @@ describe('paths agy cannot be trusted to spell exactly (B4)', () => {
     }
   })
 
-  it('an agent-control edit is never auto-approved: a card in default, refused where agy cannot ask', () => {
+  it('an agent-control edit raises a card even in edit-accepting modes', () => {
     expect(gate(tree, 'edit_file', { Path: ws('CLAUDE.md') }).decision).toBe('force_ask')
     for (const mode of ['auto', 'acceptEdits'] as const) {
       const answer = gate(tree, 'edit_file', { Path: ws('CLAUDE.md') }, { mode })
-      expect(answer.decision).toBe('deny')
-      // The refusal names the reason, so the model does not read it as "every write is refused".
+      expect(answer.decision).toBe('force_ask')
       expect(answer.reason).toContain(`${ws('CLAUDE.md')} is an agent-control path`)
-      expect(answer.reason).toContain('Antigravity cannot ask about edit_file')
     }
   })
 
@@ -844,7 +851,9 @@ describe("the session's artifact folder (H6)", () => {
     const transcript = path.join(tree.brain, '.system_generated', 'logs', 'transcript.jsonl')
     expect(gate(tree, 'write_file', { Path: transcript }, { mode: 'plan' }).decision).toBe('deny')
     expect(gate(tree, 'write_file', { Path: transcript }).decision).toBe('force_ask')
-    expect(gate(tree, 'write_file', { Path: transcript }, { mode: 'auto' }).decision).toBe('deny')
+    expect(gate(tree, 'write_file', { Path: transcript }, { mode: 'auto' }).decision).toBe(
+      'force_ask'
+    )
     const shouted = path.join(tree.brain, '.SYSTEM_GENERATED', 'x.jsonl')
     expect(gate(tree, 'write_file', { Path: shouted }, { mode: 'plan' }).decision).toBe('deny')
   })
@@ -860,7 +869,7 @@ describe("the session's artifact folder (H6)", () => {
     expect(
       gate(tree, 'write_file', { Path: path.join(tree.brain, 'escape', 'x.md') }, { mode: 'auto' })
         .decision
-    ).toBe('deny')
+    ).toBe('force_ask')
   })
 
   it("is the calling conversation's own folder only", () => {
@@ -1026,11 +1035,18 @@ describe('root and child calls', () => {
     expect(gate(tree, 'read_file', { Path: out('secret.txt') }, {}, child).decision).toBe(
       'force_ask'
     )
-    // Capture 91: a child's write_file and edit_file run without it, so an ask is a refusal.
-    const write = gate(tree, 'write_file', { Path: ws('new.txt') }, {}, child)
-    expect(write.decision).toBe('deny')
-    expect(write.reason).toContain('Antigravity cannot ask about write_file')
-    expect(gate(tree, 'edit_file', { Path: ws('notes.txt') }, {}, child).decision).toBe('deny')
+    for (const name of ['write_file', 'edit_file']) {
+      for (const agyMode of ['default', 'accept-edits', 'auto', 'plan']) {
+        const edit = gate(
+          tree,
+          name,
+          { Path: ws('notes.txt') },
+          { agyMode, rules: { ask: ['Edit'] } },
+          child
+        )
+        expect(edit.decision).toBe(agyMode === 'plan' ? 'deny' : 'force_ask')
+      }
+    }
     // acceptEdits auto-approves an in-workspace edit: no ask, so the child may edit there.
     expect(
       gate(tree, 'edit_file', { Path: ws('notes.txt') }, { mode: 'acceptEdits' }, child).decision

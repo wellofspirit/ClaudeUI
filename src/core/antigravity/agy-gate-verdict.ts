@@ -16,13 +16,14 @@
  *    the user leaves plan mode from the picker (agy has no exit_plan tool).
  *
  * agy honours `force_ask` only on the tools it was probed on, by its own session mode (H4,
- * `agyForceAskHonoured`): the root's `read_file`, `run_command` and MCP tools, its `write_file` and
- * `edit_file` only in agy's `default` and `plan` modes, a child's `run_command` and `read_file`, and its MCP tools outside plan mode.
+ * `agyForceAskHonoured`): reads, edits, commands and MCP. In plan (and unknown modes)
+ * a child gets only reads and commands.
  * Any other ask is refused, with the rule or reason in the refusal.
  *
  * The hook prints the decision verbatim; an unreadable payload, or one for another conversation,
  * is refused.
  */
+import type { AGY_HOOK_DECISIONS } from './agy-hook-source'
 import type { PermissionSuggestion } from '../../shared/types'
 import {
   normalizeWhitespace,
@@ -52,14 +53,7 @@ import {
 } from './agy-ladder-adapter'
 
 /** agy's PreToolUse decisions the gate answers with (agy merges hooks most-severe-first). */
-export type AgyHookDecision = 'allow' | 'auto_approve' | 'force_ask' | 'deny'
-
-export const AGY_HOOK_DECISIONS: readonly AgyHookDecision[] = [
-  'allow',
-  'auto_approve',
-  'force_ask',
-  'deny'
-]
+export type AgyHookDecision = (typeof AGY_HOOK_DECISIONS)[number]
 
 export interface AgyGateAnswer {
   decision: AgyHookDecision

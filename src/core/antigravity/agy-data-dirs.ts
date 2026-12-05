@@ -21,6 +21,9 @@ export const AGY_APP_DIR_NAME = 'antigravity-cli'
 /** agy's own environment variables: never inherited by an agy ClaudeUI starts (m4). */
 export const AGY_ENV_PREFIX = 'ANTIGRAVITY_'
 
+/** Every version's PreToolUse entry switch (including the original unversioned entry). */
+const AGY_HOOK_SWITCH = /^CLAUDEUI_AGY_HOOK(?:_V\d+)?$/
+
 export interface AgyDataDirs {
   /** The gemini dir, absolute (may be a symbolic link, as a dotfiles `~/.gemini` is). */
   geminiDir: string
@@ -70,7 +73,9 @@ export function agySpawnEnv(
 ): NodeJS.ProcessEnv {
   const unset: NodeJS.ProcessEnv = {}
   for (const key of Object.keys(base)) {
-    if (key.startsWith(AGY_ENV_PREFIX)) unset[key] = undefined
+    if (key.startsWith(AGY_ENV_PREFIX) || (AGY_HOOK_SWITCH.test(key) && !(key in env))) {
+      unset[key] = undefined
+    }
   }
   return { ...env, ...unset }
 }

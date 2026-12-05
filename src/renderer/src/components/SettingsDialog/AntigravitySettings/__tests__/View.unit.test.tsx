@@ -148,11 +148,11 @@ describe('AntigravityConversationsView', () => {
 })
 
 describe('AntigravityHookView', () => {
-  it('names the file and says the entry is inert outside ClaudeUI', () => {
+  it('names the file and says the entries are inert outside ClaudeUI', () => {
     render(<AntigravityHookView hooksFile="/tmp/iso/config/hooks.json" />)
     expect(tid('hookFile')).toHaveTextContent('/tmp/iso/config/hooks.json')
     expect(screen.getByTestId('AntigravitySettings')).toHaveTextContent(
-      'ClaudeUI adds an inert entry to /tmp/iso/config/hooks.json; outside ClaudeUI it does nothing.'
+      'ClaudeUI adds entries to /tmp/iso/config/hooks.json; outside ClaudeUI they do nothing.'
     )
   })
 
@@ -167,12 +167,12 @@ describe('AntigravityHarnessView', () => {
     const onManage = vi.fn()
     render(
       <AntigravityHarnessView
-        line={{ state: 'running', text: "ClaudeUI's copy · 1.5.22", tone: 'normal' }}
+        line={{ state: 'running', text: "ClaudeUI's copy · 1.5.25", tone: 'normal' }}
         onManage={onManage}
       />
     )
     expect(tid('version')).toHaveAttribute('data-state', 'running')
-    expect(tid('version')).toHaveTextContent("ClaudeUI's copy · 1.5.22")
+    expect(tid('version')).toHaveTextContent("ClaudeUI's copy · 1.5.25")
     fireEvent.click(tid('manage'))
     expect(onManage).toHaveBeenCalledOnce()
   })

@@ -211,23 +211,11 @@ describe('the tripwire', () => {
 
   it('does not trip when another hook stopped the call first, or the user stopped it (H3)', () => {
     const { t, onTrip } = wire()
-    // agy's own plain-string texts (captures 25–29).
     t.toolEvent({
+      name: 'read_file',
       toolCallId: 'call_6',
       status: 'failed',
       rawOutput: 'tool call denied by pre-tool hook: the user’s own rule'
-    })
-    t.toolEvent({
-      toolCallId: 'call_7',
-      status: 'failed',
-      rawOutput:
-        'JSON hook "jsonhook__theirs_PreToolUse_0_0" failed: command failed: exit status 1, stderr: boom'
-    })
-    t.toolEvent({
-      toolCallId: 'call_11',
-      status: 'failed',
-      rawOutput:
-        'failed to unmarshal result from hook jsonhook__theirs_PreToolUse_0_0 via protojson: syntax error'
     })
     t.setStopping(true)
     t.toolEvent({ toolCallId: 'call_8', status: 'failed', rawOutput: 'cancelled' })
@@ -238,13 +226,54 @@ describe('the tripwire', () => {
   })
 
   it.each([
-    ['a command’s object output', { output: 'JSON hook "x" failed: exit status 1' }],
+    ['a command’s object output', { output: 'tool call denied by pre-tool hook: x' }],
+    ['a JSON hook failure', 'JSON hook "x" failed: exit status 1'],
+    ['an unmarshal failure', 'failed to unmarshal result from hook x'],
     ['text that only contains the words', 'output: JSON hook "x" failed: 1'],
     ['a different hook text', 'denied by pre-tool hook: x']
   ])('does not excuse %s (m2: plain strings, anchored)', (_label, rawOutput) => {
     const { t, onTrip } = wire()
-    t.toolEvent({ toolCallId: 'call_12', status: 'failed', rawOutput })
+    t.toolEvent({ name: 'run_command', toolCallId: 'call_12', status: 'failed', rawOutput })
     expect(onTrip).toHaveBeenCalled()
+  })
+
+  it('does not excuse verbatim MCP output resembling an earlier hook denial', () => {
+    const { t, onTrip } = wire()
+    t.toolEvent({
+      name: 'mcp_x_y',
+      toolCallId: 'call_12',
+      status: 'failed',
+      rawOutput: 'tool call denied by pre-tool hook: refused'
+    })
+    expect(onTrip).toHaveBeenCalled()
+  })
+
+  it.each([{ name: 'future_tool' }, { name: 'read_url_content' }, { name: 'browser_future' }, {}])(
+    'does not excuse a terminal denial outside the H3 allowlist (%j)',
+    (fields) => {
+      const { t, onTrip } = wire()
+      t.toolEvent({
+        ...fields,
+        toolCallId: 'call_12',
+        status: 'failed',
+        rawOutput: 'tool call denied by pre-tool hook: refused'
+      })
+      expect(onTrip).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('trips on an unseen MCP hook-unavailable denial without claiming the tool ran', () => {
+    const { t, onTrip } = wire()
+    t.toolEvent({
+      name: 'mcp_x_y',
+      toolCallId: 'call_12',
+      status: 'failed',
+      rawOutput:
+        'tool call denied by pre-tool hook: ClaudeUI permission gate unavailable: the hook gave no complete answer'
+    })
+    expect(onTrip).toHaveBeenCalledWith(
+      expect.stringContaining('permission gate hook could not run')
+    )
   })
 
   it('trips on a force_ask that ran without a request, and a deny that completed (H4)', () => {

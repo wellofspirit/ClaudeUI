@@ -119,14 +119,14 @@ function entries(): Record<HarnessId, HarnessStateEntry> {
     },
     antigravity: {
       id: 'antigravity',
-      manifest: { tested: '1.5.22', floor: '1.5.22', ceiling: '2.0.0' },
+      manifest: { tested: '1.5.25', floor: '1.5.25', ceiling: '2.0.0' },
       selection: { source: 'managed', version: 'tested' },
       // Not installable yet and never detected: nothing runs.
       resolved: {
         source: 'managed',
         version: null,
         path: null,
-        reason: 'Antigravity 1.5.22 is not installed',
+        reason: 'Antigravity 1.5.25 is not installed',
         available: false
       },
       system: {
@@ -308,10 +308,10 @@ describe('rows', () => {
     renderPage()
     await loaded()
     expect(line('antigravity')).toHaveAttribute('data-state', 'unavailable')
-    expect(line('antigravity')).toHaveTextContent('Antigravity 1.5.22 is not installed')
+    expect(line('antigravity')).toHaveTextContent('Antigravity 1.5.25 is not installed')
     expect(within(row('antigravity')).queryByTestId('HarnessRow.install')).toBeNull()
     expect(within(row('antigravity')).getByTestId('HarnessRow.lockedVersion')).toHaveTextContent(
-      '1.5.22'
+      '1.5.25'
     )
     expect(sourceOption('antigravity', 'system')).toHaveAttribute('aria-disabled', 'true')
   })
@@ -323,10 +323,10 @@ describe('rows', () => {
     renderPage()
     await loaded()
     expect(line('antigravity')).toHaveAttribute('data-state', 'not-installed')
-    expect(line('antigravity')).toHaveTextContent('1.5.22 is not installed')
+    expect(line('antigravity')).toHaveTextContent('1.5.25 is not installed')
     expect(within(row('antigravity')).getByTestId('HarnessRow.install')).toHaveAttribute(
       'data-id',
-      '1.5.22'
+      '1.5.25'
     )
   })
 

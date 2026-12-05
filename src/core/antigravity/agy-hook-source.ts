@@ -3,12 +3,12 @@
  * `hooks.json`, and the Node script that entry runs.
  *
  * The entry carries no ClaudeUI path. agy runs a hook's `command` with `sh -c`; ours runs the
- * script named by `CLAUDEUI_AGY_HOOK` with the runtime named by `CLAUDEUI_AGY_NODE`, both set only
+ * script named by this entry's versioned switch with the runtime named by `CLAUDEUI_AGY_NODE`, both set only
  * on the `agy acp` ClaudeUI spawns. Without them (the user's own `agy`) it answers `allow`, which
  * agy treats as no hook at all (probed). `ELECTRON_RUN_AS_NODE` is set on the hook's own exec only
  * (on agy's env it would reach every command the agent runs), and `NODE_OPTIONS` is cleared there.
- * The shell keeps the script's output and prints a deny when it is empty: empty output would defer
- * to agy (probed), which is the one failure agy does not treat as closed.
+ * agy 1.5.25 fails open on hook errors. The shell drains stdin, then prints either the completed
+ * decision (without its marker) or an explicit deny.
  *
  * The script fails closed: anything but a 200 with a known decision from the gate prints a deny
  * with the reason. It re-serialises the decision (never echoes the gate's bytes), strips the large
@@ -18,7 +18,7 @@
  */
 
 /** Bump with every change to {@link AGY_HOOK_SOURCE}. */
-export const AGY_HOOK_VERSION = '3'
+export const AGY_HOOK_VERSION = '4'
 
 /** Omitted only at toolCall.args's top level. Shared with the consent hash for ACP and MCP. */
 export const AGY_STRIPPED_ARGS = [
@@ -34,39 +34,46 @@ export const AGY_HOOK_FILE = 'claudeui-agy-hook.cjs'
 export const AGY_HOOK_KEY_PREFIX = 'claudeui'
 
 /** Bump with every change to the entry ({@link AGY_HOOK_COMMAND}, matcher, timeout). */
-export const AGY_HOOK_ENTRY_VERSION = '1'
+export const AGY_HOOK_ENTRY_VERSION = '2'
 
 /**
  * The key this build owns: one per entry version, so two ClaudeUI builds with different entries
  * (a development build beside the installed one) each keep their own and never rewrite the other's.
- * Two entries both ask the session's gate (or answer `allow` without its environment); agy merges
- * them most-severe-first, so a second one changes nothing.
+ * Only the entry whose switch ClaudeUI sets at spawn asks this gate; every other entry defers.
  */
 export const AGY_HOOK_KEY = `${AGY_HOOK_KEY_PREFIX}-v${AGY_HOOK_ENTRY_VERSION}`
 
 /** agy's own limit for the hook (seconds); the script gives up on the gate before it. */
-export const AGY_HOOK_TIMEOUT_S = 30
+export const AGY_HOOK_TIMEOUT_S = 60
 
-/** A shorter wait for the gate's answer (tests); the script caps it at 20 s. */
+/** A shorter wait for the gate's answer (tests); the script caps it at 15 s from process start. */
 export const AGY_HOOK_TIMEOUT_ENV = 'CLAUDEUI_AGY_HOOK_TIMEOUT_MS'
 
 /** The environment `agy acp` gets: the hook, its runtime, and the gate's address and token. */
 export const AGY_HOOK_ENV = {
-  hook: 'CLAUDEUI_AGY_HOOK',
+  hook: `CLAUDEUI_AGY_HOOK_V${AGY_HOOK_ENTRY_VERSION}`,
   recorder: 'CLAUDEUI_AGY_REC',
   node: 'CLAUDEUI_AGY_NODE',
   url: 'CLAUDEUI_AGY_GATE_URL',
   token: 'CLAUDEUI_AGY_GATE_TOKEN'
 } as const
 
-const EMPTY_DENY =
-  '{"decision":"deny","reason":"ClaudeUI permission gate unavailable: the hook printed nothing"}'
+export const AGY_GATE_UNAVAILABLE = 'ClaudeUI permission gate unavailable:'
+const NO_ANSWER_DENY = `{"decision":"deny","reason":"${AGY_GATE_UNAVAILABLE} the hook gave no complete answer"}`
+export const AGY_HOOK_END = 'claudeui-agy-end'
+export const AGY_HOOK_DECISIONS = ['allow', 'auto_approve', 'force_ask', 'deny'] as const
+const BARE = AGY_HOOK_DECISIONS.map((d) => `'{"decision":"${d}"}'`).join('|')
+const WITH_REASON = AGY_HOOK_DECISIONS.map((d) => `'{"decision":"${d}","reason":"'*'"}'`).join('|')
 
 /** The `sh -c` command of the entry (POSIX sh; agy runs hooks with `sh -c` on macOS and Linux). */
 export const AGY_HOOK_COMMAND =
   `if [ -n "$${AGY_HOOK_ENV.hook}" ]; then ` +
   `out=$(ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS= "$${AGY_HOOK_ENV.node}" "$${AGY_HOOK_ENV.hook}"); ` +
-  `if [ -n "$out" ]; then printf '%s' "$out"; else printf '%s' '${EMPTY_DENY}'; fi; ` +
+  `cat >/dev/null 2>&1; ` +
+  `end='\n${AGY_HOOK_END}'; json=; ` +
+  `case $out in *"$end") json=\${out%"$end"} ;; esac; ` +
+  `case $json in *'\n'*) json= ;; ${BARE}) ;; ${WITH_REASON}) ;; *) json= ;; esac; ` +
+  `if [ -n "$json" ]; then printf '%s' "$json"; else printf '%s' '${NO_ANSWER_DENY}'; fi; ` +
   `else cat >/dev/null; printf '%s' '{"decision":"allow"}'; fi`
 
 /** The value of {@link AGY_HOOK_KEY}: every tool, every call. */
@@ -91,9 +98,9 @@ export const AGY_HOOK_SOURCE = `'use strict'
 // Any failure prints a deny.
 const http = require('http')
 
-const DECISIONS = ['allow', 'auto_approve', 'force_ask', 'deny']
-// 20 s, under agy's 30 s hook limit; a shorter wait may be set (tests), never a longer one.
-const GATE_TIMEOUT_MS = Math.min(20000, Math.max(100, Number(process.env.${AGY_HOOK_TIMEOUT_ENV}) || 20000))
+const DECISIONS = ${JSON.stringify(AGY_HOOK_DECISIONS)}
+// Under agy's 60 s entry timeout, including Node startup. Tests may only shorten the wait.
+const GATE_TIMEOUT_MS = Math.min(15000, Math.max(100, Number(process.env.${AGY_HOOK_TIMEOUT_ENV}) || 15000))
 const MAX_STDIN_BYTES = 64 * 1024 * 1024
 const MAX_ANSWER_BYTES = 64 * 1024
 const MAX_REASON_CHARS = 4000
@@ -106,12 +113,19 @@ function print(answer) {
   if (done) return
   done = true
   clearTimeout(timer)
-  process.stdout.write(JSON.stringify(answer), () => process.exit(0))
+  process.stdout.write(JSON.stringify(answer) + '\\n${AGY_HOOK_END}', () => process.exit(0))
 }
 function deny(why) {
-  print({ decision: 'deny', reason: 'ClaudeUI permission gate unavailable: ' + why })
+  print({ decision: 'deny', reason: '${AGY_GATE_UNAVAILABLE} ' + why })
 }
-const timer = setTimeout(() => deny('no answer within ' + GATE_TIMEOUT_MS + ' ms'), GATE_TIMEOUT_MS)
+const timer = setTimeout(() => deny('no answer within ' + GATE_TIMEOUT_MS + ' ms'), Math.max(0, GATE_TIMEOUT_MS - performance.now()))
+
+// agy's JSON reader rejects lone surrogate escapes. Repair after slicing, which can split a pair.
+function wellFormed(s) {
+  return typeof s.toWellFormed === 'function'
+    ? s.toWellFormed()
+    : s.replace(/[\\ud800-\\udbff](?![\\udc00-\\udfff])|(?<![\\ud800-\\udbff])[\\udc00-\\udfff]/g, '\\uFFFD')
+}
 
 function ask(body) {
   let url
@@ -161,7 +175,7 @@ function ask(body) {
         }
         const out = { decision: answer.decision }
         if (typeof answer.reason === 'string' && answer.reason !== '') {
-          out.reason = answer.reason.slice(0, MAX_REASON_CHARS)
+          out.reason = wellFormed(answer.reason.slice(0, MAX_REASON_CHARS))
         }
         print(out)
       })

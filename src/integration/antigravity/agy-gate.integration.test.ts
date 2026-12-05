@@ -311,7 +311,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
   )
 
   it(
-    'root write_file and edit_file under an ask rule are refused in auto mode: agy cannot ask there (M4, captures 96/98)',
+    'root write_file and edit_file under an ask rule raise cards in auto mode',
     async () => {
       const c = newCase('rootedit', 'auto', { ask: ['Edit'] })
       const cards: any[] = []
@@ -323,14 +323,34 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
           return 'allow'
         }
       )
-      expect(cards.map((card) => card.toolName)).not.toContain('write_file')
-      expect(cards.map((card) => card.toolName)).not.toContain('edit_file')
-      expect(resultsText(start)).toContain(
-        "ClaudeUI's ask rule Edit cannot be asked about on Antigravity, so the call was refused"
-      )
-      expect(existsSync(path.join(c.ws, 'made.txt'))).toBe(false)
-      expect(readFileSync(path.join(c.ws, 'notes.txt'), 'utf8')).toContain('kiwi')
+      for (const name of ['write_file', 'edit_file']) {
+        const card = cards.find((c) => c.toolName === name)
+        expect(card?.decisionReason).toContain('Edit')
+        expect(card.toolUseId).not.toContain(':')
+      }
+      expect(readFileSync(path.join(c.ws, 'made.txt'), 'utf8')).toContain('alpha')
+      expect(readFileSync(path.join(c.ws, 'notes.txt'), 'utf8')).toContain('lime')
       expect(JSON.stringify(since(start, 'session:error'))).not.toContain(BYPASS)
+    },
+    TURN_MS + 30_000
+  )
+
+  it(
+    'rejecting a subagent edit on the parent card leaves the file unchanged',
+    async () => {
+      const c = newCase('childedit', 'auto', { ask: ['Edit'] })
+      const start = await turn(
+        c,
+        `Delegate this to ONE subagent with invoke_subagent. Do not edit the file yourself: have the child use edit_file to replace kiwi with lime in ${c.ws}/notes.txt. Wait for the child and report the result.`,
+        (card) => (card.toolName === 'edit_file' ? 'deny' : 'allow')
+      )
+      const card = since(start, 'session:approval-request').find(
+        (card) => card.toolName === 'edit_file'
+      )
+      expect(card?.toolUseId).toContain(':')
+      expect(card.decisionReason).toContain('Edit')
+      expect(readFileSync(path.join(c.ws, 'notes.txt'), 'utf8')).toBe('the probe word is kiwi\n')
+      expect(since(start, 'session:error')).toEqual([])
     },
     TURN_MS + 30_000
   )

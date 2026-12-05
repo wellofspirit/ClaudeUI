@@ -259,20 +259,18 @@ describe('the gate mode', () => {
 })
 
 describe('force_ask is honoured only where probed, by agy’s mode (H4)', () => {
-  const ALL = ['default', 'plan', 'accept-edits', 'auto', undefined] as const
+  const ALL = ['default', 'plan', 'accept-edits', 'auto', 'future', undefined] as const
   it.each([
     // [tool, child, the agy modes that honour it]
     ['read_file', false, ALL],
     ['run_command', false, ALL],
     ['mcp_probe_echo_echo', false, ALL],
-    // Captures 96 (auto) and 98 (accept-edits): ignored where agy accepts edits itself.
-    ['write_file', false, ['default', 'plan']],
-    ['edit_file', false, ['default', 'plan']],
+    ['write_file', false, ALL],
+    ['edit_file', false, ALL],
     ['run_command', true, ALL],
     ['read_file', true, ALL],
-    // Capture 91: a child's edits never raise the request.
-    ['edit_file', true, []],
-    ['write_file', true, []],
+    ['edit_file', true, ['default', 'accept-edits', 'auto']],
+    ['write_file', true, ['default', 'accept-edits', 'auto']],
     ['mcp_probe_echo_echo', true, ['default', 'accept-edits', 'auto']],
     ['invoke_subagent', false, []],
     ['send_message', false, []],

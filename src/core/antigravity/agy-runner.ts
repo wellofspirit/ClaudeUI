@@ -50,7 +50,10 @@ import { logger } from '../services/logger'
 import { locateAgy, type AgyLocation } from './agy-locate'
 import { noteAgyAuthMethods, noteAgySignedIn } from './agy-probe'
 import { agyEffortLevels, noteAgyCatalogFromSession } from './model-discovery'
-import { agyModeHonoursEditAsks } from './agy-ladder-adapter'
+import { agyAskRank } from './agy-ladder-adapter'
+import { harnessManifest } from '../harness/manifests'
+import { HARNESS_VERSION_RE } from '../harness/selection-store'
+import { compareVersions } from '../../shared/version-compare'
 import {
   AGY_ACP_ARGS,
   AGY_EFFORT_OPTION,
@@ -523,6 +526,20 @@ export class AgyRunner {
           : null
       const init = await client.initialize({ timeoutMs: HANDSHAKE_TIMEOUT_MS })
       await current()
+      // The live H4 table depends on this minimum, even for a saved exact pin or dev override.
+      const version = init.agentInfo?.version
+      const { floor } = harnessManifest('antigravity')
+      const update = 'update it in Settings › Harnesses'
+      if (typeof version !== 'string' || !HARNESS_VERSION_RE.test(version)) {
+        throw new Error(
+          `Antigravity reported no readable version (${version ?? 'missing'}); this ClaudeUI requires ${floor} or newer; ${update}`
+        )
+      }
+      if (compareVersions(version, floor) < 0) {
+        throw new Error(
+          `Antigravity ${version} is older than the oldest version this ClaudeUI supports (${floor}); ${update}`
+        )
+      }
       this.agentCapabilities = init.agentCapabilities ?? null
       this.authMethods = Array.isArray(init.authMethods) ? init.authMethods : []
       noteAgyAuthMethods(this.authMethods)
@@ -1047,7 +1064,9 @@ export class AgyRunner {
    */
   private agyModeForGate(): string | null {
     const pending = this.pendingAgyMode
-    return pending !== null && !agyModeHonoursEditAsks(pending) ? pending : this.agyModeId
+    return pending !== null && agyAskRank(pending) < agyAskRank(this.agyModeId)
+      ? pending
+      : this.agyModeId
   }
 
   /**

@@ -18,14 +18,14 @@
  * - H2: armed by the session once its handshake is done; the session never replays history on
  *   this connection (resume sends none, cold loads use another process).
  * - H3: a `failed` call whose output is agy's own plain-string text for another hook stopping it
- *   ("tool call denied by pre-tool hook: …", `JSON hook "…" failed: …`, "failed to unmarshal
- *   result from hook …", captures 25–29) is not a bypass: an earlier hook in the chain ended it
- *   before ours ran. Nor is a `failed` call while the user's stop is pending (agy fails the running
+ *   ("tool call denied by pre-tool hook: …", on an allowlisted built-in only) is not a bypass:
+ *   an earlier hook in the chain ended it before ours ran. Nor is a `failed` call while the user's stop is pending (agy fails the running
  *   call on a cancel, before its hooks may have run). A rejected permission request also cancels
  *   never-started siblings in that prompt (trip-r1/r4): a lone failed announcement, without output.
  * - H4: a call the gate answered `force_ask` that ends without a permission request, or one it
  *   answered `deny` that completes, trips.
  */
+import { AGY_GATE_UNAVAILABLE } from './agy-hook-source'
 import type { AgyHookDecision } from './agy-gate-verdict'
 
 /** H1's grace for `in_progress` (agy emits it before running the hooks). */
@@ -45,6 +45,7 @@ export interface AgyToolEvent {
   content?: unknown
   toolCallId?: unknown
   status?: unknown
+  name?: unknown
   rawOutput?: unknown
 }
 
@@ -58,15 +59,33 @@ export interface AgyTripwireOptions {
   extendedGraceMs?: number
 }
 
-/** agy's own plain-string words when an earlier hook in the chain stopped the call (H3). */
-const OTHER_HOOK_STOPPED: readonly RegExp[] = [
-  /^tool call denied by pre-tool hook:/,
-  /^JSON hook "[^"]+" failed:/,
-  /^failed to unmarshal result from hook /
-]
+const HOOK_DENIED = 'tool call denied by pre-tool hook:'
+// H3 is an exception, not tool classification. New names must not inherit it; never trust
+// external output (including MCP and web tools) to identify a pre-execution failure.
+const H3_BUILTINS: ReadonlySet<string> = new Set([
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_dir',
+  'find_by_name',
+  'grep_search',
+  'run_command',
+  // Not `send_command_input` / `command_status`: they return a running process's text and no
+  // capture shows their failed frame, so their output could imitate the denial.
+  'manage_task',
+  'update_steps',
+  'invoke_subagent',
+  'send_message'
+])
 
-function otherHookStopped(rawOutput: unknown): boolean {
-  return typeof rawOutput === 'string' && OTHER_HOOK_STOPPED.some((re) => re.test(rawOutput))
+/** agy's own plain-string words when an earlier hook in the chain stopped the call (H3). */
+function otherHookStopped({ name, rawOutput }: AgyToolEvent): boolean {
+  return (
+    typeof name === 'string' &&
+    H3_BUILTINS.has(name) &&
+    typeof rawOutput === 'string' &&
+    rawOutput.startsWith(HOOK_DENIED)
+  )
 }
 
 /** The ACP id of a hook call: the root's own id, a child's prefixed with its conversation. */
@@ -197,10 +216,19 @@ export class AgyTripwire {
       return
     if (this.ended.has(acpId)) return
     this.ended.add(acpId)
-    const excused = status === 'failed' && (otherHookStopped(event.rawOutput) || this.stopping)
+    const excused = status === 'failed' && (otherHookStopped(event) || this.stopping)
     if (!record) {
       if (!excused) {
-        this.trip(`${acpId} ran although ClaudeUI's permission gate never saw it`)
+        // On MCP the denial text itself is untrusted. Stop without claiming the call ran.
+        const reportedHookFailure =
+          status === 'failed' &&
+          typeof event.rawOutput === 'string' &&
+          event.rawOutput.startsWith(`${HOOK_DENIED} ${AGY_GATE_UNAVAILABLE}`)
+        this.trip(
+          reportedHookFailure
+            ? `${acpId} reported that ClaudeUI's permission gate hook could not run; the gate never saw the call`
+            : `${acpId} ran although ClaudeUI's permission gate never saw it`
+        )
       }
       return
     }

@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import path from 'node:path'
 import { homedir } from 'node:os'
+import { AGY_HOOK_ENV } from '../agy-hook-source'
 import { AgyGateError } from '../agy-gate'
 import {
   AGY_GEMINI_DIR_ENV,
@@ -69,9 +70,19 @@ describe('the ANTIGRAVITY_* rule (m4)', () => {
   }
 
   it('agySpawnEnv unsets every ANTIGRAVITY_* key of the base, and the spawn removes them', () => {
-    const env = agySpawnEnv({ CLAUDEUI_AGY_HOOK: '/hook.cjs' }, base)
+    const inherited = {
+      ...base,
+      CLAUDEUI_AGY_HOOK: '/old',
+      CLAUDEUI_AGY_HOOK_V1: '/old1',
+      CLAUDEUI_AGY_HOOK_V2: '/stale',
+      CLAUDEUI_AGY_HOOK_V3: '/future'
+    }
+    const env = agySpawnEnv({ [AGY_HOOK_ENV.hook]: '/hook.cjs' }, inherited)
     expect(env).toEqual({
-      CLAUDEUI_AGY_HOOK: '/hook.cjs',
+      [AGY_HOOK_ENV.hook]: '/hook.cjs',
+      CLAUDEUI_AGY_HOOK: undefined,
+      CLAUDEUI_AGY_HOOK_V1: undefined,
+      CLAUDEUI_AGY_HOOK_V3: undefined,
       ANTIGRAVITY_GEMINI_DIR: undefined,
       ANTIGRAVITY_APP_DATA_DIR: undefined,
       ANTIGRAVITY_CONVERSATION_ID: undefined
@@ -79,13 +90,13 @@ describe('the ANTIGRAVITY_* rule (m4)', () => {
     const composed = acpSpawnSpec(
       { command: '/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
       { args: ['acp'], env },
-      base
+      inherited
     ).env
     expect(Object.keys(composed).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
-    expect(composed).toMatchObject({
+    expect(composed).toEqual({
       PATH: '/bin',
       NOT_ANTIGRAVITY_X: 'kept',
-      CLAUDEUI_AGY_HOOK: '/hook.cjs',
+      [AGY_HOOK_ENV.hook]: '/hook.cjs',
       AGY_CLI_DISABLE_AUTO_UPDATE: '1'
     })
   })
