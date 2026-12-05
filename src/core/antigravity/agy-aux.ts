@@ -252,6 +252,8 @@ const AUX_GATE_LIVE: AgyGateLive = {
   agyAuto: false,
   agyMode: null,
   rootConversationId: null,
+  hostedReady: false,
+  nonUserInput: false,
   mcpServers: []
 }
 const NO_RULES: MergedClaudeRules = {

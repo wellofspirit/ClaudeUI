@@ -1,8 +1,7 @@
 /**
  * @vitest-environment node
  *
- * Who may dispatch into whom (ADR-033): every other engine, except Antigravity,
- * which is neither a dispatch target nor a dispatch source in this build.
+ * Who may dispatch into whom (ADR-033): every other engine.
  */
 import { describe, expect, it } from 'vitest'
 import { ENGINE_IDS } from '../../../shared/types'
@@ -14,10 +13,9 @@ describe('DISPATCH_TARGETS', () => {
     for (const from of ENGINE_IDS) expect(DISPATCH_TARGETS[from]).not.toContain(from)
   })
 
-  it('keeps Antigravity out in both directions', () => {
-    expect(DISPATCH_TARGETS.antigravity).toEqual([])
-    for (const from of ENGINE_IDS) expect(canDispatchInto(from, 'antigravity')).toBe(false)
-    expect(canDispatchInto('antigravity', 'claude')).toBe(false)
+  it('offers every other engine in both directions', () => {
+    for (const from of ENGINE_IDS)
+      for (const to of ENGINE_IDS) expect(canDispatchInto(from, to)).toBe(from !== to)
   })
 
   it('still lets Claude, opencode and pi dispatch into each other', () => {

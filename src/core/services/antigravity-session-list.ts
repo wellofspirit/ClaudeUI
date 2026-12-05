@@ -66,7 +66,8 @@ import { noteAgyAuthMethods, noteAgySignedIn, noteAgySignedOut } from '../antigr
 import { noteAgyCatalogFromSession } from '../antigravity/model-discovery'
 import { AGY_ZERO_TOTALS, agyStatusLine } from '../antigravity/agy-status-line'
 import { convertAgyReplay } from '../antigravity/history'
-import { getSessionMeta } from './db'
+import { getAgyConversationMeta, getSessionMeta } from './db'
+import { isDispatchTargetSession } from './dispatch-target-ledger'
 import { dispatchedCostEntriesFor } from './dispatched-cost-entries'
 import { logger } from './logger'
 import { PERSISTED_SESSIONS_DIR } from './persisted-sessions-dir'
@@ -135,7 +136,7 @@ export function toAgySessionInfos(rows: readonly AcpSessionInfo[]): SessionInfo[
     if (!row || !isAgyConversationId(row.sessionId)) continue
     const cwd = typeof row.cwd === 'string' ? row.cwd : ''
     if (!cwd || !path.isAbsolute(cwd)) continue
-    if (isNeutralCwd(cwd)) continue
+    if (isNeutralCwd(cwd) || isDispatchTargetSession(row.sessionId)) continue
     const updated = typeof row.updatedAt === 'string' ? Date.parse(row.updatedAt) : NaN
     const timestamp = Number.isFinite(updated) ? updated : 0
     result.push({
@@ -581,7 +582,10 @@ function cachedLoad(sessionId: string): EngineHistoryLoad | undefined {
   // Least recently used goes first: a hit moves to the end.
   loadCache.delete(sessionId)
   loadCache.set(sessionId, hit)
-  return copyLoad(hit.load)
+  const load = copyLoad(hit.load)
+  // Another ClaudeUI instance may have metered a prompt since this replay was cached.
+  load.statusLine = coldStatusLine(sessionId, load.statusLine?.contextWindow ?? null)
+  return load
 }
 
 function cacheLoad(sessionId: string, load: EngineHistoryLoad, updatedAt: number | null): void {
@@ -757,15 +761,26 @@ async function readThroughReader(sessionId: string, afterLive = false): Promise<
   noteAgyCatalogFromSession(read.answer)
   const baseTimestamp = updatedAt !== null && updatedAt > 0 ? updatedAt : Date.now()
   const { messages, context } = convertAgyReplay(read.updates, { baseTimestamp })
-  // agy replays no per-turn usage: the cold line carries the context meter and the dispatched spend.
-  const statusLine = context
-    ? agyStatusLine(context, AGY_ZERO_TOTALS, { modelCosts: dispatchedCostEntriesFor(sessionId) })
-    : null
+  const statusLine = coldStatusLine(sessionId, context)
   // The load reports agy's default model, not the conversation's (the model-switch bug): no seed.
   const load: EngineHistoryLoad = { messages, statusLine, lastModel: null, lastReasoning: null }
   // A change that came while it read (a turn's end, a delete) makes it stale: not kept.
   if (loadGeneration(sessionId) === generation) cacheLoad(sessionId, load, updatedAt)
   return load
+}
+
+/** agy replays the context meter but not usage. A new routing id still owns the same totals;
+ * a TUI conversation has no recorded counts. */
+function coldStatusLine(
+  sessionId: string,
+  context: { used: number; size: number } | null
+): EngineHistoryLoad['statusLine'] {
+  const meta = getAgyConversationMeta(sessionId)
+  return context || meta
+    ? agyStatusLine(context ?? { used: 0, size: 0 }, meta?.totals ?? AGY_ZERO_TOTALS, {
+        modelCosts: dispatchedCostEntriesFor(sessionId)
+      })
+    : null
 }
 
 function loadFailed(sessionId: string, err: unknown): EngineHistoryLoad {

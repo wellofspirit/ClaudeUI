@@ -32,6 +32,7 @@ import type {
   ChatMessage,
   ContentBlock,
   EngineId,
+  PendingApproval,
   TaskNotification
 } from '../../../shared/types'
 import {
@@ -39,6 +40,7 @@ import {
   dispatchPlaceholderDescription,
   type ToolView
 } from '../../../shared/tool-kinds'
+import { hostedToolName } from '../../../shared/hosted-tools'
 import { ENGINE_META } from '../../../shared/engine-meta'
 import { useActiveSession } from '../stores/session-store'
 import { engineToolMap } from '../components/chat/tool-registry/engine-tool-maps'
@@ -161,6 +163,8 @@ export interface ScannedEntry {
   type?: string
   dispatch?: { engine: string; model?: string }
   description: string
+  /** An agy MCP server can shadow our dispatch tool. Its spelling alone does not prove a spawn. */
+  needsHostedProof?: true
   /** The model the spawn asked for (`view.model`; pi: the host's result line). Agents only. */
   requestedModel?: string
   hasResult: boolean
@@ -297,6 +301,9 @@ function scanTranscript(messages: ChatMessage[], engineId: EngineId): ScannedEnt
         ...(view?.model ? { requestedModel: view.model } : {}),
         hasResult: !!result,
         resultIsError: !!result?.isError,
+        ...(engineId === 'antigravity' && hostedToolName(block.toolName, 'agy') === 'dispatch_agent'
+          ? { needsHostedProof: true as const }
+          : {}),
         // Since 2.1.219 an agent's input usually omits it — hence the lifecycle.
         isBackground: !!view?.background,
         ...(engineId === 'claude' &&
@@ -638,6 +645,34 @@ function withRunningDescendants(agents: readonly AgentRosterRow[]): AgentRosterR
   )
 }
 
+/** Proof is live state, never baked into a cached transcript walk. Pending asks carry the
+ * gate's resolution; after the ask (and on reopen) only the dispatcher's task records prove
+ * a real dispatch. A result from the MCP server does not. Omit an unproven subtree as a unit. */
+function confirmedRosterTree(
+  tree: RosterEntry[],
+  approvals: readonly PendingApproval[],
+  active: Record<string, ActiveTask>,
+  terminal: TaskNotification[]
+): RosterEntry[] {
+  if (!tree.some((entry) => entry.needsHostedProof)) return tree
+  const omitted = new Set<string>()
+  return tree.filter((entry) => {
+    const id = entry.toolUseId
+    if (!(entry.parentToolUseId && omitted.has(entry.parentToolUseId))) {
+      if (!entry.needsHostedProof) return true
+      const ask = approvals.find((a) => a.toolUseId === id)
+      if (
+        ask
+          ? ask.ours === true
+          : active[id]?.taskType === 'dispatch' || latestNotification(terminal, id)
+      )
+        return true
+    }
+    omitted.add(id)
+    return false
+  })
+}
+
 const NO_BUCKETS: Buckets = {}
 const NO_TYPES: string[] = []
 
@@ -707,6 +742,7 @@ export function useAgentRoster(): AgentRoster {
   const activeTasks = useActiveSession((s) => s.activeTasks)
   const taskNotifications = useActiveSession((s) => s.taskNotifications)
   const taskProgressMap = useActiveSession((s) => s.taskProgressMap)
+  const pendingApprovals = useActiveSession((s) => s.pendingApprovals)
   const openedTaskToolUseIds = useActiveSession((s) => s.openedTaskToolUseIds)
   const isHistorical = useActiveSession((s) => s.isHistorical)
   const turnRunning = useActiveSession((s) => s.status.state === 'running')
@@ -743,7 +779,13 @@ export function useAgentRoster(): AgentRoster {
       engineId: engineId ?? 'claude',
       turnRunning
     }
-    const settled = settleOrphans(tree, (entry) => toRow(entry, opts), opts)
+    const confirmed = confirmedRosterTree(
+      tree,
+      pendingApprovals ?? [],
+      opts.activeTasks,
+      opts.notifications
+    )
+    const settled = settleOrphans(confirmed, (entry) => toRow(entry, opts), opts)
     const shellRows = shells.map((entry) => toRow({ ...entry, depth: 0 }, opts))
     const unified = unifyRows(
       settled,
@@ -768,6 +810,7 @@ export function useAgentRoster(): AgentRoster {
   }, [
     tree,
     shells,
+    pendingApprovals,
     activeTasks,
     taskNotifications,
     taskProgressMap,

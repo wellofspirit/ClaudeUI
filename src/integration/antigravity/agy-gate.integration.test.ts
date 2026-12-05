@@ -30,13 +30,13 @@ import { tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 
 const events = vi.hoisted(() => [] as Array<{ channel: string; payload: any }>)
-vi.mock('../../core/services/sync-host', () => ({
+vi.mock('../../core/services/sync-host', async (original) => ({
+  ...(await original<typeof import('../../core/services/sync-host')>()),
   emitEvent: (channel: string, args: unknown[]) => events.push({ channel, payload: args[1] }),
   addExtraSink: () => {},
   removeExtraSink: () => {},
   extraSinks: () => new Set()
 }))
-vi.mock('../../core/services/db', () => ({ dispatchedCostsByRouting: () => [] }))
 
 import { AntigravitySession } from '../../core/antigravity/AntigravitySession'
 import { isKnownAgyTool } from '../../core/antigravity/agy-ladder-adapter'
@@ -45,7 +45,7 @@ import type { ApprovalDecision, PermissionMode } from '../../shared/types'
 
 const REAL_HOME = userInfo().homedir
 const AGY = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = !process.env.AGY_INTEGRATION_TESTS || !existsSync(AGY)
+const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY)
 const MODEL = 'google/gemini-4-hydrogen'
 const TURN_MS = 240_000
 const BYPASS = 'permission checks may have been bypassed'

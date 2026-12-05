@@ -32,9 +32,13 @@
  */
 import path from 'node:path'
 import { homedir } from 'node:os'
+import { isSessionToolName, type SessionToolName } from '../../shared/session-tools-description'
+import { AGY_HOSTED_SERVER, AGY_HOSTED_TOOL_NAMES, agyHostedBareName } from './agy-hosted-names'
+import type { AgyKnownServer } from './agy-mcp-config'
 import { parseClaudeRule } from '../opencode/permission-compiler'
 import {
   decideWithSource,
+  sessionToolDenyRule,
   type MergedClaudeRules,
   type PermissionDecisionSource,
   type PermissionEngineContext,
@@ -73,8 +77,16 @@ export interface AgyGateContext {
   geminiDir: { spelled: string; canonical: string }
   /** The session's agy conversation (the ACP session id): every call's `rootConversationId`. */
   rootConversationId: string
-  /** MCP server names agy may run: the ones ClaudeUI passed plus `agy mcp list` at session start. */
-  mcpServers: readonly string[]
+  mcpServers: readonly AgyKnownServer[]
+  /** A watched global config cannot be read. No MCP identity or allow is trustworthy. */
+  mcpGlobalsUnknown?: boolean
+  nonUserInput?: boolean
+  hostedReady?: boolean
+  target?: { handBack: boolean; canMessage: boolean }
+  sessionToolsGate?: (
+    name: SessionToolName,
+    args: Record<string, unknown>
+  ) => { behavior: 'allow' | 'ask' } | { behavior: 'deny'; message: string }
   /** The gate's own files and folders (the global and workspace `hooks.json`, the hook script's folder). */
   gateFiles: readonly string[]
   /**
@@ -124,6 +136,10 @@ export type AgyVerdictSource =
   | 'agy-spawn'
   /** `send_message` to a conversation outside this session's tree (refused in every mode). */
   | 'agy-recipient'
+  | 'agy-hosted-profile'
+  | 'agy-session-tool'
+  | 'target-hand-back'
+  | 'target-message'
 
 export interface AgyVerdict {
   decision: 'allow' | 'ask' | 'deny'
@@ -136,6 +152,8 @@ export interface AgyVerdict {
   humanOnly?: boolean
   /** Answer `allow` (agy decides) rather than `auto_approve` in the non-auto modes. */
   defer?: boolean
+  /** Only a vetted MCP rung may bypass agy's native MCP prompt in judged auto. */
+  approveInAuto?: boolean
   /** The ladder call this verdict answers, and the ladder's own verdict. */
   call?: AgyLadderCall
   ladder?: PermissionVerdict
@@ -157,6 +175,8 @@ export interface AgyFactsCheck {
 export interface AgyEvaluation {
   /** agy's auto mode judges what the rules leave open. */
   auto: boolean
+  /** Assigned only after checking origin, readiness, profile and root. */
+  hostedBare?: string
   /** The ladder mode the call was decided under. */
   mode: 'default' | 'acceptEdits' | 'plan' | 'auto'
   verdicts: AgyVerdict[]
@@ -331,7 +351,12 @@ export function agyForceAskHonoured(
   child: boolean,
   agyMode: string | null | undefined
 ): boolean {
-  if (child) return CHILD_FORCE_ASK.has(name)
+  if (child)
+    return (
+      CHILD_FORCE_ASK.has(name) ||
+      (name.startsWith(MCP_PREFIX) &&
+        (agyMode === 'default' || agyMode === 'accept-edits' || agyMode === 'auto'))
+    )
   const asking = agyModeHonoursEditAsks(agyMode)
   return (
     (asking ? ROOT_FORCE_ASK_ASKING : ROOT_FORCE_ASK_EDIT_ACCEPTING).has(name) ||
@@ -447,15 +472,37 @@ function agyMcpRuleHit(agyName: string, rules: readonly string[]): string | unde
  */
 export function resolveAgyMcpName(
   agyName: string,
-  servers: readonly string[]
-): { server: string; tool: string } | undefined {
-  const known = [...new Set(servers.filter((s) => typeof s === 'string' && s !== ''))]
-  const candidates = known.filter((s) => agyName.startsWith(`${MCP_PREFIX}${broadMcpSpelling(s)}_`))
-  if (candidates.length !== 1 || !KNOWN_MCP_SPELLING.test(candidates[0])) return undefined
-  const server = candidates[0]
+  servers: readonly AgyKnownServer[]
+): { server: string; tool: string; origin: AgyKnownServer['origin'] } | undefined {
+  // Stored names are historical: re-passing the exact same name supersedes its history, not a
+  // differently spelled alias or a live agy global (globals take precedence over passed servers).
+  const candidates = servers.filter(
+    (s) => s.name && agyName.startsWith(`${MCP_PREFIX}${broadMcpSpelling(s.name)}_`)
+  )
+  const current = new Set(
+    candidates.filter((s) => s.origin === 'hosted' || s.origin === 'claudeui').map((s) => s.name)
+  )
+  const unique = new Map(
+    candidates
+      .filter((s) => s.origin !== 'stored' || !current.has(s.name))
+      .map((s) => [`${s.origin}:${s.name}`, s])
+  )
+  if (unique.size !== 1) return undefined
+  const [candidate] = unique.values()
+  if (candidate.origin === 'stored' || !KNOWN_MCP_SPELLING.test(candidate.name)) return undefined
+  const server = candidate.name
   const tool = agyName.slice(`${MCP_PREFIX}${agyMcpSpelling(server)}_`.length)
-  if (tool === '' || tool.includes('__')) return undefined
-  return { server, tool }
+  // The ladder's canonical separator is `__`. Do not synthesize a key which an allow for
+  // a different server/tool could prefix (server `a_` or `a__b`, tool `_b`).
+  if (
+    server.endsWith('_') ||
+    server.includes('__') ||
+    tool === '' ||
+    tool.startsWith('_') ||
+    tool.includes('__')
+  )
+    return undefined
+  return { server, tool, origin: candidate.origin }
 }
 
 /** The hostname of an http(s) URL (`''` for `about:blank`), or undefined when it is neither. */
@@ -485,17 +532,22 @@ function domainMatches(host: string, domain: string): boolean {
   return d !== '' && host !== '' && (host === d || host.endsWith(`.${d}`))
 }
 
+function namesBareTool(rule: string, bare: string): boolean {
+  const parsed = parseClaudeRule(rule)
+  return parsed?.tool === bare && parsed.specifier === undefined
+}
+
 function exactField(message: string): AgyVerdict {
   return { decision: 'ask', source: 'agy-exact-field', humanOnly: true, message }
 }
 
 /** The ladder mode a ClaudeUI mode runs under on agy; anything unknown is `default` (never an allow-everything base). */
-export function agyGateMode(ctx: Pick<AgyGateContext, 'mode' | 'agyAuto'>): {
+export function agyGateMode(ctx: Pick<AgyGateContext, 'mode' | 'agyAuto' | 'nonUserInput'>): {
   auto: boolean
   mode: AgyEvaluation['mode']
 } {
   if ((ctx.mode === 'auto' || ctx.mode === 'full') && ctx.agyAuto)
-    return { auto: true, mode: 'auto' }
+    return ctx.nonUserInput ? { auto: false, mode: 'default' } : { auto: true, mode: 'auto' }
   if (ctx.mode === 'acceptEdits' || ctx.mode === 'plan') return { auto: false, mode: ctx.mode }
   return { auto: false, mode: 'default' }
 }
@@ -534,6 +586,7 @@ class Evaluator {
   private readonly verdicts: AgyVerdict[] = []
   private readonly calls: AgyLadderCall[] = []
   private readonly facts: AgyFactsCheck[] = []
+  private hostedBare?: string
   private readonly artifactRoots: string[]
   private readonly geminiRoots: string[]
   private readonly gateRoots: string[]
@@ -580,6 +633,7 @@ class Evaluator {
     this.dispatch()
     return {
       auto: this.auto,
+      ...(this.hostedBare ? { hostedBare: this.hostedBare } : {}),
       mode: this.mode,
       verdicts: this.verdicts,
       calls: this.calls,
@@ -688,14 +742,41 @@ class Evaluator {
   private ladder(
     tool: string,
     input: Record<string, unknown>,
-    opts: { spawn?: boolean; cwd?: string } = {}
+    opts: { spawn?: boolean; cwd?: string; passedMcp?: boolean; hosted?: boolean } = {}
   ): AgyVerdict {
     const call = { tool, input }
     this.calls.push(call)
-    const ladder = decideWithSource(tool, input, {
-      ...this.ladderCtx,
-      ...(opts.cwd ? { cwd: opts.cwd } : {})
-    })
+    let context = this.ladderCtx
+    if (opts.hosted) {
+      // pi registers bare tools, but its rule vocabulary has no bare dispatch_agent rule. Translate
+      // this tool's exact allow into its MCP spelling; keep the call bare for kind and session keys.
+      // As in Claude Code, server-wide and all-MCP allows include dispatch_agent.
+      const canonical = `mcp__${AGY_HOSTED_SERVER}__${tool}`
+      context = {
+        ...context,
+        rules: {
+          ...context.rules,
+          allow: context.rules.allow.map((r) => (namesBareTool(r, tool) ? canonical : r))
+        },
+        mcpRuleKey: (r) =>
+          r === canonical || r === `mcp__${AGY_HOSTED_SERVER}` || r === 'mcp' ? tool : r
+      }
+    }
+    if (opts.cwd) context = { ...context, cwd: opts.cwd }
+    let ladder = decideWithSource(tool, input, context)
+    let approveInAuto = false
+    if (this.auto && opts.passedMcp && ladder.decision !== 'deny' && ladder.source !== 'ask-rule') {
+      const consent = decideWithSource(tool, input, { ...context, judge: false })
+      if (
+        consent.decision === 'allow' &&
+        (consent.source === 'allow-rule' ||
+          consent.source === 'session-allow' ||
+          consent.source === 'hosted-auto-allow')
+      ) {
+        ladder = consent
+        approveInAuto = true
+      }
+    }
     // PiSession's spawn rung (ADR-089 Q1): no card for launching or messaging an agent in a
     // non-auto mode (plan included: every action the agent takes is gated by this same live
     // mode), unless the user's Agent/Task rule says otherwise.
@@ -711,6 +792,7 @@ class Evaluator {
     return {
       decision: ladder.decision,
       source: ladder.source,
+      ...(approveInAuto ? { approveInAuto: true } : {}),
       ...(ladder.rule === undefined ? {} : { rule: ladder.rule }),
       ...(message === undefined ? {} : { message }),
       ...(ladder.source === 'ask-rule' ||
@@ -937,13 +1019,73 @@ class Evaluator {
 
   /** `mcp_<server>_<tool>`: deny/ask rules from the rule side; the resolved name for everything else. */
   private mcpTool(agyName: string): void {
-    const resolved = resolveAgyMcpName(agyName, this.ctx.mcpServers)
+    const resolved = this.ctx.mcpGlobalsUnknown
+      ? undefined
+      : resolveAgyMcpName(agyName, this.ctx.mcpServers)
+    if (
+      resolved?.origin === 'hosted' &&
+      resolved.server === AGY_HOSTED_SERVER &&
+      this.ctx.hostedReady
+    ) {
+      const target = this.ctx.target
+      const bare = agyHostedBareName(agyName)
+      const profile = target ? AGY_HOSTED_TOOL_NAMES.target : AGY_HOSTED_TOOL_NAMES.session
+      if (
+        !bare ||
+        !profile.includes(bare) ||
+        this.call.conversationId !== this.call.rootConversationId ||
+        (target &&
+          ((bare === 'hand_back' && !target.handBack) ||
+            (bare === 'session_message' && !target.canMessage)))
+      ) {
+        this.verdicts.push({
+          decision: 'deny',
+          source: 'agy-hosted-profile',
+          message: `${agyName} is not offered here.`
+        })
+        return
+      }
+      this.hostedBare = bare
+      if (target && bare === 'hand_back') {
+        this.verdicts.push({ decision: 'allow', source: 'target-hand-back', approveInAuto: true })
+        return
+      }
+      const denied = this.restrictiveMcpRule('deny', agyName, bare)
+      if (denied) {
+        this.verdicts.push({ decision: 'deny', source: 'deny-rule', rule: denied })
+        return
+      }
+      if (target && bare === 'session_message') {
+        this.verdicts.push({ decision: 'allow', source: 'target-message', approveInAuto: true })
+        return
+      }
+      const asked = this.restrictiveMcpRule('ask', agyName, bare)
+      if (asked)
+        this.verdicts.push({ decision: 'ask', source: 'ask-rule', rule: asked, humanOnly: true })
+      if (isSessionToolName(bare)) {
+        const gate = this.ctx.sessionToolsGate?.(bare, this.call.args) ?? {
+          behavior: 'deny',
+          message: 'Session tool policy is unavailable.'
+        }
+        this.verdicts.push({
+          decision: gate.behavior,
+          source: 'agy-session-tool',
+          ...(gate.behavior === 'deny' ? { message: gate.message } : {}),
+          humanOnly: gate.behavior === 'ask',
+          approveInAuto: gate.behavior === 'allow'
+        })
+      } else
+        this.verdicts.push(this.ladder(bare, this.call.args, { hosted: true, passedMcp: true }))
+      return
+    }
+    this.mcpRuleTiers(agyName)
     this.verdicts.push(
-      resolved
-        ? this.ladder(`mcp__${resolved.server}__${resolved.tool}`, this.call.args)
+      resolved && resolved.origin !== 'hosted'
+        ? this.ladder(`mcp__${resolved.server}__${resolved.tool}`, this.call.args, {
+            passedMcp: resolved.origin === 'claudeui'
+          })
         : this.ladder(`agy:${agyName}`, this.call.args)
     )
-    this.mcpRuleTiers(agyName)
   }
 
   /** `call_mcp_tool`, `read_resource`, `list_resources`: the MCP rules by the server they name. */
@@ -960,7 +1102,9 @@ class Evaluator {
       )
       return
     }
-    if (name === 'call_mcp_tool') {
+    if (this.ctx.mcpGlobalsUnknown) {
+      this.verdicts.push(this.ladder(`agy:${name}`, args))
+    } else if (name === 'call_mcp_tool') {
       // A call through the generic tool: the user's rules for that server and tool, exactly.
       this.verdicts.push(
         this.ladder(`mcp__${server}__${tool}`, isRecord(args.Arguments) ? args.Arguments : {})
@@ -972,16 +1116,41 @@ class Evaluator {
     this.mcpRuleTiers(`${MCP_PREFIX}${broadMcpSpelling(server)}_${broadMcpSpelling(tool)}`)
   }
 
+  private restrictiveMcpRule(
+    tier: 'deny' | 'ask',
+    agyName: string,
+    bare: string | null
+  ): string | undefined {
+    const rules = this.ctx.rules[tier]
+    const hit = agyMcpRuleHit(agyName, rules)
+    if (hit !== undefined || !bare) return hit
+    return (
+      rules.find((r) => namesBareTool(r, bare)) ??
+      (tier === 'deny' && isSessionToolName(bare)
+        ? sessionToolDenyRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
+        : undefined)
+    )
+  }
+
   private mcpRuleTiers(agyName: string): void {
-    const deny = agyMcpRuleHit(agyName, this.ctx.rules.deny)
+    // An unreadable config must not weaken deny/ask on a possibly hosted spelling. Never
+    // use a bare spelling inferred this way for an allow, a session key or a hosted record.
+    const bare = this.ctx.mcpGlobalsUnknown ? agyHostedBareName(agyName) : null
+    const deny = this.restrictiveMcpRule('deny', agyName, bare)
     if (deny !== undefined) {
       this.verdicts.push({ decision: 'deny', source: 'deny-rule', rule: deny })
       return
     }
-    const ask = agyMcpRuleHit(agyName, this.ctx.rules.ask)
+    const ask = this.restrictiveMcpRule('ask', agyName, bare)
     if (ask !== undefined) {
       this.verdicts.push({ decision: 'ask', source: 'ask-rule', rule: ask, humanOnly: true })
     }
+    if (this.ctx.mcpGlobalsUnknown)
+      this.verdicts.push(
+        exactField(
+          "Antigravity's global MCP config cannot be read, so ClaudeUI cannot verify this server."
+        )
+      )
   }
 
   // -- the web --------------------------------------------------------------

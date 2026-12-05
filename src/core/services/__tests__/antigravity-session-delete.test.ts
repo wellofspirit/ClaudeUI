@@ -15,13 +15,17 @@ import path from 'node:path'
 
 const mocks = vi.hoisted(() => ({
   meta: vi.fn(),
+  deleteMeta: vi.fn(),
   findListed: vi.fn(),
   forget: vi.fn(),
   refresh: vi.fn(),
   problem: vi.fn(),
   logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() }
 }))
-vi.mock('../db', () => ({ getSessionMeta: mocks.meta }))
+vi.mock('../db', () => ({
+  getSessionMeta: mocks.meta,
+  deleteAgyConversationMeta: mocks.deleteMeta
+}))
 vi.mock('../antigravity-session-list', () => ({
   findListedAgySession: mocks.findListed,
   forgetAgySession: mocks.forget,
@@ -151,6 +155,7 @@ describe('deleteAntigravitySession: the accepted delete', () => {
     expect(has(brain(ROOT)) || has(brain(CHILD))).toBe(false)
     expect(has(dbFile(SEED)) && has(path.join(brain(SEED), 'scratch', 'notes.md'))).toBe(true)
     expect(mocks.forget).toHaveBeenCalledWith(ROOT)
+    expect(mocks.deleteMeta.mock.calls).toEqual([[ROOT]])
     expect(changed).toEqual([ROOT])
     expect(isAgyDeleteLocked(ROOT) || isAgyDeleteLocked(CHILD)).toBe(false)
   })
@@ -249,6 +254,7 @@ describe('deleteAntigravitySession: a live start racing the delete (minor 5)', (
     await expect(deleteAntigravitySession(ROOT, deps)).resolves.toBe(false)
     expect(agy.calls).toEqual([])
     expect(has(dbFile(ROOT)) && has(brain(ROOT))).toBe(true)
+    expect(mocks.deleteMeta).not.toHaveBeenCalled()
     stuck.cancel()
   })
 })

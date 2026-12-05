@@ -16,9 +16,19 @@
  * views keep what the tool printed (`output`, `content`), the bodies draw those, and the exit
  * code and a partial read become the card's chips.
  */
-import type { EngineToolMap, ToolKind, ToolView } from '../../../../../shared/tool-kinds'
+import {
+  dispatchTaskView,
+  type EngineToolMap,
+  type ToolKind,
+  type ToolView
+} from '../../../../../shared/tool-kinds'
 import { antigravityToolKind } from '../../../../../shared/antigravity-tool-kinds'
-import { firstPartyDisplayName, hostedToolView } from '../../../../../shared/hosted-tools'
+import {
+  AGY_HOSTED_TOOL_PREFIX,
+  firstPartyDisplayName,
+  hostedToolName,
+  hostedToolView
+} from '../../../../../shared/hosted-tools'
 import type { AskUserQuestion, ContentBlock } from '../../../../../shared/types'
 
 type ToolResultBlock = Extract<ContentBlock, { type: 'tool_result' }>
@@ -165,6 +175,7 @@ function antigravityNormalize(
   const inp = input ?? {}
 
   // ClaudeUI's own card kinds (diagram, mockup) read the same on every engine.
+  const bare = toolName && hostedToolName(toolName, 'agy')
   const hosted = hostedToolView(kind, inp, result, toolName)
   if (hosted) return hosted
 
@@ -239,6 +250,9 @@ function antigravityNormalize(
     }
 
     case 'task': {
+      if (bare === 'dispatch_agent' && typeof inp.engine === 'string') {
+        return dispatchTaskView({ ...inp, engine: inp.engine, runInBackground: true })
+      }
       const role = field(inp, 'Role', 'role')
       const type = field(inp, 'TypeName', 'typeName')
       return {
@@ -315,7 +329,13 @@ function antigravityDisplayName(toolName: string): string {
   const own = Object.hasOwn(ANTIGRAVITY_DISPLAY_NAMES, toolName)
     ? ANTIGRAVITY_DISPLAY_NAMES[toolName]
     : undefined
-  return firstPartyDisplayName(toolName, 'mcp') ?? own ?? agyMcpLabel(toolName) ?? toolName
+  return (
+    firstPartyDisplayName(toolName, 'agy') ??
+    firstPartyDisplayName(toolName, 'mcp') ??
+    own ??
+    agyMcpLabel(toolName) ??
+    toolName
+  )
 }
 
 export const AntigravityEngineToolMap: EngineToolMap = {
@@ -323,4 +343,19 @@ export const AntigravityEngineToolMap: EngineToolMap = {
   normalize: antigravityNormalize,
   displayName: antigravityDisplayName,
   hidden: HIDDEN_TOOLS
+}
+
+/** A global agy MCP server can shadow our shim. Its pending ask is a plain MCP card, even
+ * when its wire name looks exactly like a first-party tool. Other tools on this map keep their kind. */
+const unverifiedAgyMap: EngineToolMap = {
+  ...AntigravityEngineToolMap,
+  kindOf: (name) => (name.startsWith(AGY_HOSTED_TOOL_PREFIX) ? 'mcp' : antigravityToolKind(name)),
+  displayName: (name) =>
+    name.startsWith(AGY_HOSTED_TOOL_PREFIX) ? agyMcpLabel(name)! : antigravityDisplayName(name)
+}
+
+export function approvalToolMap(map: EngineToolMap, approval?: { ours?: boolean }): EngineToolMap {
+  return map === AntigravityEngineToolMap && approval && approval.ours !== true
+    ? unverifiedAgyMap
+    : map
 }

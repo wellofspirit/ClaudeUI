@@ -91,6 +91,9 @@ const AGY_MODE_OF: Record<string, string> = {
   auto: 'auto'
 }
 
+export const passed = (...names: string[]) =>
+  names.map((name) => ({ name, origin: 'claudeui' as const }))
+
 export function gateCtx(tree: GateTree, overrides: CtxOverrides = {}): AgyGateContext {
   const { rules: ruleOverrides, ...rest } = overrides
   return {
@@ -101,7 +104,7 @@ export function gateCtx(tree: GateTree, overrides: CtxOverrides = {}): AgyGateCo
     sessionAllows: new Set(),
     geminiDir: { spelled: tree.gem, canonical: tree.gemReal },
     rootConversationId: ROOT,
-    mcpServers: ['probe echo', 'claude-ui.collab-x'],
+    mcpServers: passed('probe echo', 'claude-ui.collab-x'),
     gateFiles: [
       path.join(tree.gem, 'config', 'hooks.json'),
       tree.hookDir,

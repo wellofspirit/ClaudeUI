@@ -17,13 +17,14 @@
 import type { EngineId } from './types'
 
 /** Engines a session can dispatch to (a session never dispatches to its own). */
-export type DispatchTargetEngine = Extract<EngineId, 'claude' | 'opencode' | 'pi'>
+export type DispatchTargetEngine = EngineId
 
 /** What each target is, in the description's own words. */
 export const DISPATCH_TARGET_BLURBS: Record<DispatchTargetEngine, string> = {
   claude: "Anthropic's models",
   opencode: 'fronts non-Anthropic model vendors, e.g. GPT or Gemini models',
-  pi: 'an alternative coding-agent harness'
+  pi: 'an alternative coding-agent harness',
+  antigravity: "Google's Antigravity coding agent"
 }
 
 /**
@@ -34,7 +35,8 @@ export const DISPATCH_TARGET_BLURBS: Record<DispatchTargetEngine, string> = {
 export const OWN_SUBAGENT_TOOL: Record<DispatchTargetEngine, string> = {
   claude: 'Agent',
   pi: 'agent',
-  opencode: 'subagent'
+  opencode: 'subagent',
+  antigravity: 'invoke_subagent'
 }
 
 /** `a (blurb), b (blurb) or c (blurb)` */

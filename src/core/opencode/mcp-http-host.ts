@@ -48,6 +48,13 @@ export interface HostedSkill {
 }
 
 export interface McpHttpHostOptions {
+  /** agy's stdio shim prefers one JSON response; opencode keeps the SDK's SSE default. */
+  jsonResponse?: boolean
+  /** One agy host serves just one shim. A successful re-initialize replaces a dead shim's
+   * transport even when no DELETE arrived. opencode needs multiple concurrent sessions. */
+  singleSession?: boolean
+  /** Only opencode's plugin needs the skill-catalog route. */
+  skills?: boolean
   /** The Claude skill catalog for a directory (`GET /skills`). Default: the real resolver. */
   skillCatalog?: (directory: string) => ClaudeSkillCatalog
 }
@@ -97,7 +104,14 @@ export async function startMcpHttpHost(
     const session = {} as Session
     session.transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
+      enableJsonResponse: options.jsonResponse,
       onsessioninitialized: (id) => {
+        if (options.singleSession) {
+          for (const [oldId, old] of sessions) {
+            sessions.delete(oldId)
+            void old.transport.close().catch(() => {})
+          }
+        }
         sessions.set(id, session)
       }
     })
@@ -131,6 +145,10 @@ export async function startMcpHttpHost(
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ error: 'malformed URL' }))
+      return
+    }
+    if (options.skills === false && url.pathname !== '/mcp') {
+      res.writeHead(404).end()
       return
     }
     if (req.method === 'GET' && url.pathname === '/skills') {

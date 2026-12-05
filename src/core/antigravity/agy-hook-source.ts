@@ -18,7 +18,15 @@
  */
 
 /** Bump with every change to {@link AGY_HOOK_SOURCE}. */
-export const AGY_HOOK_VERSION = '2'
+export const AGY_HOOK_VERSION = '3'
+
+/** Omitted only at toolCall.args's top level. Shared with the consent hash for ACP and MCP. */
+export const AGY_STRIPPED_ARGS = [
+  'Content',
+  'Replacement',
+  'CodeContent',
+  'ReplacementChunks'
+] as const
 
 export const AGY_HOOK_FILE = 'claudeui-agy-hook.cjs'
 
@@ -45,6 +53,7 @@ export const AGY_HOOK_TIMEOUT_ENV = 'CLAUDEUI_AGY_HOOK_TIMEOUT_MS'
 /** The environment `agy acp` gets: the hook, its runtime, and the gate's address and token. */
 export const AGY_HOOK_ENV = {
   hook: 'CLAUDEUI_AGY_HOOK',
+  recorder: 'CLAUDEUI_AGY_REC',
   node: 'CLAUDEUI_AGY_NODE',
   url: 'CLAUDEUI_AGY_GATE_URL',
   token: 'CLAUDEUI_AGY_GATE_TOKEN'
@@ -89,7 +98,7 @@ const MAX_STDIN_BYTES = 64 * 1024 * 1024
 const MAX_ANSWER_BYTES = 64 * 1024
 const MAX_REASON_CHARS = 4000
 // Large content the gate never reads (N5), in the arguments and in the payload itself.
-const STRIPPED = ['Content', 'Replacement', 'CodeContent', 'ReplacementChunks']
+const STRIPPED = ${JSON.stringify(AGY_STRIPPED_ARGS)}
 const STRIPPED_TOP = ['lastUserInput']
 
 let done = false

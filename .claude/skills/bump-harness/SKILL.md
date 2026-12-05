@@ -60,6 +60,7 @@ the PR.
   (ADR-025, Antigravity). Re-check that `clean` still leaves `brain/` alone and still takes no `--gemini-dir`.
   Re-probe (P-D3) that agy still keeps exactly one `conversations/<id>.db` per conversation and that `clean` still
   leaves `brain/<id>/` behind: delete removes a brain only on that `.db`'s absence (plus agy's "not found" for a ghost).
+  On every agy bump, steer during a pending question and re-probe the ACP refusal (`-32603`, “waiting for a permission or question answer”); verify the running prompt stays unanswered and update the runner's matcher and fixture if the wording changes.
 
 Each lists the files that must move with the pin and links to the procedure that already exists
 for that engine. Follow the linked procedure; the checklist is what past bumps forgot.

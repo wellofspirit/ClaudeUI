@@ -8,9 +8,10 @@
  * `providerIdForBucket` is that rule and `providerLabel` names its answer.
  *
  * The rule reads the SUBSCRIPTION out of the account key first, because that is
- * what a plan's limits and its bill belong to (ADR-071 §3). Only a row with no
- * subscription in its key — an API key, an engine's own credentials, or history
- * from before attribution — falls back to the vendor it was billed through.
+ * what a plan's limits and its bill belong to (ADR-071 §3). An engine-native
+ * account on the engine's own plan groups by that plan, not by model vendor:
+ * Antigravity's Claude and Gemini turns share one Google AI Pro quota. A key
+ * that identifies no plan falls back to the vendor it was billed through.
  *
  * shared/ — pure string mapping, renderer-safe. The dashboard query groups by
  * this and the renderer colours by it, so both must read the same function:
@@ -19,6 +20,8 @@
 
 /** The `anthropic:<org>:<account>` key prefix, and the provider id it means. */
 const ANTHROPIC_PROVIDER = 'anthropic'
+/** Antigravity's native account spends its Google plan across model vendors. */
+const ANTIGRAVITY_PROVIDER = 'antigravity'
 /** Every id that names OpenAI: the `chatgpt:` key prefix and the vendor ids. */
 const OPENAI_PROVIDER = 'openai'
 
@@ -35,6 +38,7 @@ export function providerIdForBucket(accountKey: string, vendorId: string): strin
   const prefix = accountKey.split(':')[0]
   if (prefix === ANTHROPIC_PROVIDER) return ANTHROPIC_PROVIDER
   if (OPENAI_ALIASES.has(prefix)) return OPENAI_PROVIDER
+  if (prefix === ANTIGRAVITY_PROVIDER) return ANTIGRAVITY_PROVIDER
   // No subscription in the key: an API key (`<vendor>:key:<digest>`), an
   // engine's own credentials (`<engine>:<vendor>:native`), or `unknown`. What
   // it was billed through is the only provider fact left.
@@ -55,6 +59,8 @@ export function providerLabel(providerId: string): string {
   switch (canonicalProviderId(providerId)) {
     case ANTHROPIC_PROVIDER:
       return 'Anthropic'
+    case ANTIGRAVITY_PROVIDER:
+      return 'Google (Antigravity)'
     case OPENAI_PROVIDER:
       return 'OpenAI'
     default:

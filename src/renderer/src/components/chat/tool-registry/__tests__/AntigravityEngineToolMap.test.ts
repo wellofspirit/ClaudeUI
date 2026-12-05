@@ -42,6 +42,13 @@ describe('AntigravityEngineToolMap.kindOf', () => {
     ['open_browser_url', 'web'],
     ['browser_click', 'web'],
     ['mcp_probe_echo_echo', 'mcp'],
+    ['mcp_claudeui_render_mermaid', 'diagram'],
+    ['mcp_claudeui_show_mockup', 'mockup'],
+    ['mcp_claudeui_generate_image', 'media'],
+    ['mcp_claudeui_dispatch_agent', 'task'],
+    ['mcp_claudeui_session_message', 'mcp'],
+    ['mcp_claudeui_extra_render_mermaid', 'mcp'],
+    ['generate_image', 'unknown'],
     ['mcp_claude-ui_collab-x_echo', 'mcp'],
     ['mcp__claude-ui__render_mermaid', 'diagram'],
     ['ask_question', 'question'],
@@ -59,6 +66,23 @@ describe('AntigravityEngineToolMap.kindOf', () => {
 })
 
 describe('AntigravityEngineToolMap.normalize', () => {
+  it('normalizes agy’s hosted spellings (media vs native; X-Agent vs invoke_subagent)', () => {
+    const view = (name: string, inp = {}) => map.normalize(map.kindOf(name), inp, undefined, name)
+    expect(view('mcp_claudeui_generate_video', { prompt: 'clouds' })).toMatchObject({
+      kind: 'media',
+      media: 'video',
+      prompt: 'clouds'
+    })
+    expect(view('mcp_claudeui_render_mermaid', { source: 'graph TD' })).toMatchObject({
+      kind: 'diagram',
+      source: 'graph TD'
+    })
+    expect(
+      view('mcp_claudeui_dispatch_agent', { engine: 'pi', run_in_background: false })
+    ).toMatchObject({ kind: 'task', dispatch: { engine: 'pi' }, background: true })
+    expect(map.displayName('mcp_claudeui_dispatch_agent')).toBe('X-Agent')
+    expect(map.displayName('mcp_claudeui_session_message')).toBe('Session · message')
+  })
   it('command: CommandLine, what it printed, and the exit code agy prints', () => {
     // cap 02 (scrubbed): agy's header, then the output in the terminal's \r\n.
     const view = map.normalize(

@@ -180,6 +180,7 @@ import {
   settledWithin,
   buildClaudeDispatchMessage
 } from './dispatch-target-shared'
+import { AntigravityTargets, agyTargetMode, agyTargetDead } from './dispatch-antigravity-targets'
 import { PiTargets } from './dispatch-pi-targets'
 import { ClaudeTargets } from './dispatch-claude-targets'
 import { OpencodeTargets } from './dispatch-opencode-targets'
@@ -567,6 +568,7 @@ export class CrossEngineDispatcher {
    */
   private pendingStops = new Map<string, PendingStop>()
   private readonly now: () => number
+  private readonly agyTargets: AntigravityTargets
   private readonly piTargets: PiTargets
   private readonly claudeTargets: ClaudeTargets
   private readonly opencodeTargets: OpencodeTargets
@@ -589,6 +591,7 @@ export class CrossEngineDispatcher {
     this.parents = deps.parents
 
     const host = this.targetHost()
+    this.agyTargets = new AntigravityTargets(host)
     this.piTargets = new PiTargets(host)
     this.claudeTargets = new ClaudeTargets(host)
     this.opencodeTargets = new OpencodeTargets(host)
@@ -902,6 +905,8 @@ export class CrossEngineDispatcher {
     spec: {
       engine: EngineId
       harnessRef: string
+      preallocatedId?: string
+      agyMcpNames?: string[]
       /** Where the target runs ({@link targetCwd}); the parent's own directory is `ctx.cwd`. */
       cwd: string
       model: string
@@ -911,22 +916,26 @@ export class CrossEngineDispatcher {
       handBack: boolean
     }
   ): DispatchTargetRow {
-    const row = this.ledger.create({
-      engine: spec.engine,
-      harnessRef: spec.harnessRef,
-      parentSessionId: ctx.fromRoutingId,
-      parentEngine: ctx.fromEngine,
-      parentToolUseId: ctx.toolUseId ?? null,
-      cwd: spec.cwd,
-      parentCwd: ctx.cwd,
-      model: spec.model,
-      launchMode: liveMode(ctx),
-      accountKey: spec.accountKey,
-      callerRestriction: ctx.callerRestriction ? JSON.stringify(ctx.callerRestriction) : null,
-      name: labelOf(spec.fresh?.name),
-      description: labelOf(spec.fresh?.description),
-      handBack: spec.handBack
-    })
+    const row = this.ledger.create(
+      {
+        engine: spec.engine,
+        harnessRef: spec.harnessRef,
+        parentSessionId: ctx.fromRoutingId,
+        parentEngine: ctx.fromEngine,
+        parentToolUseId: ctx.toolUseId ?? null,
+        cwd: spec.cwd,
+        parentCwd: ctx.cwd,
+        model: spec.model,
+        launchMode: liveMode(ctx),
+        accountKey: spec.accountKey,
+        callerRestriction: ctx.callerRestriction ? JSON.stringify(ctx.callerRestriction) : null,
+        name: labelOf(spec.fresh?.name),
+        description: labelOf(spec.fresh?.description),
+        handBack: spec.handBack,
+        ...(spec.agyMcpNames ? { agyMcpNames: spec.agyMcpNames } : {})
+      },
+      spec.preallocatedId
+    )
     ctx.run.createdTarget = true
     this.bindRun(ctx, row.id, row.harnessRef, row)
     return row
@@ -1024,8 +1033,14 @@ export class CrossEngineDispatcher {
     const existing = this.targets.get(sessionId)
     if (existing) {
       if (existing.kind !== kind || !this.ownedBy(existing, ctx.fromRoutingId)) return null
-      existing.fromRoutingId = ctx.fromRoutingId
-      return { live: existing as Extract<TargetEntry, { kind: K }> }
+      if (existing.kind === 'antigravity' && agyTargetDead(existing)) {
+        // A hand-back can beat process exit: requeueSteers starts the next run before
+        // releaseAfterRun. Rebuild from the ledger, never send into the old transport.
+        this.releaseEntry(sessionId, existing, null)
+      } else {
+        existing.fromRoutingId = ctx.fromRoutingId
+        return { live: existing as Extract<TargetEntry, { kind: K }> }
+      }
     }
     let row: DispatchTargetRow | undefined
     try {
@@ -1110,7 +1125,7 @@ export class CrossEngineDispatcher {
   ): DispatchResult | null {
     const allowed = cfg?.allowedModels
     if (!allowed || allowed.length === 0) return null
-    const canonical = engine === 'opencode' || engine === 'pi'
+    const canonical = engine === 'opencode' || engine === 'pi' || engine === 'antigravity'
     if (
       canonical
         ? allowed.some((a) => canonicalDispatchModel(engine, a) === model)
@@ -1504,6 +1519,7 @@ export class CrossEngineDispatcher {
     if (this.runIsEnding(run)) return 'ending'
     const entry = this.liveEntry(row.id)?.entry
     if (!entry || entry.released || !entry.busy || entry.ctx.run !== run) return 'not-ready'
+    if (entry.kind === 'antigravity' && agyTargetDead(entry)) return 'ending'
     const token = uuidv4()
     const record: SteerRecord = {
       token,
@@ -1525,6 +1541,16 @@ export class CrossEngineDispatcher {
         // at a tool boundary or runs it as a turn of its own, and neither is the run's turn, so the
         // turn accounting (`ownTurnStarted`, which a pushed uuid's `started` sets) must not see it.
         entry.channel.push(buildClaudeDispatchMessage(framed, entry.sessionId, false, token))
+        return 'steered'
+      case 'antigravity':
+        // The runner parks this steer while a card is open. Never start a turn on an
+        // obsolete steer; an unanswered record is requeued by endRunSteers.
+        this.agyTargets.steer(
+          entry,
+          framed,
+          token,
+          () => record.fate === 'pending' && !this.runIsEnding(run)
+        )
         return 'steered'
       case 'pi': {
         // `/cui-deliver`: pi marks the text as an agent's, never a plain prompt. Appended without a
@@ -1793,7 +1819,7 @@ export class CrossEngineDispatcher {
         )
       }
     }
-    if (req.engine !== 'opencode' && req.engine !== 'claude' && req.engine !== 'pi') {
+    if (!DISPATCH_TARGETS[ctx.fromEngine]?.includes(req.engine)) {
       return {
         refused: errorResult(`Dispatching into engine "${req.engine}" is not supported yet.`)
       }
@@ -1819,7 +1845,7 @@ export class CrossEngineDispatcher {
       const removed = this.removedCwdRefusal({ ...req, sessionId: req.sessionId }, ctx)
       if (removed) return { refused: removed }
     }
-    const background = req.runInBackground === true
+    const background = ctx.fromEngine === 'antigravity' || req.runInBackground === true
     // A run is shown, stopped and reported through its launching tool call's card: with no
     // call id there is no card, no record and nowhere for its result to go.
     if (background && !ctx.toolUseId && !req.message) {
@@ -2023,7 +2049,9 @@ export class CrossEngineDispatcher {
     req: DispatchRequest & { sessionId: string },
     ctx: DispatchContext
   ): DispatchResult | null {
-    if (this.targets.has(req.sessionId)) return null
+    // A disposed agy entry still present during hand-back cleanup is not a live cwd holder.
+    const existing = this.targets.get(req.sessionId)
+    if (existing && (existing.kind !== 'antigravity' || !agyTargetDead(existing))) return null
     const cont = this.findContinuation(req.sessionId, ctx, req.engine as TargetEntry['kind'])
     if (!cont || !('row' in cont) || this.targetCwdExists(cont.row.cwd)) return null
     return errorResult(
@@ -2160,10 +2188,7 @@ export class CrossEngineDispatcher {
       case 'opencode':
         return this.opencodeTargets.resolveAndRunOpencode(req, ctx, stop)
       case 'antigravity':
-        // Not a dispatch target yet: the launch guard refuses it before a run exists.
-        return Promise.resolve(
-          errorResult(`Dispatching into engine "${req.engine}" is not supported yet.`)
-        )
+        return this.agyTargets.resolveAndRunAntigravity(req, ctx)
     }
   }
 
@@ -2250,7 +2275,7 @@ export class CrossEngineDispatcher {
       }
     }
 
-    if (pending.kind === 'claude' || pending.kind === 'pi') {
+    if (pending.kind !== 'opencode') {
       pending.resolve(answer.decision, answer.answers)
       return true
     }
@@ -2346,6 +2371,8 @@ export class CrossEngineDispatcher {
       // Killing the process is the only teardown a Claude target needs —
       // no server ref, no remote session to delete.
       entry.abortController.abort()
+    } else if (entry.kind === 'antigravity') {
+      this.agyTargets.release(entry)
     } else if (entry.kind === 'pi') {
       entry.runner.flush()
       // pi (ADR-033 M4c): kill the child + its OWN per-target bridge host
@@ -2393,13 +2420,30 @@ export class CrossEngineDispatcher {
       }
     }
     const live = this.liveEntry(ledgerId)
+    // A second host may still have files open here. Never tear down its gate or
+    // backing store while its process is live, or if ownership cannot be read.
+    if (!live && row?.engine === 'antigravity') {
+      try {
+        if (this.ledger.ownedByOtherLiveInstance(ledgerId)) {
+          this.ledgerSet(ledgerId, { state: 'stopped' })
+          return
+        }
+      } catch (err) {
+        logger.warn(
+          'CrossEngineDispatcher',
+          `Keeping ${ledgerId}: cannot verify ownership: ${errText(err)}`
+        )
+        return
+      }
+    }
     if (live) this.releaseEntry(live.sessionId, live.entry, 'stopped')
     else this.ledgerSet(ledgerId, { state: 'stopped' })
     const target =
       row ?? (live ? { id: ledgerId, engine: live.entry.kind, harnessRef: live.sessionId } : null)
     if (!target?.harnessRef) return
     // After the release: pi's process must be gone before its directory is.
-    void (this.deps.removeHarnessState ?? removeHarnessState)(target)
+    if (target.engine === 'antigravity') void this.agyTargets.removeAfterExit(target)
+    else void (this.deps.removeHarnessState ?? removeHarnessState)(target)
   }
 
   /**
@@ -2745,6 +2789,7 @@ export class CrossEngineDispatcher {
         return entry.judge.autoModeActive(liveMode(entry.ctx))
           ? through(entry.judge, () => liveMode(entry.ctx))
           : undefined
+      case 'antigravity': // agent-authored turns, no judge on this target
       case 'claude':
         return undefined
     }
@@ -2829,6 +2874,7 @@ export class CrossEngineDispatcher {
    * mode for pi and opencode (their gates read it live).
    */
   private targetMode(entry: TargetEntry): string {
+    if (entry.kind === 'antigravity') return agyTargetMode(entry)
     if (entry.kind === 'claude') return entry.appliedPermissionMode
     return liveMode(entry.ctx)
   }
@@ -3138,7 +3184,7 @@ export class CrossEngineDispatcher {
       if (pending.targetSessionId !== targetSessionId) continue
       this.takePendingApproval(key)
       pending.emit('session:approval-dismiss', { requestId: key })
-      if (pending.kind === 'claude' || pending.kind === 'pi') {
+      if (pending.kind !== 'opencode') {
         pending.resolve('deny')
       }
     }

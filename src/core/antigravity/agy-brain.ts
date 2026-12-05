@@ -180,6 +180,87 @@ export async function removeAgyBrainDir(
     : { outcome: 'partial', path: target, failures: removal.failures }
 }
 
+/** Read only a child's first inbox message (cap 181). Never trust an artifact path from the hook.
+ * As for removal, the gemini dir itself may be a link; nothing below it may be one. The file
+ * is opened no-follow, checked by inode, and read with a byte cap rather than readFile. */
+export async function readAgyChildInvokeId(
+  dirs: Pick<AgyDataDirs, 'appDir' | 'brainDir'>,
+  root: string,
+  child: string
+): Promise<string | null> {
+  if (!isAgyConversationId(root) || !isAgyConversationId(child) || root === child) return null
+  try {
+    if (dirs.brainDir !== path.join(dirs.appDir, 'brain')) return null
+    const childDir = path.join(dirs.brainDir, child)
+    const generated = path.join(childDir, '.system_generated')
+    const inbox = path.join(generated, 'messages')
+    const chain = new Map<string, fs.Stats>()
+    for (const dir of [dirs.appDir, dirs.brainDir, childDir, generated, inbox]) {
+      const st = await fs.promises.lstat(dir)
+      if (
+        !st.isDirectory() ||
+        (chain.has(dirs.brainDir) && st.dev !== chain.get(dirs.brainDir)!.dev)
+      )
+        return null
+      chain.set(dir, st)
+    }
+
+    // Names are random UUIDs, not sequence numbers. read.json is an acknowledgement index,
+    // not a message. An ambiguous earliest file or an oversized listing gives no link.
+    let first: { path: string; stat: fs.Stats; time: number } | undefined
+    let tied = false
+    let entries = 0
+    for await (const entry of await fs.promises.opendir(inbox)) {
+      if (++entries > 128) return null
+      if (!entry.name.endsWith('.json') || !isAgyConversationId(entry.name.slice(0, -5))) continue
+      const file = path.join(inbox, entry.name)
+      const stat = await fs.promises.lstat(file)
+      if (!stat.isFile() || stat.dev !== chain.get(inbox)!.dev || stat.nlink !== 1) return null
+      const time = stat.birthtimeMs || stat.mtimeMs
+      if (!first || time < first.time) {
+        first = { path: file, stat, time }
+        tied = false
+      } else if (time === first.time) tied = true
+    }
+    if (!first || tied || first.stat.size > 256 * 1024 || !fs.constants.O_NOFOLLOW) return null
+    const fh = await fs.promises.open(
+      first.path,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
+    )
+    try {
+      const opened = await fh.stat()
+      if (
+        !opened.isFile() ||
+        opened.dev !== first.stat.dev ||
+        opened.ino !== first.stat.ino ||
+        opened.size !== first.stat.size ||
+        opened.nlink !== 1
+      )
+        return null
+      for (const [dir, stat] of chain) {
+        if (!sameDirectory(stat, await fs.promises.lstat(dir))) return null
+      }
+      const bytes = Buffer.alloc(opened.size + 1)
+      const { bytesRead } = await fh.read(bytes, 0, bytes.length, 0)
+      if (bytesRead !== opened.size) return null
+      const message = JSON.parse(bytes.toString('utf8', 0, bytesRead))
+      const call = message?.sourceMetadata?.tool?.toolCall
+      return message?.sender === root &&
+        message.recipient === child &&
+        call?.name === 'invoke_subagent' &&
+        typeof call.id === 'string' &&
+        call.id.length > 0
+        ? call.id
+        : null
+    } finally {
+      await fh.close()
+    }
+  } catch {
+    // Missing/partial while agy writes it, refused layout, or malformed JSON: no attribution.
+    return null
+  }
+}
+
 function sameDirectory(before: fs.Stats, after: fs.Stats): boolean {
   return (
     after.isDirectory() &&

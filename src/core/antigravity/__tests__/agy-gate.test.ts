@@ -7,6 +7,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -21,6 +22,7 @@ vi.mock('../../services/logger', () => ({
  * made H5 flaky under parallel runs. The watch itself is covered in `agy-hook.test.ts`.
  */
 const watched = vi.hoisted(() => [] as Array<() => void>)
+const beforeWatch = vi.hoisted(() => vi.fn())
 /** The files each watch was asked to watch (S6.0 re-check N-6). */
 const watchedFiles = vi.hoisted(() => [] as Array<readonly string[]>)
 vi.mock('../agy-hooks-file', async (importOriginal) => {
@@ -28,6 +30,7 @@ vi.mock('../agy-hooks-file', async (importOriginal) => {
   return {
     ...actual,
     watchAgyHooks: (files: readonly string[], onChange: () => void, pollMs?: number) => {
+      beforeWatch()
       watched.push(onChange)
       watchedFiles.push([...files])
       return actual.watchAgyHooks(files, onChange, pollMs)
@@ -38,6 +41,8 @@ vi.mock('../agy-hooks-file', async (importOriginal) => {
 import { acpToolCallId, AgyTripwire } from '../agy-tripwire'
 import { AgyGate, AgyGateError, resolveAgyGeminiDir, type AgyGateLive } from '../agy-gate'
 import { AGY_HOOK_ENV, AGY_HOOK_KEY, agyHooksEntry } from '../agy-hook-source'
+import { agyMcpConfigPath } from '../agy-mcp-config'
+import { AGY_REC_COMMAND, AGY_REC_KEY } from '../agy-record-source'
 import { agyHooksPath } from '../agy-hooks-file'
 import { rules } from './agy-gate-fixture'
 
@@ -79,6 +84,78 @@ describe('the tripwire', () => {
     const { t, onTrip } = wire()
     t.toolEvent({ toolCallId: 'call_9', status })
     expect(onTrip).toHaveBeenCalledWith(expect.stringContaining(words))
+  })
+
+  const queued = {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'call_9408752502792076736',
+    status: 'failed'
+  }
+  it('trip-r1/r4: the rejected card fails, then an unstarted queued sibling fails without a hook', () => {
+    const { t, onTrip } = wire()
+    const id = 'call_9408752502792075215'
+    t.toolEvent({ toolCallId: id, status: 'in_progress' })
+    t.received(id)
+    t.decided(id, 'force_ask')
+    t.toolEvent({ toolCallId: id, status: 'pending' })
+    expect(t.permissionRequested(id)).toBe(true)
+    t.rejectAnswered()
+    t.toolEvent({ toolCallId: id, status: 'in_progress' })
+    t.toolEvent({ toolCallId: id, status: 'failed', rawOutput: 'user denied permission' })
+    t.toolEvent(queued)
+    expect(onTrip).not.toHaveBeenCalled()
+    expect(t.seen(queued.toolCallId)).toBe(false)
+    // The queued cancellation is not a receipt or permission to complete later.
+    t.toolEvent({ ...queued, status: 'completed' })
+    expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('never saw'))
+  })
+  it.each([false, true])(
+    'an unstarted failed frame needs a rejection in THIS prompt (earlier reject=%s)',
+    (earlier) => {
+      const { t, onTrip } = wire()
+      if (earlier) {
+        t.rejectAnswered()
+        t.promptAnswered()
+      }
+      t.toolEvent(queued)
+      expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('never saw'))
+    }
+  )
+  it.each([
+    { content: [] },
+    { rawOutput: '' },
+    { rawOutput: null },
+    { status: 'completed' },
+    { sessionUpdate: 'tool_call_update' }
+  ])('the queued-call exception does not cover %j', (fields) => {
+    const { t, onTrip } = wire()
+    t.rejectAnswered()
+    t.toolEvent({ ...queued, ...fields })
+    expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('never saw'))
+  })
+  it.each(['in_progress', 'permission request', 'statusless update'])(
+    'never excuses a failed frame after %s for the same id',
+    (prior) => {
+      const { t, onTrip } = wire()
+      if (prior === 'permission request')
+        expect(t.permissionRequested(queued.toolCallId)).toBe(false)
+      else
+        t.toolEvent({
+          toolCallId: queued.toolCallId,
+          status: prior === 'in_progress' ? prior : undefined
+        })
+      t.rejectAnswered()
+      t.toolEvent(queued)
+      expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('never saw'))
+    }
+  )
+  it('a reject for another call never excuses ignoring a recorded force_ask (H4)', () => {
+    const { t, onTrip } = wire()
+    t.received(queued.toolCallId)
+    t.decided(queued.toolCallId, 'force_ask')
+    t.rejectAnswered()
+    t.toolEvent(queued)
+    expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('without the approval'))
   })
 
   it('reports a permission request for a call the gate never saw', () => {
@@ -217,14 +294,23 @@ describe('AgyGate', () => {
     rmSync(base, { recursive: true, force: true })
   })
 
-  function make(live: Partial<AgyGateLive> = {}, onTrip = vi.fn(), geminiDir = gem) {
+  function make(
+    live: Partial<AgyGateLive> = {},
+    onTrip = vi.fn(),
+    geminiDir = gem,
+    mergedRules = rules({ deny: ['Bash(rm:*)'] })
+  ) {
     const sessionAllows = new Set<string>()
+    const onConversationSeen = vi.fn(),
+      onRecord = vi.fn()
     const state: AgyGateLive = {
       mode: 'default',
       agyAuto: false,
       agyMode: 'default',
       rootConversationId: ROOT,
       mcpServers: [],
+      nonUserInput: false,
+      hostedReady: false,
       ...live
     }
     const gate = new AgyGate({
@@ -233,24 +319,28 @@ describe('AgyGate', () => {
       passGeminiDir: true,
       live: () => state,
       onTrip,
+      onConversationSeen,
+      onRecord,
       hookBaseDir: path.join(base, 'hook'),
+      hostedBaseDir: path.join(base, 'agy-mcp'),
       chooseRuntime: async () => ({ kind: 'node', path: process.execPath, version: '24.0.0' }),
-      rules: () => rules({ deny: ['Bash(rm:*)'] }),
+      rules: () => mergedRules,
       sessionAllows,
       pollMs: 50
     })
     gates.push(gate)
-    return { gate, state, onTrip, sessionAllows }
+    return { gate, state, onTrip, sessionAllows, onConversationSeen, onRecord }
   }
 
   function post(
     url: string,
     token: string,
-    payload: unknown
+    payload: unknown,
+    route = '/pre-tool'
   ): Promise<{ status: number; body: string }> {
     return new Promise((resolve, reject) => {
       const req = request(
-        `${url}/pre-tool`,
+        `${url}${route}`,
         { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
         (res) => {
           let text = ''
@@ -292,6 +382,339 @@ describe('AgyGate', () => {
     expect((await post(url, 'wrong', payload('ls'))).status).toBe(401)
   })
 
+  it('refuses reads and writes of the persistent shim, whatever the mode or rule', () => {
+    const { gate, state } = make()
+    for (const mode of ['default', 'acceptEdits', 'auto', 'plan']) {
+      state.mode = mode
+      state.agyAuto = mode === 'auto'
+      for (const name of ['read_file', 'write_file'])
+        expect(
+          gate.decide({
+            ...payload(''),
+            toolCall: {
+              id: 'call_7',
+              name,
+              args: { Path: path.join(base, 'agy-mcp', '1', 'shim.cjs') }
+            }
+          })
+        ).toMatchObject({ decision: 'deny', reason: expect.stringContaining('permission gate') })
+    }
+  })
+  const hostedLive = {
+    hostedReady: true,
+    mcpServers: [{ name: 'claudeui', origin: 'hosted' }]
+  } as const
+  function hostedCall(name = 'mcp_claudeui_render_mermaid') {
+    return { ...payload(''), stepIdx: 2, toolCall: { id: 'call_1', name, args: {} } }
+  }
+  it('a second hook request for a hosted id (even another tool) denies and trips', () => {
+    const { gate, onTrip } = make(hostedLive)
+    expect(gate.decide(hostedCall()).decision).toBe('auto_approve')
+    expect(gate.records.has('call_1')).toBe(true)
+    expect(gate.decide(payload('ls')).decision).toBe('deny')
+    expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('Duplicate'))
+    expect(gate.approveHosted('call_1')).toBe(false)
+  })
+  it('a record-store overflow denies the hook, trips once, and revokes even existing grants', () => {
+    const { gate, onTrip } = make(hostedLive)
+    const call = hostedCall()
+    for (let i = 0; i < 256; i++) {
+      call.toolCall.id = `call_${i}`
+      expect(gate.decide(call).decision).toBe('auto_approve')
+    }
+    expect(onTrip).not.toHaveBeenCalled()
+    call.toolCall.id = 'call_256'
+    const denied = gate.decide(call)
+    expect(denied).toMatchObject({
+      decision: 'deny',
+      reason: expect.stringContaining('Too many pending')
+    })
+    expect(onTrip).toHaveBeenCalledWith(denied.reason)
+    expect(gate.records.has('call_0')).toBe(false)
+    expect(gate.records.has('call_256')).toBe(false)
+    expect(gate.decide(call).decision).toBe('deny')
+    expect(onTrip).toHaveBeenCalledTimes(1)
+  })
+  it('marks only this root’s stopping denies; late failure is expected but completion trips', () => {
+    const { gate, onTrip, onConversationSeen } = make(hostedLive)
+    gate.arm()
+    gate.setStopping(true)
+    const call = hostedCall()
+    expect(gate.decide(call).decision).toBe('deny')
+    expect(gate.decide(payload('ls', CHILD, 'call_2')).decision).toBe('deny')
+    expect(
+      gate.decide({ ...payload('ls', CHILD, 'call_3'), rootConversationId: 'other' }).decision
+    ).toBe('deny')
+    expect(gate.permissionRequested(`${CHILD}:call_3`)).toBe(false)
+    expect(gate.records.has('call_1')).toBe(false)
+    expect(onConversationSeen).not.toHaveBeenCalled()
+    gate.setStopping(false)
+    gate.toolEvent({ toolCallId: 'call_1', status: 'failed' })
+    expect(onTrip).not.toHaveBeenCalled()
+    gate.toolEvent({ toolCallId: `${CHILD}:call_2`, status: 'completed' })
+    expect(onTrip).toHaveBeenCalledWith(expect.stringContaining('denied it'))
+  })
+  it.each(['tripped', 'disposed'])(
+    'a %s gate denies without any bookkeeping or observer tap',
+    (end) => {
+      const { gate, onConversationSeen } = make(hostedLive)
+      if (end === 'tripped') gate.trip('test')
+      else gate.dispose()
+      gate.setStopping(true)
+      expect(gate.decide(hostedCall()).decision).toBe('deny')
+      expect(gate.permissionRequested('call_1')).toBe(false)
+      expect(gate.records.has('call_1')).toBe(false)
+      expect(onConversationSeen).not.toHaveBeenCalled()
+    }
+  )
+  it.each(['failed', 'completed'])('revoke at terminal %s; card approvals use ACP id', (status) => {
+    const { gate } = make(hostedLive)
+    expect(gate.decide(hostedCall('mcp_claudeui_dispatch_agent')).decision).toBe('force_ask')
+    expect(gate.approveHosted('other')).toBe(false)
+    expect(gate.approveHosted('call_1')).toBe(true)
+    gate.toolEvent({ toolCallId: 'call_1', status })
+    expect(gate.approveHosted('call_1')).toBe(false)
+  })
+  it('ambiguous and lazy tools leave no approvable record or hosted card', () => {
+    const { gate } = make({
+      ...hostedLive,
+      mcpServers: [...hostedLive.mcpServers, { name: 'claudeui', origin: 'agy' }]
+    })
+    const call = hostedCall()
+    gate.decide(call)
+    expect(gate.approveHosted(call.toolCall.id)).toBe(false)
+    expect(gate.cardFor({ ...call.toolCall, toolCallId: call.toolCall.id })?.ours).toBe(false)
+    const ready = make(hostedLive).gate
+    ready.decide({
+      ...call,
+      toolCall: {
+        id: 'call_2',
+        name: 'call_mcp_tool',
+        args: { ServerName: 'claudeui', ToolName: 'render_mermaid' }
+      }
+    })
+    expect(ready.approveHosted('call_2')).toBe(false)
+    expect(ready.cardFor({ ...call.toolCall, toolCallId: call.toolCall.id })?.ours).toBe(true)
+  })
+  it.each([true, false])(
+    'PostToolUse of an asked child requires a matching parent request (received: %s)',
+    async (raised) => {
+      const { gate, onTrip } = make()
+      const launch = await gate.start()
+      gate.arm()
+      const call = payload('ls', CHILD, 'call_8')
+      expect(gate.decide(call).decision).toBe('force_ask')
+      const record = { ...call, hookEventName: 'PostToolUse' }
+      const receipt = await post(
+        launch.env[AGY_HOOK_ENV.url],
+        launch.env[AGY_HOOK_ENV.token],
+        record,
+        '/record'
+      )
+      expect(receipt).toEqual({ status: 204, body: '' })
+      if (raised) expect(gate.permissionRequested(`${CHILD}:call_8`)).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 280))
+      expect(onTrip).toHaveBeenCalledTimes(raised ? 0 : 1)
+      gate.dispose()
+    }
+  )
+  it.runIf(process.platform !== 'win32')(
+    'detects an unasked child PostToolUse even when its result exceeds the recorder route cap',
+    async () => {
+      const { gate, onRecord, onTrip } = make()
+      try {
+        const { env } = await gate.start()
+        gate.arm()
+        const call = payload('ls', CHILD, 'call_4')
+        expect(gate.decide(call).decision).toBe('force_ask')
+        const hookEventName = 'PostToolUse'
+        const observed = {
+          hookEventName,
+          conversationId: CHILD,
+          rootConversationId: ROOT,
+          toolCall: { id: 'call_4', name: 'run_command' }
+        }
+        const input = JSON.stringify({
+          ...call,
+          hookEventName,
+          toolResponse: 'x'.repeat(4 * 1024 * 1024),
+          lastUserInput: 'never forward'
+        })
+        // Exercise the installed script, its silent sh wrapper, the capped HTTP host and real detector.
+        const result = await new Promise((resolve, reject) => {
+          const child = execFile(
+            'sh',
+            ['-c', AGY_REC_COMMAND],
+            { env: { PATH: process.env.PATH, ...env } },
+            (error, stdout, stderr) => (error ? reject(error) : resolve({ stdout, stderr }))
+          )
+          child.stdin!.on('error', reject).end(input)
+        })
+        expect(result).toEqual({ stdout: '', stderr: '' })
+        expect(onRecord).toHaveBeenCalledExactlyOnceWith(hookEventName, observed)
+        await vi.waitFor(() =>
+          expect(onTrip).toHaveBeenCalledWith(
+            expect.stringContaining(`${CHILD}:call_4 completed without the approval`)
+          )
+        )
+      } finally {
+        gate.dispose()
+      }
+    }
+  )
+  it('taps only this root, including child Stop; observation never authorizes or changes the decision', async () => {
+    const { gate, onRecord, onConversationSeen } = make()
+    const { env } = await gate.start()
+    const call = payload('ls', CHILD, 'call_3')
+    onConversationSeen.mockImplementation(() => {
+      throw Error('observer failed')
+    })
+    expect(gate.decide(call).decision).toBe('force_ask')
+    expect(onConversationSeen).toHaveBeenCalledWith(CHILD, call)
+    const stop = {
+      hookEventName: 'Stop',
+      conversationId: CHILD,
+      rootConversationId: ROOT,
+      fullyIdle: true
+    }
+    for (const data of [
+      stop,
+      { ...stop, rootConversationId: 'other' },
+      { ...stop, hookEventName: 'PreToolUse' }
+    ])
+      expect(
+        (await post(env[AGY_HOOK_ENV.url], env[AGY_HOOK_ENV.token], data, '/record')).status
+      ).toBe(204)
+    expect(onRecord).toHaveBeenCalledTimes(1)
+    expect(onRecord).toHaveBeenCalledWith('Stop', stop)
+    expect(gate.approveHosted('call_3')).toBe(false)
+    gate.dispose()
+  })
+  it('re-reading global names on the watch only adds ambiguities (a removed global remains a candidate)', async () => {
+    const dir = path.join(base, 'mcp-watch'),
+      { gate, sessionAllows } = make(
+        { mcpServers: [{ name: 'a', origin: 'claudeui' }] },
+        vi.fn(),
+        dir
+      )
+    await gate.start()
+    const call = { ...payload(''), toolCall: { id: 'call_8', name: 'mcp_a_b_x', args: {} } }
+    sessionAllows.add('mcp__a__b_x')
+    expect(gate.decide(call).decision).toBe('auto_approve')
+    const file = agyMcpConfigPath(dir)
+    writeFileSync(file, JSON.stringify({ mcpServers: { a_b: { disabled: true } } }))
+    watched.at(-1)!()
+    await vi.waitFor(() => expect(gate.decide(call).decision).toBe('force_ask'))
+    writeFileSync(file, '{}')
+    watched.at(-1)!()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(gate.decide(call).decision).toBe('force_ask')
+    gate.dispose()
+  })
+  it('takes its initial MCP snapshot after the watch subscribes', async () => {
+    const dir = path.join(base, 'mcp-watch-start')
+    const { gate } = make(hostedLive, vi.fn(), dir)
+    beforeWatch.mockImplementationOnce(() =>
+      writeFileSync(agyMcpConfigPath(dir), JSON.stringify({ mcpServers: { claudeui: {} } }))
+    )
+    await gate.start()
+    expect(gate.decide(hostedCall()).decision).toBe('force_ask')
+    expect(gate.records.has('call_1')).toBe(false)
+    gate.dispose()
+  })
+  it('unknown global identities suspend passed, lazy and hosted approvals until a good read; deny/ask still hold', async () => {
+    const dir = path.join(base, 'mcp-unknown')
+    const { gate, state } = make(
+      {
+        ...hostedLive,
+        mode: 'auto',
+        agyMode: 'auto',
+        agyAuto: true,
+        mcpServers: [...hostedLive.mcpServers, { name: 'a', origin: 'claudeui' }]
+      },
+      vi.fn(),
+      dir,
+      rules({
+        allow: ['mcp__a'],
+        deny: ['mcp__a__blocked', 'dispatch_agent'],
+        ask: ['mcp__a__confirm', 'session_list']
+      })
+    )
+    await gate.start()
+    try {
+      const call = hostedCall('mcp_a_echo')
+      call.toolCall.id = 'call_passed'
+      expect(gate.decide(call).decision).toBe('auto_approve')
+      expect(gate.decide(hostedCall()).decision).toBe('auto_approve')
+      const file = agyMcpConfigPath(dir)
+      writeFileSync(file, '{invalid')
+      watched.at(-1)!()
+      await vi.waitFor(() => expect(gate.decide(call).decision).toBe('force_ask'))
+      expect(gate.approveHosted('call_1')).toBe(false)
+      const hosted = hostedCall()
+      hosted.toolCall.id = 'call_2'
+      expect(gate.decide(hosted).decision).toBe('force_ask')
+      expect(gate.cardFor({ ...hosted.toolCall, toolCallId: 'call_2' })?.ours).toBe(false)
+      expect(gate.records.has('call_2')).toBe(false)
+      expect(gate.decide(hostedCall('mcp_a_blocked'))).toMatchObject({
+        decision: 'deny',
+        reason: expect.stringContaining('mcp__a__blocked')
+      })
+      expect(gate.decide(hostedCall('mcp_claudeui_dispatch_agent'))).toMatchObject({
+        decision: 'deny',
+        reason: expect.stringContaining('dispatch_agent')
+      })
+      for (const [name, rule] of [
+        ['mcp_a_confirm', 'mcp__a__confirm'],
+        ['mcp_claudeui_session_list', 'session_list']
+      ]) {
+        expect(gate.decide(hostedCall(name)).decision).toBe('force_ask')
+        expect(gate.cardFor({ name, toolCallId: 'call_ask', rawInput: {} })).toMatchObject({
+          ours: false,
+          decisionReason: expect.stringContaining(rule)
+        })
+      }
+      state.mode = 'default'
+      state.agyMode = 'default'
+      state.agyAuto = false
+      for (const name of ['call_mcp_tool', 'read_resource', 'list_resources']) {
+        const answer = gate.decide({
+          ...call,
+          toolCall: { id: name, name, args: { ServerName: 'a', ToolName: 'echo' } }
+        })
+        // H4: these generic spellings have no verified native force_ask.
+        expect(answer.decision).toBe('deny')
+      }
+      // The running watcher also accepts agy's blank first-run file as an empty known set.
+      writeFileSync(file, '')
+      watched.at(-1)!()
+      await vi.waitFor(() => expect(gate.decide(call).decision).toBe('auto_approve'))
+      hosted.toolCall.id = 'call_3'
+      expect(gate.decide(hosted).decision).toBe('auto_approve')
+    } finally {
+      gate.dispose()
+    }
+  })
+  it('revoked hosted records cannot be re-minted while the ACP frame may still be visible', () => {
+    const { gate, onTrip } = make(hostedLive)
+    gate.decide(hostedCall())
+    gate.records.revoke('call_1')
+    expect(gate.decide(hostedCall()).decision).toBe('deny')
+    expect(onTrip).toHaveBeenCalled()
+  })
+  it('trips the watch if only the recorder is altered', async () => {
+    const dir = path.join(base, 'rec-h5'),
+      { gate, onTrip } = make({}, vi.fn(), dir)
+    await gate.start()
+    const file = agyHooksPath(dir),
+      contents = JSON.parse(readFileSync(file, 'utf8'))
+    delete contents[AGY_REC_KEY]
+    writeFileSync(file, JSON.stringify(contents))
+    watched.at(-1)!()
+    await vi.waitFor(() =>
+      expect(onTrip).toHaveBeenCalledWith(expect.stringContaining(AGY_REC_KEY))
+    )
+  })
   it('marks each call on receipt and records its decision; reads the live mode', async () => {
     const { gate, state } = make()
     await gate.start()
@@ -324,7 +747,7 @@ describe('AgyGate', () => {
     gate.decide({ ...payload('ls', CHILD, 'call_1') })
     expect(gate.decide(message(CHILD, 'call_2')).decision).toBe('deny')
     // agy forwarding the child's call over ACP does.
-    gate.toolEvent({ toolCallId: `${CHILD}:call_9`, status: 'pending' })
+    gate.toolEvent({ toolCallId: `${CHILD}:call_1`, status: 'pending' })
     expect(gate.decide(message(CHILD, 'call_3')).decision).toBe('auto_approve')
   })
 
@@ -341,7 +764,11 @@ describe('AgyGate', () => {
     const { gate, onTrip } = make({}, vi.fn(), dir)
     await gate.start()
     // H5 watches the global hooks.json and the workspace's (N-6: a regression here passed every spec).
-    expect(watchedFiles.at(-1)).toEqual([agyHooksPath(dir), path.join(ws, '.agents', 'hooks.json')])
+    expect(watchedFiles.at(-1)).toEqual([
+      agyHooksPath(dir),
+      path.join(ws, '.agents', 'hooks.json'),
+      agyMcpConfigPath(dir)
+    ])
     writeFileSync(agyHooksPath(dir), '{ broken')
     // The watch saw the change (fired here, not raced: see `watched`).
     watched.at(-1)!()
@@ -378,6 +805,8 @@ describe('AgyGate', () => {
         agyAuto: false,
         agyMode: 'default',
         rootConversationId: ROOT,
+        nonUserInput: false,
+        hostedReady: false,
         mcpServers: []
       }),
       onTrip: vi.fn(),

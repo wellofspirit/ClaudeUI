@@ -1,19 +1,19 @@
 /**
  * ClaudeUI's entry in agy's global `hooks.json` (`<gemini-dir>/config/hooks.json`, ADR-126): the
- * user's own file, of which a ClaudeUI build writes its own `claudeui-v<N>` key only
- * (`AGY_HOOK_KEY`; another build's `claudeui*` key is left alone).
+ * user's own file, of which a ClaudeUI build writes only its decision and record keys
+ * (`AGY_HOOK_KEY` and `AGY_REC_KEY`; another build's keys are left alone).
  *
  * - Write: parse (an unparsable file is never touched: the caller refuses to start an agy session
- *   and names the file), keep every other key in its order, set the key, write a uniquely named
+ *   and names the file), keep every other key in its order, set both keys, write a uniquely named
  *   temp file beside the real one (through a symbolic link to its target, so a linked dotfile stays
  *   a link), re-read the target and compare it with what the change was based on just before the
  *   rename (a concurrent writer's change is not overwritten; the write is retried), keep the
  *   file's mode. Then read back.
- * - Verify: the file parses and the key holds exactly this build's entry. agy re-reads the file on
+ * - Verify: the file parses and both keys hold exactly this build's entries. agy re-reads the file on
  *   every call and runs NO hook when it does not parse, so this is checked before every spawn and
  *   prompt and on every change of the file (H5).
- * - Never removed (owner ruling, 2026-12-04): without ClaudeUI's environment an entry answers
- *   `allow`, which agy treats as no hook, so it is inert outside ClaudeUI. Settings › Antigravity
+ * - Never removed (owner ruling, 2026-12-04): without ClaudeUI's environment the permission entry
+ *   answers `allow` and the recorder prints nothing, so both are inert outside ClaudeUI. Settings › Antigravity
  *   says so, with the file's path.
  */
 import {
@@ -39,6 +39,7 @@ import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { logger } from '../services/logger'
 import { AGY_HOOK_KEY } from './agy-hook-source'
+import { AGY_REC_KEY, agyRecordEntry } from './agy-record-source'
 
 const LOG = 'AgyHooksFile'
 
@@ -206,6 +207,9 @@ export function agyHooksProblem(file: string, entry: Record<string, unknown>): s
   if (!isDeepStrictEqual(read.value[AGY_HOOK_KEY], entry)) {
     return `${file} no longer carries ClaudeUI's "${AGY_HOOK_KEY}" hook entry as written`
   }
+  if (!isDeepStrictEqual(read.value[AGY_REC_KEY], agyRecordEntry())) {
+    return `${file} no longer carries ClaudeUI's "${AGY_REC_KEY}" hook entry as written`
+  }
   return undefined
 }
 
@@ -296,9 +300,14 @@ function asFileError(file: string, err: unknown): AgyHooksFileError {
 export function installAgyHooksEntry(file: string, entry: Record<string, unknown>): void {
   try {
     updateAgyHooks(file, (base) => {
-      if (isDeepStrictEqual(base[AGY_HOOK_KEY], entry)) return undefined
+      const recorder = agyRecordEntry()
+      if (
+        isDeepStrictEqual(base[AGY_HOOK_KEY], entry) &&
+        isDeepStrictEqual(base[AGY_REC_KEY], recorder)
+      )
+        return undefined
       // A copy keeps every key in place; a new key goes last.
-      return { ...base, [AGY_HOOK_KEY]: entry }
+      return { ...base, [AGY_HOOK_KEY]: entry, [AGY_REC_KEY]: recorder }
     })
   } catch (err) {
     throw asFileError(file, err)

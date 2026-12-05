@@ -608,6 +608,21 @@ describe('createCollabServer — dispatch_agent model hint (ADR-033 follow-up)',
     expect(modelParamDescribe).toContain('openai-codex/gpt-5.6-luna')
   })
 
+  it('includes the Antigravity allowlist and default in both agent-facing hints', () => {
+    vi.mocked(loadEngineConfig).mockImplementation((engine) =>
+      engine === 'antigravity'
+        ? { dispatch: { allowedModels: ['google/test-model'], defaultModel: 'google/test-model' } }
+        : {}
+    )
+    const [tool] = createCollabServer(makeCtx()).tools
+    expect(tool.description).toContain(
+      'Allowed models: google/test-model. Default: google/test-model.'
+    )
+    expect((tool.inputSchema.model as { description?: string }).description).toContain(
+      'For antigravity: Must be one of: google/test-model. Default: google/test-model.'
+    )
+  })
+
   it('falls back to the generic pi "provider/modelId" hint when pi has nothing configured or cached', () => {
     vi.mocked(loadEngineConfig).mockReturnValueOnce({}).mockReturnValueOnce({})
     vi.mocked(peekOpencodeModels).mockReturnValueOnce(null)

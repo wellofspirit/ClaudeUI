@@ -7,11 +7,12 @@
  * (ADR-126) maps agy's tools itself and must never import this module, so a rendering change
  * here can never move a permission.
  */
+import { hostedToolKind } from './hosted-tools'
 import { hostedMcpKind, type ToolKind } from './tool-kinds'
 
 export function antigravityToolKind(toolName: string): ToolKind {
   // Real `mcp__*` names resolve engine-independently first (agy spells its own `mcp_<server>_<tool>`).
-  const hosted = hostedMcpKind(toolName)
+  const hosted = hostedMcpKind(toolName) ?? hostedToolKind(toolName, 'agy')
   if (hosted !== null) return hosted
   if (toolName.startsWith('mcp_')) return 'mcp'
   if (toolName.startsWith('browser_')) return 'web'

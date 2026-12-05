@@ -26,6 +26,8 @@ import {
   type AgentRoster
 } from '../useAgentRoster'
 import type { ActiveTask, ChatMessage } from '../../../../shared/types'
+import { seed } from '@test/helpers/replica-seed'
+import { makeSessionStatus, makePendingApproval } from '@test/factories/messages'
 import { PI_ASYNC_LAUNCHED_PREFIX } from '../../../../shared/pi-agent-result'
 import {
   A,
@@ -142,6 +144,43 @@ describe('useAgentRoster', () => {
     // Shells are not agents: the total counts agents only (§7).
     expect(seen?.totalCount).toBe(2)
     expect(seen?.runningShellCount).toBe(1)
+  })
+
+  it('lists agy’s dispatch only with gate or task proof; neither a shadow’s ask nor its successful result adds a row', async () => {
+    const name = 'mcp_claudeui_dispatch_agent'
+    seed.status(ROUTE, makeSessionStatus({ engineId: 'antigravity' }))
+    for (const id of ['unverified', 'shadow', 'ours', 'running', 'finished']) {
+      seed.message(
+        ROUTE,
+        assistantWithTool(`m-${id}`, id, name, { engine: 'pi', prompt: 'Review' })
+      )
+    }
+    seed.message(ROUTE, toolResult('r-shadow', 'shadow'))
+    seed.message(
+      ROUTE,
+      assistantWithTool('native', 'invoke', 'invoke_subagent', { Role: 'review' })
+    )
+    for (const [id, ours] of [
+      ['shadow', false],
+      ['ours', true]
+    ] as const) {
+      seed.approvalRequest(ROUTE, makePendingApproval({ toolUseId: id, toolName: name, ours }))
+    }
+    seed.taskStarted(ROUTE, { toolUseId: 'running', taskId: 'r', taskType: 'dispatch' })
+    seed.taskNotification(ROUTE, {
+      toolUseId: 'finished',
+      taskId: 'f',
+      status: 'completed',
+      summary: 'ok',
+      outputFile: ''
+    })
+    await renderProbe()
+    expect(seen?.agents.map((row) => row.toolUseId)).toEqual([
+      'ours',
+      'running',
+      'finished',
+      'invoke'
+    ])
   })
 
   it('marks a cross-engine dispatch with the structured field, not a type (ADR-094)', async () => {

@@ -21,7 +21,7 @@ import {
   isKnownAgyTool,
   resolveAgyMcpName
 } from '../agy-ladder-adapter'
-import { gateCtx, makeGateTree, ROOT, type GateTree } from './agy-gate-fixture'
+import { gateCtx, makeGateTree, passed, ROOT, type GateTree } from './agy-gate-fixture'
 
 /** agy 1.5.22's headless init tool list (protocol findings, capture 19). */
 const HEADLESS_TOOLS = [
@@ -273,7 +273,7 @@ describe('force_ask is honoured only where probed, by agy’s mode (H4)', () => 
     // Capture 91: a child's edits never raise the request.
     ['edit_file', true, []],
     ['write_file', true, []],
-    ['mcp_probe_echo_echo', true, []],
+    ['mcp_probe_echo_echo', true, ['default', 'accept-edits', 'auto']],
     ['invoke_subagent', false, []],
     ['send_message', false, []],
     ['update_steps', false, []],
@@ -292,12 +292,14 @@ describe('force_ask is honoured only where probed, by agy’s mode (H4)', () => 
 
 describe("agy's MCP names", () => {
   it('resolves a name to its one known server, as agy spells it (. and space → _, - kept)', () => {
-    const servers = ['probe echo', 'claude-ui.collab-x']
+    const servers = passed('probe echo', 'claude-ui.collab-x')
     expect(resolveAgyMcpName('mcp_probe_echo_echo', servers)).toEqual({
+      origin: 'claudeui',
       server: 'probe echo',
       tool: 'echo'
     })
     expect(resolveAgyMcpName('mcp_claude-ui_collab-x_echo', servers)).toEqual({
+      origin: 'claudeui',
       server: 'claude-ui.collab-x',
       tool: 'echo'
     })
@@ -306,32 +308,40 @@ describe("agy's MCP names", () => {
 
   it('resolves per call on the `_` boundary (round 3)', () => {
     // `a` and `a_b` both prefix `mcp_a_b_x`: ambiguous, refused.
-    expect(resolveAgyMcpName('mcp_a_b_x', ['a', 'a_b'])).toBeUndefined()
+    expect(resolveAgyMcpName('mcp_a_b_x', passed('a', 'a_b'))).toBeUndefined()
     // Only `a` prefixes `mcp_a_x`.
-    expect(resolveAgyMcpName('mcp_a_x', ['a', 'a_b'])).toEqual({ server: 'a', tool: 'x' })
-    expect(resolveAgyMcpName('mcp_github_x', ['git', 'github'])).toEqual({
+    expect(resolveAgyMcpName('mcp_a_x', passed('a', 'a_b'))).toEqual({
+      origin: 'claudeui',
+      server: 'a',
+      tool: 'x'
+    })
+    expect(resolveAgyMcpName('mcp_github_x', passed('git', 'github'))).toEqual({
+      origin: 'claudeui',
       server: 'github',
       tool: 'x'
     })
     // ClaudeUI's own servers: `claude-ui` is a string prefix of the others, never an `_` prefix.
-    const ours = ['claude-ui', 'claude-ui-collab', 'claude-ui-mockup', 'claude-ui-media']
+    const ours = passed('claude-ui', 'claude-ui-collab', 'claude-ui-mockup', 'claude-ui-media')
     expect(resolveAgyMcpName('mcp_claude-ui-collab_dispatch_agent', ours)).toEqual({
+      origin: 'claudeui',
       server: 'claude-ui-collab',
       tool: 'dispatch_agent'
     })
     expect(resolveAgyMcpName('mcp_claude-ui-mockup_create_mockup', ours)).toEqual({
+      origin: 'claudeui',
       server: 'claude-ui-mockup',
       tool: 'create_mockup'
     })
     expect(resolveAgyMcpName('mcp_claude-ui_render_mermaid', ours)).toEqual({
+      origin: 'claudeui',
       server: 'claude-ui',
       tool: 'render_mermaid'
     })
     // Two names agy spells alike.
-    expect(resolveAgyMcpName('mcp_a_b_c', ['a.b', 'a b'])).toBeUndefined()
+    expect(resolveAgyMcpName('mcp_a_b_c', passed('a.b', 'a b'))).toBeUndefined()
   })
 
   it('does not resolve a server whose agy spelling was never probed', () => {
-    expect(resolveAgyMcpName('mcp_a_b_c', ['a/b'])).toBeUndefined()
+    expect(resolveAgyMcpName('mcp_a_b_c', passed('a/b'))).toBeUndefined()
   })
 })

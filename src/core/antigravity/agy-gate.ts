@@ -18,7 +18,7 @@
  * the session's LIVE state (the mode the user asked for, whether agy's auto mode is really on, the
  * root conversation, which follows the ACP session id; the session's rules and its "allow for this
  * session" set, which outlive this process), record the decision (H4). The records are the
- * tripwire's only. The conversations `send_message` may reach are learned from ACP (a child's
+ * tripwire's; a hosted record additionally binds to a matching live ACP frame at consumption. The conversations `send_message` may reach are learned from ACP (a child's
  * `<conversation>:call_n` ids), never from a hook request: the gate's token is in every agent
  * shell. Cards re-run the same evaluation on the ACP request (S11) and re-check the path facts at
  * the answer (R15).
@@ -30,6 +30,14 @@ import { randomBytes } from 'node:crypto'
 import { chooseNode, currentElectron, type NodeChoice } from '../harness/detect/node-choice'
 import type { MergedClaudeRules } from '../pi/permission-engine'
 import { logger } from '../services/logger'
+import { AgyHostedRecordOverflow, AgyHostedRecords, argsHash } from './agy-hosted-records'
+import { AGY_REC_FILE, AGY_REC_SOURCE, AGY_REC_VERSION } from './agy-record-source'
+import {
+  AgyKnownServers,
+  agyMcpConfigPath,
+  readAgyGlobalMcpNames,
+  type AgyKnownServer
+} from './agy-mcp-config'
 import { AgyGateHost } from './AgyGateHost'
 import {
   AGY_HOOK_ENV,
@@ -77,7 +85,11 @@ export interface AgyGateLive {
   agyMode: string | null
   /** The ACP session id (the root conversation); null before agy has given one. */
   rootConversationId: string | null
-  mcpServers: readonly string[]
+  mcpServers: readonly AgyKnownServer[]
+  nonUserInput: boolean
+  hostedReady: boolean
+  target?: AgyGateContext['target']
+  sessionToolsGate?: AgyGateContext['sessionToolsGate']
 }
 
 export interface AgyGateLaunch {
@@ -90,6 +102,8 @@ export interface AgyGateLaunch {
 /** What the session uses of a gate (tests give it a fake). */
 export interface AgySessionGate {
   readonly active: boolean
+  readonly records: AgyHostedRecords
+  approveHosted(acpId: string): boolean
   start(): Promise<AgyGateLaunch>
   /** Why the global `hooks.json` does not carry the entry now, or undefined. */
   verify(): string | undefined
@@ -97,6 +111,9 @@ export interface AgySessionGate {
   arm(): void
   setStopping(stopping: boolean): void
   toolEvent(event: AgyToolEvent): void
+  /** Optional for substitute gates; without these the queued-cancellation exception stays off. */
+  rejectAnswered?(): void
+  promptAnswered?(): void
   /** False: the gate never saw this call (answer deny, then trip). */
   permissionRequested(acpToolCallId: string): boolean
   /** Undefined: the request cannot be read (answer deny). */
@@ -115,12 +132,18 @@ export interface AgyGateOptions {
   onTrip: (reason: string) => void
   /** A card is open (the tripwire's early check waits). */
   cardsOpen?: () => boolean
+  /** Untrusted hook observation, for display only; never use it for permissions. */
+  onConversationSeen?: (conv: string, payload: Readonly<Record<string, unknown>>) => void
+  /** Untrusted recorder observation, for display only; never use it for permissions. */
+  onRecord?: (event: 'PostToolUse' | 'Stop', payload: Readonly<Record<string, unknown>>) => void
   /** The session's merged rules (cached by the session, which outlives this gate). */
   rules: () => MergedClaudeRules
   /** The session's "allow for this session" keys. */
   sessionAllows: ReadonlySet<string>
   /** Where the hook script is written; default `~/.claude/ui/agy-hook`. */
   hookBaseDir?: string
+  /** Override when the persistent hosted shim is written outside its default directory. */
+  hostedBaseDir?: string
   chooseRuntime?: () => Promise<NodeChoice>
   graceMs?: number
   /** The hooks files' stat poll (`watchAgyHooks`). */
@@ -161,16 +184,20 @@ export function resolveAgyGeminiDir(chosen: string | undefined): {
  * broken write), through a temp file and a rename so agy never runs a half-written file.
  */
 export function writeAgyHookScript(baseDir: string): string {
-  const dir = path.join(baseDir, AGY_HOOK_VERSION)
-  const file = path.join(dir, AGY_HOOK_FILE)
+  return writeScript(baseDir, AGY_HOOK_VERSION, AGY_HOOK_FILE, AGY_HOOK_SOURCE)
+}
+
+function writeScript(baseDir: string, version: string, filename: string, source: string): string {
+  const dir = path.join(baseDir, version)
+  const file = path.join(dir, filename)
   try {
-    if (readFileSync(file, 'utf8') === AGY_HOOK_SOURCE) return file
+    if (readFileSync(file, 'utf8') === source) return file
   } catch {
     /* absent or unreadable: written below */
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const temp = path.join(dir, `.${AGY_HOOK_FILE}.${process.pid}-${randomBytes(6).toString('hex')}`)
-  writeFileSync(temp, AGY_HOOK_SOURCE, { mode: 0o600, flag: 'wx' })
+  const temp = path.join(dir, `.${filename}.${process.pid}-${randomBytes(6).toString('hex')}`)
+  writeFileSync(temp, source, { mode: 0o600, flag: 'wx' })
   renameSync(temp, file)
   return file
 }
@@ -217,6 +244,12 @@ function payloadIds(
 }
 
 export class AgyGate implements AgySessionGate {
+  readonly records = new AgyHostedRecords()
+  private readonly knownServers = new AgyKnownServers()
+  private mcpGlobalsUnknown = false
+  private readonly childAsks = new Set<string>()
+  private readonly recordTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private stopping = false
   private host: AgyGateHost | null = null
   private stopWatching: (() => void) | null = null
   private readonly tripwire: AgyTripwire
@@ -253,6 +286,12 @@ export class AgyGate implements AgySessionGate {
     if (this.started || this.disposed)
       throw new AgyGateError('The permission gate was already used')
     const script = writeAgyHookScript(this.hookBaseDir)
+    const recorder = writeScript(
+      this.hookBaseDir,
+      `rec-${AGY_REC_VERSION}`,
+      AGY_REC_FILE,
+      AGY_REC_SOURCE
+    )
     const runtime = await (this.opts.chooseRuntime ?? chooseAgyHookRuntime)()
     if (runtime.kind === 'none') {
       throw new AgyGateError(
@@ -263,24 +302,30 @@ export class AgyGate implements AgySessionGate {
     // Canonicalised once (`~/.gemini` may be a link), after the folder may have been created.
     installAgyHooksEntry(this.hooksFile, this.entry)
     this.canonicalGeminiDir = realpathOrSelf(this.opts.geminiDir)
-    const host = new AgyGateHost((payload) => this.decide(payload))
+    const watched = [this.hooksFile, this.workspaceHooksFile]
+    // The auxiliary history reader has a fixed deny-all policy and never resolves MCP names.
+    if (!this.opts.decide) watched.push(agyMcpConfigPath(this.opts.geminiDir))
+    const host = new AgyGateHost(
+      (payload) => this.decide(payload),
+      undefined,
+      (payload) => this.record(payload)
+    )
     this.host = host
     const { url, token } = await host.start()
     if (this.disposed) {
       host.dispose()
       throw new AgyGateError('The permission gate was stopped while starting')
     }
-    this.stopWatching = watchAgyHooks(
-      [this.hooksFile, this.workspaceHooksFile],
-      () => this.scheduleRecheck(),
-      this.opts.pollMs
-    )
+    this.stopWatching = watchAgyHooks(watched, () => this.scheduleRecheck(), this.opts.pollMs)
+    // Snapshot after subscribing: no lost edit between the initial read and the watch.
+    if (!this.opts.decide) this.refreshGlobalNames()
     this.started = true
     logger.info(LOG, `gate listening; hook ${script} on ${runtime.kind} ${runtime.path}`)
     return {
       args: this.opts.passGeminiDir ? ['--gemini-dir', this.opts.geminiDir] : [],
       env: {
         [AGY_HOOK_ENV.hook]: script,
+        [AGY_HOOK_ENV.recorder]: recorder,
         [AGY_HOOK_ENV.node]: runtime.path,
         [AGY_HOOK_ENV.url]: url,
         [AGY_HOOK_ENV.token]: token
@@ -301,17 +346,92 @@ export class AgyGate implements AgySessionGate {
   }
 
   setStopping(stopping: boolean): void {
+    this.stopping = stopping
+    if (stopping) this.clearPending()
     this.tripwire.setStopping(stopping)
   }
 
   toolEvent(event: AgyToolEvent): void {
-    if (typeof event.toolCallId === 'string') this.learnConversation(event.toolCallId)
+    if (typeof event.toolCallId === 'string') {
+      this.learnConversation(event.toolCallId)
+      if (event.status === 'completed' || event.status === 'failed')
+        this.records.revoke(event.toolCallId)
+    }
     this.tripwire.toolEvent(event)
+  }
+
+  rejectAnswered(): void {
+    this.tripwire.rejectAnswered()
+  }
+
+  promptAnswered(): void {
+    this.tripwire.promptAnswered()
   }
 
   permissionRequested(acpToolCallId: string): boolean {
     this.learnConversation(acpToolCallId)
+    this.childAsks.delete(acpToolCallId)
     return this.tripwire.permissionRequested(acpToolCallId)
+  }
+
+  approveHosted(acpId: string): boolean {
+    return this.records.approve(acpId)
+  }
+
+  private clearPending(): void {
+    this.records.clear()
+    this.childAsks.clear()
+    for (const timer of this.recordTimers.values()) clearTimeout(timer)
+    this.recordTimers.clear()
+  }
+
+  private refreshGlobalNames(): void {
+    try {
+      const names = readAgyGlobalMcpNames(this.opts.geminiDir)
+      this.knownServers.add(names.map((name) => ({ name, origin: 'agy' })))
+      this.mcpGlobalsUnknown = false
+    } catch {
+      this.mcpGlobalsUnknown = true
+      this.records.clear()
+    }
+  }
+
+  /** /record never updates grants or the set of ACP-authenticated conversations. */
+  private record(payload: unknown): void {
+    if (
+      this.disposed ||
+      this.tripped ||
+      this.stopping ||
+      !isRecord(payload) ||
+      !payload.rootConversationId ||
+      this.opts.live().rootConversationId !== payload.rootConversationId ||
+      typeof payload.conversationId !== 'string'
+    )
+      return
+    const event = payload.hookEventName
+    if (event !== 'Stop' && event !== 'PostToolUse') return
+    const ids = event === 'PostToolUse' ? payloadIds(payload) : undefined
+    if (ids && ids.conversationId !== ids.rootConversationId) {
+      const id = acpToolCallId(ids.conversationId, ids.rootConversationId, ids.toolCallId)
+      if (this.childAsks.has(id) && !this.recordTimers.has(id)) {
+        const timer = setTimeout(() => {
+          this.recordTimers.delete(id)
+          if (this.childAsks.has(id))
+            this.trip(`${id} completed without the approval ClaudeUI required`)
+        }, 250)
+        this.recordTimers.set(id, timer)
+        timer.unref?.()
+      }
+    }
+    this.tap(() => this.opts.onRecord?.(event, payload))
+  }
+
+  private tap(observe: () => void): void {
+    try {
+      observe()
+    } catch {
+      logger.warn(LOG, 'An Antigravity observation callback failed')
+    }
   }
 
   /** A child's ACP id names its conversation: `<conversation>:call_n`. */
@@ -336,6 +456,7 @@ export class AgyGate implements AgySessionGate {
   trip(reason: string): void {
     if (this.disposed || this.tripped) return
     this.tripped = true
+    this.clearPending()
     this.tripwire.dispose()
     this.opts.onTrip(reason)
   }
@@ -343,6 +464,7 @@ export class AgyGate implements AgySessionGate {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.clearPending()
     this.tripwire.dispose()
     this.stopWatching?.()
     this.stopWatching = null
@@ -354,8 +476,14 @@ export class AgyGate implements AgySessionGate {
 
   /** One hook request: marked on receipt (H1), decided on the live state, the answer recorded (H4). */
   decide(payload: unknown): AgyGateAnswer {
+    const stopped = {
+      decision: 'deny',
+      reason: 'The Antigravity permission gate is stopped.'
+    } as const
+    if (this.tripped || this.disposed) return stopped
     const fixed = this.opts.decide
     if (fixed) {
+      if (this.stopping) return stopped
       const answer = fixed(payload)
       return {
         decision: answer.decision,
@@ -367,6 +495,16 @@ export class AgyGate implements AgySessionGate {
     const ids = payloadIds(payload)
     const ours = ids !== undefined && root !== null && ids.rootConversationId === root
     const acpId = ours ? acpToolCallId(ids.conversationId, root, ids.toolCallId) : undefined
+    if (this.stopping) {
+      // A terminal ACP frame may arrive after the stop ends. H1 and H4 still apply.
+      if (acpId !== undefined) {
+        this.tripwire.received(acpId)
+        this.tripwire.decided(acpId, 'deny')
+      }
+      return stopped
+    }
+    const seen = acpId !== undefined && this.tripwire.seen(acpId)
+    if (acpId !== undefined && this.records.has(acpId)) return this.duplicate(acpId)
     if (acpId !== undefined) this.tripwire.received(acpId)
     const context = this.context(live)
     const answer: AgyGateAnswer = context
@@ -377,7 +515,42 @@ export class AgyGate implements AgySessionGate {
             "ClaudeUI's permission gate refused the call: the session has no conversation yet.",
           source: 'agy-payload'
         }
-    if (acpId !== undefined) this.tripwire.decided(acpId, answer.decision)
+    if (acpId !== undefined && ids && isRecord(payload)) {
+      if (answer.hostedBare) {
+        // A reject/interrupt/terminal revokes the live record. A later hook must not revive it
+        // while an ACP frame can still be seen (the tripwire remembers ids until process exit).
+        if (seen) return this.duplicate(acpId)
+        const stepIdx = payload.stepIdx
+        if (
+          typeof stepIdx !== 'number' ||
+          !Number.isSafeInteger(stepIdx) ||
+          stepIdx < 0 ||
+          acpId.includes(':') ||
+          !isRecord(payload.toolCall)
+        ) {
+          answer.decision = 'deny'
+          answer.reason = 'Cannot bind this hosted call to a live Antigravity step.'
+        } else {
+          try {
+            this.records.note({
+              id: acpId,
+              conversationId: ids.conversationId,
+              stepIdx,
+              bare: answer.hostedBare,
+              argsHash: argsHash(payload.toolCall.args ?? {}),
+              decision: answer.decision
+            })
+          } catch (err) {
+            if (!(err instanceof AgyHostedRecordOverflow)) throw err
+            return this.tampering(err.message)
+          }
+        }
+      }
+      if (ids.conversationId !== ids.rootConversationId && answer.decision === 'force_ask')
+        this.childAsks.add(acpId)
+      this.tripwire.decided(acpId, answer.decision)
+      this.tap(() => this.opts.onConversationSeen?.(ids.conversationId, payload))
+    }
     if (logger.isEnabled(LOG, 'debug')) {
       logger.debug(LOG, `${acpId ?? '?'} → ${answer.decision} (${answer.source ?? ''})`)
     }
@@ -387,8 +560,19 @@ export class AgyGate implements AgySessionGate {
     }
   }
 
+  private duplicate(id: string): AgyGateAnswer {
+    return this.tampering(`Duplicate Antigravity hosted tool call id: ${id}`)
+  }
+
+  private tampering(reason: string): AgyGateAnswer {
+    logger.warn(LOG, reason)
+    this.trip(reason)
+    return { decision: 'deny', reason }
+  }
+
   private context(live = this.opts.live()): AgyGateContext | undefined {
     if (live.rootConversationId === null) return undefined
+    this.knownServers.add(live.mcpServers)
     return {
       mode: live.mode,
       agyAuto: live.agyAuto,
@@ -398,8 +582,18 @@ export class AgyGate implements AgySessionGate {
       sessionAllows: this.opts.sessionAllows,
       geminiDir: { spelled: this.opts.geminiDir, canonical: this.canonicalGeminiDir },
       rootConversationId: live.rootConversationId,
-      mcpServers: live.mcpServers,
-      gateFiles: [this.hooksFile, this.hookBaseDir, this.workspaceHooksFile],
+      mcpServers: this.knownServers.list(),
+      mcpGlobalsUnknown: this.mcpGlobalsUnknown,
+      hostedReady: live.hostedReady,
+      nonUserInput: live.nonUserInput,
+      target: live.target,
+      sessionToolsGate: live.sessionToolsGate,
+      gateFiles: [
+        this.hooksFile,
+        this.hookBaseDir,
+        this.workspaceHooksFile,
+        this.opts.hostedBaseDir ?? path.join(homedir(), '.claude', 'ui', 'agy-mcp')
+      ],
       knownConversations: this.conversations
     }
   }
@@ -410,6 +604,7 @@ export class AgyGate implements AgySessionGate {
     this.recheckTimer = setTimeout(() => {
       this.recheckTimer = null
       if (this.disposed) return
+      if (!this.opts.decide) this.refreshGlobalNames()
       const problem = this.verify()
       if (problem) this.trip(problem)
     }, 50)

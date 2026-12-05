@@ -49,6 +49,7 @@ import {
   watchAgyHooks,
   type AgyWatchFs
 } from '../agy-hooks-file'
+import { AGY_REC_KEY, agyRecordEntry } from '../agy-record-source'
 import { AgyGateHost } from '../AgyGateHost'
 import { writeAgyHookScript } from '../agy-gate'
 
@@ -336,11 +337,14 @@ describe('hooks.json', () => {
     PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'true', ...handler }] }]
   })
 
-  it('creates the file with only this build’s versioned entry', () => {
+  it('creates the file with both versioned entries', () => {
     const file = fresh()
     installAgyHooksEntry(file, entry)
     expect(AGY_HOOK_KEY).toMatch(/^claudeui-v\d+$/)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ [AGY_HOOK_KEY]: entry })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      [AGY_HOOK_KEY]: entry,
+      [AGY_REC_KEY]: agyRecordEntry()
+    })
     expect(agyHooksProblem(file, entry)).toBeUndefined()
     expect(statSync(file).mode & 0o777).toBe(0o600)
   })
@@ -352,7 +356,7 @@ describe('hooks.json', () => {
     chmodSync(file, 0o644)
     installAgyHooksEntry(file, entry)
     const written = JSON.parse(readFileSync(file, 'utf8'))
-    expect(Object.keys(written)).toEqual(['lint-checker', AGY_HOOK_KEY, 'last'])
+    expect(Object.keys(written)).toEqual(['lint-checker', AGY_HOOK_KEY, 'last', AGY_REC_KEY])
     expect(written['lint-checker']).toEqual({ PostToolUse: [] })
     expect(written[AGY_HOOK_KEY]).toEqual(entry)
     expect(statSync(file).mode & 0o777).toBe(0o644)
@@ -394,7 +398,10 @@ describe('hooks.json', () => {
 
   it('reads a file with a UTF-8 byte order mark, as agy does (capture 95)', () => {
     const file = fresh()
-    seed(file, `\uFEFF${JSON.stringify({ [AGY_HOOK_KEY]: entry })}`)
+    seed(
+      file,
+      `\uFEFF${JSON.stringify({ [AGY_HOOK_KEY]: entry, [AGY_REC_KEY]: agyRecordEntry() })}`
+    )
     expect(agyHooksProblem(file, entry)).toBeUndefined()
     installAgyHooksEntry(file, entry)
   })
@@ -440,7 +447,7 @@ describe('hooks.json', () => {
     ['an integer timeout', { sib: sibling({ timeout: 45 }) }]
   ])('accepts a sibling hook agy loads (captures 95, 100): %s', (_label, siblings) => {
     const file = fresh()
-    seed(file, { ...siblings, [AGY_HOOK_KEY]: entry })
+    seed(file, { ...siblings, [AGY_HOOK_KEY]: entry, [AGY_REC_KEY]: agyRecordEntry() })
     expect(agyHooksProblem(file, entry)).toBeUndefined()
   })
 
@@ -466,7 +473,11 @@ describe('hooks.json', () => {
     writeFileSync(target, '{"mine":{}}')
     symlinkSync(target, file)
     installAgyHooksEntry(file, entry)
-    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({ mine: {}, [AGY_HOOK_KEY]: entry })
+    expect(JSON.parse(readFileSync(target, 'utf8'))).toEqual({
+      mine: {},
+      [AGY_HOOK_KEY]: entry,
+      [AGY_REC_KEY]: agyRecordEntry()
+    })
     expect(realpathSync.native(file)).toBe(target)
   })
 

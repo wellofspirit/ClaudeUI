@@ -683,7 +683,7 @@ describe('createOpencodeHostedToolsServer — dispatch_agent model hint (ADR-033
     expect(def.inputSchema.shape.model.description).toContain('sonnet')
   })
 
-  it('steers opencode to its own subagent tool first (S4) and lists claude and pi as targets', () => {
+  it('steers opencode to its own subagent tool first (S4) and lists all three target engines', () => {
     vi.mocked(loadEngineConfig).mockReturnValue({})
     const { description } = getDispatchToolDef(tmp)
     expect(description).toContain(
@@ -691,7 +691,7 @@ describe('createOpencodeHostedToolsServer — dispatch_agent model hint (ADR-033
     )
     expect(description).toContain('use your own subagent tool instead')
     expect(description).toContain(
-      "claude (Anthropic's models) or pi (an alternative coding-agent harness)"
+      "claude (Anthropic's models), pi (an alternative coding-agent harness) or antigravity (Google's Antigravity coding agent)"
     )
     expect(description).not.toContain('codex (')
   })
@@ -723,6 +723,21 @@ describe('createOpencodeHostedToolsServer — dispatch_agent model hint (ADR-033
     expect(def.description).toContain('sonnet') // Claude hint survives
     expect(def.description).toContain('openai-codex/gpt-5.6-luna') // pi hint present too
     expect(def.inputSchema.shape.model.description).toContain('openai-codex/gpt-5.6-luna')
+  })
+
+  it('includes the Antigravity allowlist and default in both agent-facing hints', () => {
+    vi.mocked(loadEngineConfig).mockImplementation((engine) =>
+      engine === 'antigravity'
+        ? { dispatch: { allowedModels: ['google/test-model'], defaultModel: 'google/test-model' } }
+        : {}
+    )
+    const def = getDispatchToolDef(tmp)
+    expect(def.description).toContain(
+      'Allowed models: google/test-model. Default: google/test-model.'
+    )
+    expect(def.inputSchema.shape.model.description).toContain(
+      'For antigravity: Must be one of: google/test-model. Default: google/test-model.'
+    )
   })
 
   it('falls back to the generic pi "provider/modelId" hint when pi has nothing configured', () => {

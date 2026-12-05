@@ -25,7 +25,13 @@ import type { EngineId } from '../../../../shared/types'
 import type { EngineCapabilities } from '../../../../shared/model-capabilities'
 import { engineMeta } from '../../../../shared/engine-meta'
 import { DEFAULT_SETTINGS, sessionToolsEnabled } from '../../../../shared/app-settings'
-import { SECTIONS, type Section, type SettingItem } from './settings-sections'
+import {
+  DispatchIntoSection,
+  DispatchLimitsSection,
+  SECTIONS,
+  type Section,
+  type SettingItem
+} from './settings-sections'
 import {
   SettingRow,
   SettingsToggle,
@@ -505,6 +511,26 @@ const ANTIGRAVITY_HOOK: SettingItem = {
   render: () => <AntigravityHook />
 }
 
+const ANTIGRAVITY_DISPATCH: SettingItem = {
+  key: 'antigravityDispatch',
+  label: 'Cross-engine dispatch',
+  keywords:
+    'antigravity agy dispatch cross engine agent delegate model allowlist default target incoming',
+  render: () => (
+    <DispatchIntoSection
+      engineId="antigravity"
+      testid="AntigravityDispatchSection"
+      noModelsMessage="No Antigravity models detected."
+    />
+  )
+}
+const ANTIGRAVITY_DISPATCH_LIMITS: SettingItem = {
+  key: 'antigravityDispatchLimits',
+  label: 'Dispatch limits',
+  keywords: 'antigravity agy dispatch cost cap budget usd timeout limit',
+  render: () => <DispatchLimitsSection engineId="antigravity" testid="AntigravityDispatchSection" />
+}
+
 export const PAGE_LOCAL_ITEMS: readonly SettingItem[] = [
   SANDBOX_CROSS_LINK,
   OTHER_ENGINE_PERMISSIONS,
@@ -531,7 +557,9 @@ export const PAGE_LOCAL_ITEMS: readonly SettingItem[] = [
   ANTIGRAVITY_SIGN_IN,
   ANTIGRAVITY_MODELS,
   ANTIGRAVITY_CONVERSATIONS,
-  ANTIGRAVITY_HOOK
+  ANTIGRAVITY_HOOK,
+  ANTIGRAVITY_DISPATCH,
+  ANTIGRAVITY_DISPATCH_LIMITS
 ]
 
 // ── Icons (14px, stroke 1.8 — the rail size on the boards) ───────────
@@ -668,12 +696,12 @@ const engineFile = (engine: EngineId): string => `engines/${engine}.json`
 const AGENT_COLOURS_NOTE =
   'One palette for every harness. Auto follows the agent file\u2019s own colour where it has one, else a colour picked from the name.'
 
-/** Null: not a dispatch target (Antigravity, which has no "Dispatch into" segment yet). */
-const DISPATCH_CALLERS: Record<EngineId, string | null> = {
-  claude: 'an opencode or pi',
-  opencode: 'a Claude or pi',
-  pi: 'a Claude or opencode',
-  antigravity: null
+/** Each target accepts calls from every other engine, never itself. */
+const DISPATCH_CALLERS: Record<EngineId, string> = {
+  claude: 'an opencode, pi or Antigravity',
+  opencode: 'a Claude, pi or Antigravity',
+  pi: 'a Claude, opencode or Antigravity',
+  antigravity: 'a Claude, opencode or pi'
 }
 
 /**
@@ -934,7 +962,8 @@ export const PAGES: SettingsPage[] = [
         byEngine: {
           claude: itemsOf('claude-dispatch', ['claudeDispatch']),
           opencode: itemsOf('opencode-dispatch', ['opencodeDispatch']),
-          pi: itemsOf('pi-dispatch', ['piDispatch'])
+          pi: itemsOf('pi-dispatch', ['piDispatch']),
+          antigravity: [ANTIGRAVITY_DISPATCH]
         }
       },
       {
@@ -952,16 +981,13 @@ export const PAGES: SettingsPage[] = [
         label: 'Limits',
         engineFrom: 'into',
         dispatchTargets: true,
-        note: (engine) => {
-          const callers = DISPATCH_CALLERS[engine]
-          return callers === null
-            ? undefined
-            : `Governs dispatch_agent calls into ${engineMeta(engine).label} from ${callers} session. Each target has its own budget.`
-        },
+        note: (engine) =>
+          `Governs dispatch_agent calls into ${engineMeta(engine).label} from ${DISPATCH_CALLERS[engine]} session. Each target has its own budget.`,
         byEngine: {
           claude: itemsOf('claude-dispatch', ['claudeDispatchLimits']),
           opencode: itemsOf('opencode-dispatch', ['opencodeDispatchLimits']),
-          pi: itemsOf('pi-dispatch', ['piDispatchLimits'])
+          pi: itemsOf('pi-dispatch', ['piDispatchLimits']),
+          antigravity: [ANTIGRAVITY_DISPATCH_LIMITS]
         }
       }
     ]
@@ -1366,7 +1392,7 @@ export function pageOf(id: SettingsPageId): SettingsPage {
 const EVERY_ENGINE_RUNS: EngineRuns = () => true
 
 /** The harnesses that can CALL Claude (`DISPATCH_TARGETS` in cross-engine-dispatcher.ts). */
-const CLAUDE_DISPATCH_CALLERS: readonly EngineId[] = ['opencode', 'pi']
+const CLAUDE_DISPATCH_CALLERS: readonly EngineId[] = ['opencode', 'pi', 'antigravity']
 
 /** Whether a page can be opened: a harness page only while its harness runs. */
 export function pageOpens(page: SettingsPage, runs: EngineRuns = EVERY_ENGINE_RUNS): boolean {
@@ -1460,9 +1486,9 @@ export function visibleGroups(
 
 /**
  * The engines a byEngine group offers, in the order the Engines rail lists their
- * pages — claude → opencode → pi.
+ * pages — claude → opencode → pi → antigravity.
  */
-const ENGINE_ORDER: readonly EngineId[] = ['claude', 'opencode', 'pi']
+const ENGINE_ORDER: readonly EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
 
 export function enginesOf(group: SettingsGroup): EngineId[] {
   if (!group.byEngine) return []

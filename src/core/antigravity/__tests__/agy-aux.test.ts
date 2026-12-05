@@ -46,7 +46,8 @@ vi.mock('../../acp/kill-tree', () => ({
   }
 }))
 vi.mock('../../services/process-tree', () => ({ killProcessTree }))
-vi.mock('../../harness/resolve', () => ({
+vi.mock('../../harness/resolve', async (original) => ({
+  ...(await original<typeof import('../../harness/resolve')>()),
   harnessUnavailableMessage: () => 'Antigravity was not found',
   harnessRevision: () => revision.value,
   onHarnessChanged: (fn: (id: string) => void) => {
@@ -59,13 +60,19 @@ vi.mock('../../harness/resolve', () => ({
 vi.mock('../../services/persisted-sessions-dir', () => ({
   PERSISTED_SESSIONS_DIR: '/claudeui-test/persisted-sessions'
 }))
-vi.mock('../../services/sync-host', () => ({
+vi.mock('../../services/sync-host', async (original) => ({
+  ...(await original<typeof import('../../services/sync-host')>()),
   emitEvent,
   addExtraSink: vi.fn(),
   removeExtraSink: vi.fn(),
   extraSinks: () => new Set()
 }))
-vi.mock('../../services/db', () => ({ dispatchedCostsByRouting: () => [] }))
+vi.mock('../../services/db', () => ({
+  dispatchedCostsByRouting: () => [],
+  getAgyConversationMeta: () => undefined,
+  unionAgyMcpNames: vi.fn(),
+  incrementAgyTokenTotals: vi.fn()
+}))
 
 /**
  * The real `hooks.json` watch, plus a handle on its callback: a test that changes the file fires
@@ -112,6 +119,7 @@ import {
   AGY_GEMINI_DIR_ENV as SESSION_ENV,
   AntigravitySession
 } from '../AntigravitySession'
+import { AgyHostedRecords } from '../agy-hosted-records'
 import { AgyGate, type AgyGateLaunch, type AgyGateOptions, type AgySessionGate } from '../agy-gate'
 import { AGY_HOOK_ENV, AGY_HOOK_KEY, agyHooksEntry } from '../agy-hook-source'
 import { agyHooksPath } from '../agy-hooks-file'
@@ -282,6 +290,10 @@ function trailingLines(sessionId: string): string {
 
 /** The aux host's gate as a stand-in: what it was built with, and a start that can fail. */
 class FakeAuxGate implements AgySessionGate {
+  readonly records = new AgyHostedRecords()
+  approveHosted() {
+    return false
+  }
   active = false
   disposed = 0
   problem: string | undefined = undefined
@@ -506,6 +518,12 @@ function makeLive(
   })
   const createGate = vi.fn((gateOpts: AgyGateOptions) => new FakeSessionGate(gateOpts))
   const session = new AntigravitySession('rid', null, WS, opts, {
+    geminiDir: gateTree().gem,
+    startHosted: async () => ({
+      entry: { name: 'claudeui', command: 'fake', args: [], env: [] },
+      ready: false,
+      close: async () => {}
+    }),
     locate: () => ({ launch: MANAGED, version: '1.5.22' }),
     connect,
     createGate

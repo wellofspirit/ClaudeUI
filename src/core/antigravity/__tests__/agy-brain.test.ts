@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { removeAgyBrainDir } from '../agy-brain'
+import { removeAgyBrainDir, readAgyChildInvokeId } from '../agy-brain'
 import { agyDataDirs, type AgyDataDirs } from '../agy-data-dirs'
 
 const ID = 'd70772f8-5e7b-4425-9280-6b25f15e1585'
@@ -51,6 +51,60 @@ beforeEach(() => {
 })
 afterEach(() => {
   fs.rmSync(base, { recursive: true, force: true })
+})
+
+describe('readAgyChildInvokeId', () => {
+  const inbox = () => path.join(brain(OTHER), '.system_generated', 'messages')
+  const message = () => path.join(inbox(), `${ID}.json`)
+  const seedMessage = () =>
+    write(
+      message(),
+      JSON.stringify({
+        sender: ID,
+        recipient: OTHER,
+        sourceMetadata: { tool: { toolCall: { name: 'invoke_subagent', id: 'call_2' } } }
+      })
+    )
+  const read = () => readAgyChildInvokeId(dirs, ID, OTHER)
+  it('reads the first inbox file, not read.json; allows the gemini-dir symlink', async () => {
+    expect(await read()).toBeNull()
+    write(path.join(inbox(), 'read.json'), '{}')
+    seedMessage()
+    const link = path.join(base, 'gemini-link')
+    fs.symlinkSync(gemini, link)
+    expect(await readAgyChildInvokeId(agyDataDirs(link), ID, OTHER)).toBe('call_2')
+    expect(await readAgyChildInvokeId(dirs, OTHER, ID)).toBeNull()
+    expect(await readAgyChildInvokeId(dirs, ID, '../outside')).toBeNull()
+  })
+  it.each(['app', 'brain', 'child', 'generated', 'messages', 'file'])(
+    'refuses a link at %s even with a valid message behind it',
+    async (component) => {
+      seedMessage()
+      const at = {
+        app: dirs.appDir,
+        brain: dirs.brainDir,
+        child: brain(OTHER),
+        generated: path.dirname(inbox()),
+        messages: inbox(),
+        file: message()
+      }[component]!
+      const elsewhere = path.join(sentinel, 'moved')
+      fs.renameSync(at, elsewhere)
+      fs.symlinkSync(elsewhere, at)
+      expect(await read()).toBeNull()
+    }
+  )
+  it('refuses malformed, oversized and wrong-sender messages', async () => {
+    write(message(), '{')
+    expect(await read()).toBeNull()
+    seedMessage()
+    fs.appendFileSync(message(), ' '.repeat(256 * 1024))
+    expect(await read()).toBeNull()
+    seedMessage()
+    expect(
+      await readAgyChildInvokeId(dirs, '00000000-0000-4000-8000-000000000000', OTHER)
+    ).toBeNull()
+  })
 })
 
 describe('removeAgyBrainDir', () => {

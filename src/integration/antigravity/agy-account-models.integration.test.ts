@@ -22,13 +22,13 @@ const holder = vi.hoisted(() => ({
   host: null as null | { run: (...args: any[]) => Promise<unknown> },
   launch: null as null | { command: string; args: string[]; env: Record<string, string> }
 }))
-vi.mock('../../core/services/sync-host', () => ({
+vi.mock('../../core/services/sync-host', async (original) => ({
+  ...(await original<typeof import('../../core/services/sync-host')>()),
   emitEvent: () => {},
   addExtraSink: () => {},
   removeExtraSink: () => {},
   extraSinks: () => new Set()
 }))
-vi.mock('../../core/services/db', () => ({ dispatchedCostsByRouting: () => [] }))
 // The real agy, with the real home for its keyring sign-in (as agy-gate.integration.test.ts).
 vi.mock('../../core/antigravity/agy-locate', () => ({
   agyBinaryAvailable: () => holder.launch !== null,
@@ -59,7 +59,7 @@ import { EFFORT_LEVELS } from '../../shared/model-capabilities'
 
 const REAL_HOME = userInfo().homedir
 const AGY = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = !process.env.AGY_INTEGRATION_TESTS || !existsSync(AGY)
+const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY)
 const STEP_MS = 120_000
 
 let base: string

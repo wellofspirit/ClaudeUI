@@ -90,6 +90,11 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
     defaultModel: piDispatchCfg?.defaultModel
   })
 
+  const agyHint = describeDispatchModels({
+    targetEngine: 'antigravity',
+    ...loadEngineConfig('antigravity').dispatch
+  })
+
   return createSdkMcpServer({
     name: 'claude-ui-collab',
     version: '1.0.0',
@@ -97,11 +102,12 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
       tool(
         'dispatch_agent',
         dispatchAgentDescription({
-          targets: ['opencode', 'pi'],
+          targets: ['opencode', 'pi', 'antigravity'],
           ownSubagentTool: OWN_SUBAGENT_TOOL.claude,
           hints: joinDispatchHints([
             { targetEngine: 'opencode', long: modelHint.long },
-            { targetEngine: 'pi', long: piModelHint.long }
+            { targetEngine: 'pi', long: piModelHint.long },
+            { targetEngine: 'antigravity', long: agyHint.long }
           ])
         }),
         {
@@ -109,7 +115,9 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
           // dispatching to 'claude' from a Claude session is same-engine and
           // already guard-rejected by the dispatcher — listing it here would be
           // misleading (ADR-033 M2).
-          engine: z.enum(['opencode', 'pi']).describe('Target engine to dispatch to'),
+          engine: z
+            .enum(['opencode', 'pi', 'antigravity'])
+            .describe('Target engine to dispatch to'),
           prompt: z.string().describe('Task for the dispatched agent'),
           model: z
             .string()
@@ -117,7 +125,7 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
             .describe(
               'Target model id (format depends on the target engine — must be user-allowed). Omit for ' +
                 `that engine's configured default. For opencode: ${modelHint.short} ` +
-                `For pi: ${piModelHint.short}`
+                `For pi: ${piModelHint.short} For antigravity: ${agyHint.short}`
             ),
           name: z.string().optional().describe(DISPATCH_NAME_PARAM),
           description: z.string().describe(DISPATCH_DESCRIPTION_PARAM),

@@ -1,8 +1,8 @@
 /**
- * Layer 2: Component tests for the behaviour the Claude, opencode and pi
+ * Layer 2: Component tests for the behaviour the Claude, opencode, pi and Antigravity
  * dispatch panes share (ADR-033, ADR-065).
  *
- * The three sections are one implementation (`DispatchIntoSection` +
+ * The sections are one implementation (`DispatchIntoSection` +
  * `DispatchLimitsSection` in settings-sections.tsx) bound to an engine id and a
  * testid prefix, so their tests used to be three copies of the same file. They
  * are one `describe.each` here; what is specific to one engine stays beside it
@@ -26,6 +26,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
+import { DEFAULT_SETTINGS } from '../../../../../shared/app-settings'
+import { pageOf } from '../settings-pages'
 import type { EngineConfig, EngineId, EngineModelGroup } from '../../../../../shared/types'
 
 import {
@@ -70,7 +72,32 @@ const CLAUDE_FOREIGN = group('claude', 'anthropic', [
   { value: 'claude-sonnet-4-6', displayName: 'Sonnet' }
 ])
 
+// Mount the actual page bindings, not test copies of their engineId props.
+function AntigravityDispatchSection(): React.JSX.Element {
+  return (
+    <>
+      {pageOf('dispatch')
+        .groups.flatMap((g) => g.byEngine?.antigravity ?? [])
+        .map((item) => (
+          <div key={item.key}>
+            {item.render(DEFAULT_SETTINGS, vi.fn(), {}, vi.fn(), {}, vi.fn())}
+          </div>
+        ))}
+    </>
+  )
+}
+
 const ENGINES: EngineFixture[] = [
+  {
+    label: 'Antigravity',
+    Section: AntigravityDispatchSection,
+    engineId: 'antigravity',
+    prefix: 'AntigravityDispatchSection',
+    first: { value: 'gemini-flash', displayName: 'Gemini Flash' },
+    second: { value: 'gemini-pro', displayName: 'Gemini Pro' },
+    foreign: OPENCODE_FOREIGN,
+    siblings: { proxy: { enabled: true } as never }
+  },
   {
     label: 'Claude',
     Section: ClaudeDispatchSection,
@@ -209,6 +236,7 @@ describe.each(ENGINES)('$label dispatch section — shared behaviour', (e) => {
     it("renders the saved dispatch config: default model selected, this engine's models only", async () => {
       await renderLoaded()
 
+      expect(window.api.getEngineModels).toHaveBeenCalledWith(e.engineId)
       const field = screen.getByTestId(id('defaultModel'))
       expect(field.getAttribute('data-value')).toBe(first.value)
       // The trigger reads the display name, not the raw value.

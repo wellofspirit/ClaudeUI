@@ -29,8 +29,8 @@ describe('PI_BRIDGE_EXTENSION_SOURCE', () => {
     expect(PI_BRIDGE_VERSION.length).toBeGreaterThan(0)
   })
 
-  it('is version 30 (goal mode)', () => {
-    expect(PI_BRIDGE_VERSION).toBe('30')
+  it('is version 31 (Antigravity dispatch)', () => {
+    expect(PI_BRIDGE_VERSION).toBe('31')
   })
 
   it("contains no import statements (zero module-resolution surface for pi's jiti loader)", () => {
@@ -576,7 +576,7 @@ describe('PI_BRIDGE_EXTENSION_SOURCE — hosted-tools registration matrix (execu
         // Both OTHER engines. pi itself is absent: pi->pi is same-engine and guard-rejected.
         expect(tools.get('dispatch_agent')!.parameters).toMatchObject({
           type: 'object',
-          properties: { engine: { type: 'string', enum: ['claude', 'opencode'] } },
+          properties: { engine: { type: 'string', enum: ['claude', 'opencode', 'antigravity'] } },
           required: ['engine', 'prompt', 'description']
         })
       }

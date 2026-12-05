@@ -23,6 +23,7 @@ import type {
 } from '../../../../../shared/types'
 import { useSessionStore, useActiveSession } from '../../../stores/session-store'
 import { hostedMcpKind, withAskDiffs } from '../../../../../shared/tool-kinds'
+import { approvalToolMap } from '../tool-registry/AntigravityEngineToolMap'
 import { engineToolMap } from '../tool-registry/engine-tool-maps'
 import { ToolCard } from '../tool-registry/ToolCard'
 import { bashMovedToBackground, latestNotification } from '../task-state'
@@ -99,7 +100,7 @@ export const ToolCallBlock = memo(function ToolCallBlock({
   // Compute the semantic kind + neutral view from the engine tool map of whoever
   // issued the call (the session's engine unless a dispatch child's, see `engineId`).
   // hostedMcpKind (mermaid/mockup/mcp) is engine-independent and resolves first.
-  const toolMap = engineToolMap(toolEngineId ?? sessionEngineId)
+  const toolMap = approvalToolMap(engineToolMap(toolEngineId ?? sessionEngineId), approval)
   const kind = hostedMcpKind(block.toolName) ?? toolMap.kindOf(block.toolName)
   // A pending edit draws from the diffs its ask carried until its result does.
   const view = withAskDiffs(

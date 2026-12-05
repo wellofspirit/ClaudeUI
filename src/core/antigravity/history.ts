@@ -25,6 +25,13 @@
  *    index in ms, so the order is stable.
  */
 import type { ChatMessage, ContentBlock } from '../../shared/types'
+import {
+  SESSION_MESSAGE_TAG,
+  SESSION_MESSAGE_TRAILER,
+  X_AGENT_MESSAGE_TRAILER,
+  X_AGENT_RESULT_TRAILER,
+  MEDIA_JOB_TRAILER
+} from '../../shared/session-message-wrapper'
 import type { AcpContentBlock, AcpSessionUpdate } from '../acp/acp-protocol'
 import {
   createAcpMapperState,
@@ -32,9 +39,18 @@ import {
   mapAcpUpdate,
   type AcpMapperOutput
 } from '../acp/acp-event-mapper'
+import { wrappedUserRowAsNote } from '../services/agent-note'
+import { parseSkillInvocationEnvelope } from '../services/claude-skill-invoke'
 import { v4 as uuid } from 'uuid'
 
 type ToolResultBlock = Extract<ContentBlock, { type: 'tool_result' }>
+
+const DELIVERY_ENDINGS = [
+  SESSION_MESSAGE_TRAILER,
+  X_AGENT_MESSAGE_TRAILER,
+  X_AGENT_RESULT_TRAILER,
+  MEDIA_JOB_TRAILER
+].map((trailer) => `</${SESSION_MESSAGE_TAG}>\n${trailer}`)
 
 /** Mapper outputs that put the agent's content in the transcript (they end a user message). */
 const AGENT_CONTENT: ReadonlySet<AcpMapperOutput['kind']> = new Set([
@@ -135,7 +151,9 @@ export function convertAgyReplay(
       const text = userChunkText((update as { content?: AcpContentBlock }).content)
       if (text === null) continue
       const isText = (update as { content?: AcpContentBlock }).content?.type === 'text'
-      const open = user
+      // A delivered prompt is its own message even when a steer sits directly beside a
+      // user prompt, with no intervening agent output. Its envelope may span several chunks.
+      const open = isText && text.startsWith(`<${SESSION_MESSAGE_TAG} `) ? null : user
       if (open) {
         // The same message, continued: text joins its text, a placeholder is a block of its own.
         // agy 1.5.22 replays one chunk per prompt (P-H1), so two text chunks in a row could also
@@ -147,15 +165,21 @@ export function convertAgyReplay(
             ? [...open.content.slice(0, -1), { type: 'text', text: last.text + text }]
             : [...open.content, { type: 'text', text }]
         user = { ...open, content }
-        userEndsInText = isText
-        upsert(user)
-        continue
+      } else {
+        apply(finishAcpTurn(state, base))
+        user = { id: uuid(), role: 'user', content: [{ type: 'text', text }], timestamp: base }
       }
-      // A turn boundary: whatever the agent was building is over.
-      apply(finishAcpTurn(state, base))
-      user = { id: uuid(), role: 'user', content: [{ type: 'text', text }], timestamp: base }
       userEndsInText = isText
       upsert(user)
+      // Only the complete trailer ends the delivery, not a closing tag at a chunk boundary.
+      const block = user.content[0]
+      if (
+        user.content.length === 1 &&
+        block.type === 'text' &&
+        block.text.startsWith(`<${SESSION_MESSAGE_TAG} `) &&
+        DELIVERY_ENDINGS.some((end) => block.text.endsWith(end))
+      )
+        user = null
       continue
     }
     const outputs = mapAcpUpdate(update, state, base)
@@ -178,6 +202,19 @@ function finalize(
   timestamp: number,
   results: ReadonlyMap<string, ToolResultBlock>
 ): ChatMessage {
+  if (message.role === 'user') {
+    // A wrapper split across text chunks was reassembled above. A typed shared skill came
+    // back as its expansion: show the command the user typed, not its expanded instructions.
+    const note = wrappedUserRowAsNote(message)
+    if (note) return { ...note, timestamp }
+    const block = message.content[0]
+    const typed =
+      message.content.length === 1 &&
+      block.type === 'text' &&
+      parseSkillInvocationEnvelope(block.text)
+    if (typed)
+      return { ...message, timestamp, role: 'system', content: [{ type: 'cli_command', ...typed }] }
+  }
   if (message.role !== 'assistant') return { ...message, timestamp }
   const content: ContentBlock[] = []
   for (const block of message.content) {

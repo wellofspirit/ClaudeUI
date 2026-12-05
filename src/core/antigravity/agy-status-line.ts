@@ -4,8 +4,10 @@
  * `antigravity-session-list.ts`), so a reopened conversation and a running one report the same
  * figures the same way. agy reports no price (`totalCostUsd: null`); the context meter is its
  * `usage_update` (`used` of `size` tokens), and the token totals are the sums of its prompt
- * answers' `usage` (a cold load has none: agy replays no per-turn usage).
+ * answers' `usage` (root prompts only; children and turns outside ClaudeUI aren't reported).
+ * A cold load reads the same sums from `agy_conversation_meta`; agy replays no per-turn usage.
  */
+import type { AcpUsage } from '../acp/acp-protocol'
 import type { ModelCostEntry, StatusLineData } from '../../shared/types'
 import { resolveAntigravityCapabilities } from '../../shared/model-capabilities'
 
@@ -25,6 +27,19 @@ export const AGY_ZERO_TOTALS: Readonly<AgyTokenTotals> = Object.freeze({
   cacheWrite: 0,
   thought: 0
 })
+
+/** A prompt's own counters. Never count `thoughtTokens` again on top of output. */
+export function agyPromptTokens(usage: AcpUsage): AgyTokenTotals {
+  const count = (n: unknown): number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : 0
+  return {
+    input: count(usage.inputTokens),
+    output: count(usage.outputTokens),
+    cacheRead: count(usage.cachedReadTokens),
+    cacheWrite: count(usage.cachedWriteTokens),
+    thought: count(usage.thoughtTokens)
+  }
+}
 
 export interface AgyStatusLineExtras {
   /** The session's active time so far (live only). */

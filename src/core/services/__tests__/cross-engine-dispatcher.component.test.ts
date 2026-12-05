@@ -2048,13 +2048,13 @@ describe('CrossEngineDispatcher — durable stop-intent (armIfUnknown)', () => {
 
 describe('crossEngineDispatchAvailable (ADR-030/M4-A, ADR-082)', () => {
   const setInstalled = (claude: boolean, opencode: boolean, pi: boolean): void => {
-    Object.assign(harnessInstalled, { claude, opencode, pi })
+    Object.assign(harnessInstalled, { claude, opencode, pi, antigravity: false })
   }
   afterEach(() => {
     setInstalled(true, true, true)
   })
 
-  it("'claude' is true when ANY of its two targets is installed, false when none is", () => {
+  it("'claude' is true when ANY of its targets is installed, false when none is", () => {
     setInstalled(true, true, false)
     expect(crossEngineDispatchAvailable('claude')).toBe(true)
     setInstalled(true, false, false)
@@ -2077,6 +2077,14 @@ describe('crossEngineDispatchAvailable (ADR-030/M4-A, ADR-082)', () => {
     // opencode itself is not a target of opencode (the same-engine guard).
     setInstalled(false, true, false)
     expect(crossEngineDispatchAvailable('opencode')).toBe(false)
+  })
+
+  it('counts an installed agy target but not agy itself', () => {
+    setInstalled(false, false, false)
+    harnessInstalled.antigravity = true
+    expect(crossEngineDispatchAvailable('antigravity')).toBe(false)
+    for (const id of ['pi', 'claude', 'opencode'] as const)
+      expect(crossEngineDispatchAvailable(id)).toBe(true)
   })
 
   it("'pi' asks about its targets, not about pi itself", () => {
@@ -6793,6 +6801,32 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
     ])
     expect(t.dispatcher.inFlightCount).toBe(0)
     expect(t.ctx.emit).not.toHaveBeenCalled()
+  })
+
+  it('an Antigravity source forces even an explicit blocking request into the background and delivers once through the parent inbox', async () => {
+    const parents = makeParents()
+    const deliver = vi.fn(async () => ({ result: 'held' as const, why: 'parent offline' }))
+    parents.parents.deliver = deliver
+    const t = await launchClaude({
+      ctx: { fromEngine: 'antigravity' },
+      req: { runInBackground: false },
+      parents
+    })
+    expect(t.ack.text).toContain('It runs in the background')
+    expect(t.dispatcher.inFlightCount).toBe(1)
+    t.target.push(initOf(t.row.harnessRef))
+    t.target.push(resultMsg({ result: 'done', session_id: t.row.harnessRef }))
+    await vi.waitFor(() =>
+      expect(deliver).toHaveBeenCalledWith(
+        'routing-1',
+        expect.objectContaining({
+          from: { key: t.row.id, title: 'bg-1' },
+          text: expect.stringContaining('done')
+        })
+      )
+    )
+    expect(deliver).toHaveBeenCalledTimes(1)
+    expect(parents.on('session:dispatch-result-held')).toHaveLength(1)
   })
 
   it('the launching request ending after the ack (its abort, its progress) does not touch the run', async () => {

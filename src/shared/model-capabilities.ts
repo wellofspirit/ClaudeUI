@@ -1493,21 +1493,21 @@ export function resolvePiCapabilitiesFromModel(
  * - Effort is the model's `reasoning.effort` (agy's `thought_level`), applied
  *   live.
  *
- * Still false: voice, MCP and hosted tools, background tasks, subagent cards,
- * fork, typed slash commands and skills, side questions, dispatch, sign-in.
+ * Subagent tasks are observable, not independently stoppable. Voice and dispatch
+ * additionally depend on the host platform and available targets, respectively.
  */
 export const ANTIGRAVITY_ENGINE_CAPABILITIES: EngineCapabilities = {
-  voice: false,
-  hostedMcp: false,
+  voice: true,
+  hostedMcp: true,
   backgroundTasks: false,
-  subagents: false,
+  subagents: true,
   plan: true,
   fork: false,
   forkFromMessage: false,
   steer: true,
   queue: true,
-  slashCommands: false,
-  skills: false,
+  slashCommands: true,
+  skills: true,
   sideQuestion: false,
   interactiveApprovals: true,
   sandbox: false,
@@ -1516,7 +1516,7 @@ export const ANTIGRAVITY_ENGINE_CAPABILITIES: EngineCapabilities = {
   // true: the provider drives agy's own `agy acp --login` in the background (signIn/submitCode/
   // cancelSignIn/signInStatus, `src/core/antigravity/agy-sign-in.ts`; owner ruling 2026-12-04).
   auth: { canDriveLogin: true, multiAccount: false },
-  crossEngineDispatch: false
+  crossEngineDispatch: true
 }
 
 /**

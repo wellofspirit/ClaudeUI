@@ -33,15 +33,16 @@ import { tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 
 const events = vi.hoisted(() => [] as Array<{ channel: string; payload: any }>)
-vi.mock('../../core/services/sync-host', () => ({
+vi.mock('../../core/services/sync-host', async (original) => ({
+  ...(await original<typeof import('../../core/services/sync-host')>()),
   emitEvent: (channel: string, args: unknown[]) => events.push({ channel, payload: args[1] }),
   addExtraSink: () => {},
   removeExtraSink: () => {},
   extraSinks: () => new Set()
 }))
 // No meta row: the delete's perimeter (m11) has to find the conversation in agy's own listing.
-vi.mock('../../core/services/db', () => ({
-  dispatchedCostsByRouting: () => [],
+vi.mock('../../core/services/db', async (original) => ({
+  ...(await original<typeof import('../../core/services/db')>()),
   getSessionMeta: () => undefined
 }))
 // The list asks "is agy installed?" of the harness resolver; here agy is the binary under test.
@@ -69,7 +70,7 @@ import { deleteAntigravitySession } from '../../core/services/antigravity-sessio
 
 const REAL_HOME = userInfo().homedir
 const AGY_BIN = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = !process.env.AGY_INTEGRATION_TESTS || !existsSync(AGY_BIN)
+const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY_BIN)
 const MODEL = 'google/gemini-4-hydrogen'
 const TURN_MS = 240_000
 const WORD = 'persimmon'

@@ -23,6 +23,7 @@ import { TaskCard } from './TaskCard'
 import { hasDispatchBehindCall, isQueuedDispatchCall } from './task-state'
 import { hostedMcpKind } from '../../../../shared/tool-kinds'
 import type { EngineToolMap } from '../../../../shared/tool-kinds'
+import { approvalToolMap } from './tool-registry/AntigravityEngineToolMap'
 import { engineToolMap } from './tool-registry/engine-tool-maps'
 import { useImageGallery } from '../shared/ImageViewer'
 import { BlobImage } from '../shared/BlobImage'
@@ -51,7 +52,7 @@ type ToolResultBlockForDispatch = Extract<ContentBlock, { type: 'tool_result' }>
  * (filtered out before grouping). This function does NOT need to re-check it.
  */
 function renderToolBlock(
-  toolMap: EngineToolMap,
+  baseMap: EngineToolMap,
   block: ToolUseBlockForDispatch,
   result: ToolResultBlockForDispatch | undefined,
   approval: PendingApproval | undefined,
@@ -67,6 +68,7 @@ function renderToolBlock(
   // call exclusively): only the task card says so.
   queued = false
 ): React.JSX.Element {
+  const toolMap = approvalToolMap(baseMap, approval)
   const kind = hostedMcpKind(block.toolName) ?? toolMap.kindOf(block.toolName)
 
   // Compute the engine-neutral ToolView once and pass it to lifted components.

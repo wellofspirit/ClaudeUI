@@ -3,7 +3,7 @@
  * the one table of which MCP server hosts each, its kind and its header label. Each
  * engine spells them differently on the wire — Claude's
  * `mcp__claude-ui-collab__dispatch_agent`, opencode's `claudeui_dispatch_agent`,
- * pi's bare `dispatch_agent` — and none of those spellings belongs in
+ * pi's bare `dispatch_agent`, agy's `mcp_claudeui_dispatch_agent` — and none of those spellings belongs in
  * a card header or the roster. The table is keyed by the bare name; each engine
  * tool map asks here with its own spelling. A name that is not ours (any other
  * `mcp__x__y`) answers `undefined` / `null`, so the engine keeps its own answer for it.
@@ -12,6 +12,7 @@
  * renderer and from core alike.
  */
 import {
+  AGY_HOSTED_TOOL_PREFIX,
   isSessionToolName,
   SESSION_TOOL_NAMES,
   SESSION_TOOLS_SERVER_NAME
@@ -24,6 +25,7 @@ import type { ContentBlock } from './types'
 type ToolResultBlock = Extract<ContentBlock, { type: 'tool_result' }>
 
 const OPENCODE_PREFIX = 'claudeui_'
+export { AGY_HOSTED_TOOL_PREFIX }
 
 /** The product label for a cross-engine dispatch (matches the orange X engine tile). */
 export const DISPATCH_LABEL = 'X-Agent'
@@ -76,8 +78,8 @@ function hostedRow(bareName: string): HostedTool | undefined {
   return Object.hasOwn(HOSTED_TOOLS, bareName) ? HOSTED_TOOLS[bareName] : undefined
 }
 
-/** How an engine spells a first-party tool: Claude's MCP name, opencode's `claudeui_`, or bare (pi). */
-export type FirstPartyToolSpelling = 'mcp' | 'claudeui_' | 'bare'
+/** Which engine's spelling to recognise: one exact namespace, never a suffix match. */
+export type FirstPartyToolSpelling = 'mcp' | 'claudeui_' | 'bare' | 'agy'
 
 /** The label of a BARE first-party tool name, or undefined for any other name. */
 export function firstPartyToolLabel(bareName: string): string | undefined {
@@ -93,9 +95,10 @@ export function firstPartyToolLabel(bareName: string): string | undefined {
  */
 export function hostedToolName(toolName: string, spelling: FirstPartyToolSpelling): string | null {
   if (spelling === 'bare') return hostedRow(toolName) ? toolName : null
-  if (spelling === 'claudeui_') {
-    if (!toolName.startsWith(OPENCODE_PREFIX)) return null
-    const bare = toolName.slice(OPENCODE_PREFIX.length)
+  if (spelling === 'claudeui_' || spelling === 'agy') {
+    const prefix = spelling === 'agy' ? AGY_HOSTED_TOOL_PREFIX : OPENCODE_PREFIX
+    if (!toolName.startsWith(prefix)) return null
+    const bare = toolName.slice(prefix.length)
     return hostedRow(bare) ? bare : null
   }
   const [prefix, server, tool, ...rest] = toolName.split('__')

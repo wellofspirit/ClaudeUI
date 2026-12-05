@@ -10,11 +10,15 @@
  * This is also what the boot sweep uses for a parent that no longer exists, so it lives
  * apart from the dispatcher (which cannot be imported at seed time).
  */
-import { rm } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import path from 'node:path'
+import { isRef } from '../../shared/session-links'
 import { deleteOpencodeSession, deleteOpencodeSessionWhenServerUp } from './opencode-session-list'
 import {
   dispatchLedger,
   dispatchPiSessionDir,
+  dispatchAgyDataDir,
   liveDispatchTargets,
   type DispatchLedgerStore,
   type DispatchTargetRow
@@ -40,9 +44,78 @@ export interface HarnessCleanupDeps {
 const removeTree = (dir: string): Promise<void> =>
   rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 
+export class UnsafeAgyDirectory extends Error {}
+
+// ClaudeUI's own config root may be linked (e.g. a dotfiles-managed ~/.claude).
+// Pin its real location for this host. Everything BELOW it must be a real directory.
+const configRoots = new Map<string, string>()
+async function agyParent(home: string, create = false): Promise<string> {
+  let dir = configRoots.get(home)
+  if (!dir) {
+    const root = path.join(home, '.claude', 'ui')
+    if (create) await mkdir(root, { recursive: true, mode: 0o700 })
+    const actual = await realpath(root)
+    dir = configRoots.get(home) ?? actual
+    configRoots.set(home, dir)
+  }
+  if (!(await lstat(dir)).isDirectory())
+    throw new UnsafeAgyDirectory('Invalid ClaudeUI config directory')
+  for (const part of ['dispatch', 'antigravity']) {
+    dir = path.join(dir, part)
+    if (create) {
+      try {
+        await mkdir(dir, { mode: 0o700 })
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      }
+    }
+    if (!(await lstat(dir)).isDirectory())
+      throw new UnsafeAgyDirectory(`Not a real dispatch directory: ${dir}`)
+  }
+  return dir
+}
+
+export async function prepareAgyDataDir(
+  id: string,
+  fresh: boolean,
+  home = homedir()
+): Promise<string> {
+  const dir = dispatchAgyDataDir(id, await agyParent(home, fresh))
+  // Exclusive. A colliding id must never share, or remove, another target's folder.
+  if (fresh) await mkdir(dir, { mode: 0o700 })
+  else if (!(await lstat(dir)).isDirectory())
+    throw new UnsafeAgyDirectory('Missing or linked Antigravity target directory')
+  return dir
+}
+
+const warnedSweeps = new Set<string>()
+
+export async function sweepAgyOrphanFolders(
+  home = homedir(),
+  lookup = dispatchLedger.get,
+  now = Date.now
+): Promise<void> {
+  try {
+    const parent = await agyParent(home)
+    for (const id of await readdir(parent)) {
+      if (!isRef(id)) continue
+      const dir = await prepareAgyDataDir(id, false, home).catch(() => null)
+      if (!dir) continue
+      const stat = await lstat(dir)
+      // A second host may have just allocated its folder but not yet recorded its row.
+      if (stat.isDirectory() && now() - stat.mtimeMs > 3600000 && !lookup(id)) await removeTree(dir)
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' && !warnedSweeps.has(home)) {
+      warnedSweeps.add(home)
+      logger.warn(LOG, `Antigravity directory sweep stopped: ${String(err)}`)
+    }
+  }
+}
+
 /**
  * Remove the harness-side state of an X-Agent that has ended: opencode's session, pi's
- * session directory. Best effort — a failure is logged and leaves the state behind (the
+ * or Antigravity's private session directory. Best effort — a failure is logged and leaves the state behind (the
  * row says `stopped`, so nothing resumes it). Never throws.
  */
 export async function removeHarnessState(
@@ -52,6 +125,9 @@ export async function removeHarnessState(
   try {
     if (row.engine === 'opencode') {
       await (deps.deleteOpencodeSession ?? deleteOpencodeSession)(row.harnessRef)
+    } else if (row.engine === 'antigravity') {
+      const dir = await prepareAgyDataDir(row.id, false, deps.home)
+      await (deps.removeDir ?? removeTree)(dir)
     } else if (row.engine === 'pi') {
       // The id is a validated ref (`dispatchPiSessionDir` throws on anything else), so the
       // path is always the one directory under ~/.claude/ui/dispatch/pi.
@@ -61,6 +137,7 @@ export async function removeHarnessState(
       await (deps.removeDir ?? removeTree)(dispatchPiSessionDir(row.id, deps.home))
     }
   } catch (err) {
+    if (row.engine === 'antigravity' && (err as NodeJS.ErrnoException).code === 'ENOENT') return
     logger.warn(
       LOG,
       `could not remove the ${row.engine} state of X-Agent ${row.id}: ${err instanceof Error ? err.message : String(err)}`
@@ -77,7 +154,8 @@ export interface OrphanSweepDeps extends HarnessCleanupDeps {
   rows?: () => DispatchTargetRow[]
   /** Which of these Claude parent ids provably no longer exist. */
   goneParents?: (claudeParentIds: string[]) => string[]
-  ledger?: Pick<DispatchLedgerStore, 'update'>
+  ledger?: Pick<DispatchLedgerStore, 'update'> &
+    Partial<Pick<DispatchLedgerStore, 'get' | 'ownedByOtherLiveInstance'>>
   now?: () => number
 }
 
@@ -94,6 +172,7 @@ export interface OrphanSweepDeps extends HarnessCleanupDeps {
  */
 export function sweepOrphanDispatchTargets(deps: OrphanSweepDeps = {}): number {
   try {
+    void sweepAgyOrphanFolders(deps.home, deps.ledger?.get ?? dispatchLedger.get, deps.now)
     const rows = (deps.rows ?? liveDispatchTargets)().filter((r) => r.parentEngine === 'claude')
     if (rows.length === 0) return 0
     const parents = [...new Set(rows.map((r) => r.parentSessionId))]
@@ -104,6 +183,11 @@ export function sweepOrphanDispatchTargets(deps: OrphanSweepDeps = {}): number {
     for (const row of rows) {
       if (!gone.has(row.parentSessionId)) continue
       try {
+        if (
+          row.engine === 'antigravity' &&
+          (ledger.ownedByOtherLiveInstance ?? dispatchLedger.ownedByOtherLiveInstance)(row.id)
+        )
+          continue
         ledger.update(row.id, { state: 'stopped', lastActiveAt: now() })
       } catch (err) {
         // Without the row saying so, the harness state must stay: the row would resume it.

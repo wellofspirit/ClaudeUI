@@ -190,7 +190,7 @@ import { isSessionToolName, sessionToolsGuidance } from '../../shared/session-to
  */
 const CROSS_ENGINE_DISPATCH_SECTION = dispatchAgentPromptSection({
   toolName: 'mcp__claude-ui-collab__dispatch_agent',
-  targets: ['opencode', 'pi'],
+  targets: ['opencode', 'pi', 'antigravity'],
   ownSubagentTool: OWN_SUBAGENT_TOOL.claude
 })
 

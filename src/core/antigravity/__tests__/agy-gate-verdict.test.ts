@@ -30,6 +30,7 @@ import {
   gate,
   gateCtx,
   hookPayload,
+  passed,
   makeGateTree,
   OTHER,
   ROOT,
@@ -432,25 +433,26 @@ describe('MCP rules in agy’s spelling', () => {
     expect(gate(tree, 'mcp_probe_echo_echo', {}, { ...allow, mcpServers: [] }).decision).toBe(
       'force_ask'
     )
-    const ambiguous = { mcpServers: ['a', 'a_b'], rules: { allow: ['mcp__a_b'] } }
+    const ambiguous = { mcpServers: passed('a', 'a_b'), rules: { allow: ['mcp__a_b'] } }
     expect(gate(tree, 'mcp_a_b_c', {}, ambiguous).decision).toBe('force_ask')
   })
 
   it('an allow rule resolves on the `_` boundary: ClaudeUI’s own servers side by side', () => {
-    const ours = ['claude-ui', 'claude-ui-collab', 'claude-ui-mockup']
+    const ours = passed('claude-ui', 'claude-ui-collab', 'claude-ui-mockup')
     const allow = { mcpServers: ours, rules: { allow: ['mcp__claude-ui-mockup__create_mockup'] } }
     expect(gate(tree, 'mcp_claude-ui-mockup_create_mockup', {}, allow).decision).toBe(
       'auto_approve'
     )
     expect(gate(tree, 'mcp_claude-ui_render_mermaid', {}, allow).decision).toBe('force_ask')
-    const ambiguous = { mcpServers: ['a', 'a_b'], rules: { allow: ['mcp__a', 'mcp__a_b'] } }
+    const ambiguous = { mcpServers: passed('a', 'a_b'), rules: { allow: ['mcp__a', 'mcp__a_b'] } }
     expect(gate(tree, 'mcp_a_b_x', {}, ambiguous).decision).toBe('force_ask')
     expect(gate(tree, 'mcp_a_x', {}, ambiguous).decision).toBe('auto_approve')
   })
 
   it('a deny rule may over-match across servers whose names agy runs together', () => {
     expect(
-      gate(tree, 'mcp_a_b_c', {}, { mcpServers: ['a_b'], rules: { deny: ['mcp__a'] } }).decision
+      gate(tree, 'mcp_a_b_c', {}, { mcpServers: passed('a_b'), rules: { deny: ['mcp__a'] } })
+        .decision
     ).toBe('deny')
   })
 
@@ -506,6 +508,172 @@ describe('MCP rules in agy’s spelling', () => {
     expect(gate(tree, 'call_mcp_tool', { ToolName: 'echo' }, { mode: 'auto' }).decision).toBe(
       'deny'
     )
+  })
+})
+
+describe('S8 vetted MCP and hosted calls', () => {
+  const host = {
+    mcpServers: [{ name: 'claudeui', origin: 'hosted' }],
+    hostedReady: true
+  } satisfies CtxOverrides
+  const hosted = (bare: string, overrides: CtxOverrides = {}, child = false) =>
+    gate(tree, `mcp_claudeui_${bare}`, {}, { ...host, mode: 'auto', ...overrides }, { child })
+  it('only passed MCP allow/session rules bypass the native auto prompt', () => {
+    const name = 'mcp_probe-a_echo',
+      allow = 'mcp__probe-a__echo'
+    for (const origin of ['stored', 'agy', 'claudeui'] as const) {
+      const ctx = { mode: 'auto', mcpServers: [{ name: 'probe-a', origin }] }
+      expect(gate(tree, name, {}, { ...ctx, rules: { allow: [allow] } }).decision).toBe(
+        origin === 'claudeui' ? 'auto_approve' : 'allow'
+      )
+      expect(gate(tree, name, {}, { ...ctx, sessionAllows: new Set([allow]) }).decision).toBe(
+        origin === 'claudeui' ? 'auto_approve' : 'allow'
+      )
+      for (const tier of ['deny', 'ask'])
+        expect(
+          gate(tree, name, {}, { ...ctx, rules: { allow: [allow], [tier]: [allow] } }).decision
+        ).toBe(tier === 'deny' ? 'deny' : 'force_ask')
+    }
+    expect(
+      gate(
+        tree,
+        'run_command',
+        { CommandLine: 'git status' },
+        { mode: 'auto', rules: { allow: ['Bash(git:*)'] } }
+      ).decision
+    ).toBe('allow')
+  })
+  it('hosted auto allow requires every identity condition; ask and deny win', () => {
+    for (const mode of ['default', 'acceptEdits', 'auto', 'plan'])
+      expect(hosted('render_mermaid', { mode }).decision).toBe('auto_approve')
+    expect(hosted('render_mermaid', { hostedReady: false })).toMatchObject({ decision: 'allow' })
+    expect(
+      hosted('render_mermaid', {
+        mcpServers: [...host.mcpServers, { name: 'claudeui', origin: 'agy' }]
+      }).hostedBare
+    ).toBeUndefined()
+    expect(hosted('render_mermaid', {}, true).decision).toBe('deny')
+    for (const tier of ['deny', 'ask'])
+      for (const rule of ['render_mermaid', 'mcp__claudeui__render_mermaid'])
+        expect(hosted('render_mermaid', { rules: { [tier]: [rule] } }).decision).toBe(
+          tier === 'ask' ? 'force_ask' : 'deny'
+        )
+    expect(hosted('dispatch_agent').decision).toBe('allow')
+    expect(hosted('dispatch_agent', { mode: 'default' }).decision).toBe('force_ask')
+    expect(hosted('dispatch_agent', { rules: { allow: ['dispatch_agent'] } })).toMatchObject({
+      decision: 'auto_approve',
+      source: 'allow-rule'
+    })
+    expect(hosted('dispatch_agent', { sessionAllows: new Set(['dispatch_agent']) })).toMatchObject({
+      decision: 'auto_approve',
+      source: 'session-allow'
+    })
+    expect(hosted('dispatch_agent', { rules: { deny: ['dispatch_agent'] } }).decision).toBe('deny')
+    expect(hosted('generate_image').hostedBare).toBe('generate_image')
+    expect(gate(tree, 'generate_image', {}, host).hostedBare).toBeUndefined()
+  })
+  it.each(['default', 'acceptEdits', 'auto', 'plan'])(
+    'session policy allow skips the native MCP prompt in %s; user deny/ask wins',
+    (mode) => {
+      const opts = { mode, sessionToolsGate: () => ({ behavior: 'allow' as const }) }
+      expect(hosted('session_list', opts)).toMatchObject({
+        decision: 'auto_approve',
+        source: 'agy-session-tool'
+      })
+      for (const tier of ['deny', 'ask'])
+        expect(
+          hosted('session_list', { ...opts, rules: { [tier]: ['session_list'] } }).decision
+        ).toBe(tier === 'deny' ? 'deny' : 'force_ask')
+    }
+  )
+  it.each(['mcp__*', 'mcp__claudeui'])(
+    'a broad Claude MCP allow (%s) includes verified hosted dispatch_agent',
+    (rule) => {
+      for (const mode of ['default', 'auto'])
+        expect(hosted('dispatch_agent', { mode, rules: { allow: [rule] } })).toMatchObject({
+          decision: 'auto_approve',
+          source: 'allow-rule'
+        })
+    }
+  )
+  it('uses the session service policy before the ladder, forcing human asks in auto', () => {
+    expect(
+      hosted('session_message', { sessionToolsGate: () => ({ behavior: 'ask' }) }).decision
+    ).toBe('force_ask')
+    expect(hosted('session_message').decision).toBe('deny')
+    const service = vi.fn(() => ({ behavior: 'allow' as const }))
+    expect(
+      hosted('session_message', {
+        sessionToolsGate: service,
+        rules: { deny: ['mcp__claude-ui-sessions__session_message'] }
+      }).decision
+    ).toBe('deny')
+    expect(service).not.toHaveBeenCalled()
+  })
+  it('target reports and scoped messages get no accidental card, no other tools', () => {
+    const target = { handBack: true, canMessage: true }
+    for (const mode of ['default', 'plan', 'full', 'acceptEdits']) {
+      expect(hosted('hand_back', { mode, target }).decision).toBe('auto_approve')
+      expect(hosted('session_message', { mode, target }).decision).toBe('auto_approve')
+    }
+    expect(hosted('hand_back').decision).toBe('deny')
+    expect(hosted('hand_back', { target }, true).decision).toBe('deny')
+    expect(
+      hosted('session_message', {
+        target,
+        rules: { deny: ['mcp__claude-ui-sessions__session_message'] }
+      }).decision
+    ).toBe('deny')
+    expect(hosted('session_message', { target: { ...target, canMessage: false } }).decision).toBe(
+      'deny'
+    )
+    expect(hosted('dispatch_agent', { target }).decision).toBe('deny')
+  })
+  it.each(['default', 'accept-edits', 'auto', 'plan', null])(
+    'child MCP ask in actual mode %s',
+    (agyMode) => {
+      expect(
+        gate(
+          tree,
+          'mcp_probe_echo_echo',
+          {},
+          { agyMode, rules: { ask: ['mcp__probe echo'] } },
+          { child: true }
+        ).decision
+      ).toBe(agyMode === 'plan' || agyMode === null ? 'deny' : 'force_ask')
+    }
+  )
+  it('after delivery use default for spawn, Cwd floor, web allows and verdict fold, but actual auto for H4', () => {
+    const ctx = { mode: 'auto', agyMode: 'auto', nonUserInput: true }
+    expect(gate(tree, 'invoke_subagent', { TypeName: 'self' }, ctx).decision).toBe('auto_approve')
+    expect(
+      gate(
+        tree,
+        'run_command',
+        { CommandLine: 'git status', Cwd: tree.outside },
+        { ...ctx, rules: { allow: ['Bash(git:*)'] } }
+      ).decision
+    ).toBe('force_ask')
+    expect(
+      gate(
+        tree,
+        'read_url_content',
+        { Url: 'https://example.org' },
+        { ...ctx, rules: { allow: ['WebFetch(domain:example.org)'] } }
+      ).decision
+    ).toBe('auto_approve')
+    expect(gate(tree, 'write_file', { Path: path.join(tree.ws, 'notes.txt') }, ctx)).toMatchObject({
+      decision: 'deny',
+      reason: expect.stringContaining('did not come from you')
+    })
+    expect(
+      gate(
+        tree,
+        'write_file',
+        { Path: path.join(tree.ws, 'notes.txt') },
+        { ...ctx, nonUserInput: false }
+      ).decision
+    ).toBe('allow')
   })
 })
 
@@ -867,7 +1035,7 @@ describe('root and child calls', () => {
     expect(
       gate(tree, 'edit_file', { Path: ws('notes.txt') }, { mode: 'acceptEdits' }, child).decision
     ).toBe('auto_approve')
-    expect(gate(tree, 'mcp_probe_echo_echo', {}, {}, child).decision).toBe('deny')
+    expect(gate(tree, 'mcp_probe_echo_echo', {}, {}, child).decision).toBe('force_ask')
   })
 })
 

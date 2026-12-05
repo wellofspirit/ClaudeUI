@@ -13,7 +13,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { piToolKind } from '../../../../../../core/pi/permission-engine'
-import { HOSTED_TOOL_NAMES } from '../../../../../../shared/hosted-tools'
+import { HOSTED_TOOL_NAMES, hostedToolName } from '../../../../../../shared/hosted-tools'
 import { SESSION_TOOL_NAMES } from '../../../../../../shared/session-tools-description'
 import { hostedMcpKind } from '../../../../../../shared/tool-kinds'
 import { AntigravityEngineToolMap } from '../AntigravityEngineToolMap'
@@ -607,6 +607,50 @@ describe('tool kinds and labels, every known name on every engine', () => {
 })
 
 describe('Antigravity tool kinds and labels, every known name', () => {
+  it('recognises only the exact hosted spelling and only on agy (pi ladder unchanged)', () => {
+    for (const [bare] of HOSTED) {
+      const name = `mcp_claudeui_${bare}`
+      expect(hostedToolName(name, 'agy')).toBe(bare)
+      expect([
+        hostedMcpKind(name),
+        ClaudeEngineToolMap.kindOf(name),
+        OpencodeEngineToolMap.kindOf(name),
+        PiEngineToolMap.kindOf(name),
+        piToolKind(name)
+      ]).toEqual([null, 'unknown', 'unknown', 'unknown', 'unknown'])
+    }
+    for (const name of [
+      'mcp_other_render_mermaid',
+      'mcp_claudeui_constructor',
+      'mcp_claudeui___proto__',
+      'mcp_claudeui_render_mermaid_extra',
+      'render_mermaid'
+    ])
+      expect(hostedToolName(name, 'agy')).toBeNull()
+    expect(
+      HOSTED.map(([bare]) => {
+        const name = `mcp_claudeui_${bare}`
+        return `${name}: ${AntigravityEngineToolMap.kindOf(name)} | ${AntigravityEngineToolMap.displayName(name)}`
+      }).join('\n')
+    ).toMatchInlineSnapshot(`
+      "mcp_claudeui_render_mermaid: diagram | Diagram
+      mcp_claudeui_create_mockup: mockup | Mockup
+      mcp_claudeui_show_mockup: mockup | Mockup
+      mcp_claudeui_dispatch_agent: task | X-Agent
+      mcp_claudeui_hand_back: mcp | Hand back
+      mcp_claudeui_generate_image: media | Generate image
+      mcp_claudeui_generate_video: media | Generate video
+      mcp_claudeui_session_list: mcp | Session · list
+      mcp_claudeui_session_get: mcp | Session · get
+      mcp_claudeui_session_read: mcp | Session · read
+      mcp_claudeui_session_message: mcp | Session · message
+      mcp_claudeui_session_start: mcp | Session · start
+      mcp_claudeui_session_dismiss_proposal: mcp | Session · dismiss proposal
+      mcp_claudeui_session_hand_off: mcp | Session · hand off
+      mcp_claudeui_session_usage: mcp | Session · usage
+      mcp_claudeui_session_stop: mcp | Session · stop"
+    `)
+  })
   it('kind | label (rendering only)', () => {
     expect(
       table((name) => [

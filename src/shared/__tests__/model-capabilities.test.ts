@@ -59,8 +59,7 @@ describe('engine voice capability (ADR-101 §8)', () => {
     expect(CLAUDE_ENGINE_CAPABILITIES.voice).toBe(true)
     expect(OPENCODE_ENGINE_CAPABILITIES.voice).toBe(true)
     expect(PI_ENGINE_CAPABILITIES.voice).toBe(true)
-    // Antigravity has no voice path yet (ADR-030).
-    expect(ANTIGRAVITY_ENGINE_CAPABILITIES.voice).toBe(false)
+    expect(ANTIGRAVITY_ENGINE_CAPABILITIES.voice).toBe(true)
   })
 
   it('reaches the resolved capabilities of the on-device engines', () => {
@@ -948,15 +947,26 @@ describe('engine capability honesty (ADR-030)', () => {
       .filter(([, v]) => v === true)
       .map(([flag]) => flag)
       .sort()
-    expect(on).toEqual(['interactiveApprovals', 'plan', 'queue', 'steer'])
+    expect(on).toEqual([
+      'crossEngineDispatch',
+      'hostedMcp',
+      'interactiveApprovals',
+      'plan',
+      'queue',
+      'skills',
+      'slashCommands',
+      'steer',
+      'subagents',
+      'voice'
+    ])
     // `full` is agy's own auto mode: the live session adds it when agy offers it (ADR-125).
     expect(caps.autonomyModes).toEqual(['plan', 'ask', 'autoEdit'])
     // agy's own `--login`, driven in the background (S7).
     expect(caps.auth).toEqual({ canDriveLogin: true, multiAccount: false })
     // The derived gates follow the engine flags, whatever the model can do.
     const resolved = resolveAntigravityCapabilities()
-    expect(resolved.canUseMcp).toBe(false)
-    expect(resolved.canUseSubagents).toBe(false)
+    expect(resolved.canUseMcp).toBe(true)
+    expect(resolved.canUseSubagents).toBe(true)
   })
 
   it('antigravity models: tools, images, a 1M window and agy’s four thought levels', () => {

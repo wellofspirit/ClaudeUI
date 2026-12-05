@@ -57,6 +57,7 @@ import {
 } from '../../antigravity/model-discovery'
 import { AgyAuxHost } from '../../antigravity/agy-aux'
 import { agyDataDirs } from '../../antigravity/agy-data-dirs'
+import { AgyHostedRecords } from '../../antigravity/agy-hosted-records'
 import type { AgyGateLaunch, AgyGateOptions, AgySessionGate } from '../../antigravity/agy-gate'
 import { AGY_AUTH_PROVIDER_ID } from '../../antigravity/agy-session-config'
 import { connect as connectFake, FakeChild, type FakeAgent } from '../../acp/__tests__/fake-agent'
@@ -81,6 +82,10 @@ const FORBIDDEN = [
 
 /** A stand-in for the aux process's deny-all gate (the real one is covered in agy-aux.test.ts). */
 class FakeGate implements AgySessionGate {
+  readonly records = new AgyHostedRecords()
+  approveHosted() {
+    return false
+  }
   active = false
   constructor(readonly opts: AgyGateOptions) {}
   async start(): Promise<AgyGateLaunch> {

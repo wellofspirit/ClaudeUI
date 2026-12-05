@@ -51,10 +51,15 @@ export const SESSION_TOOLS_SERVER_NAME = 'claude-ui-sessions'
 
 /**
  * The prefixes the engines put in front of the bare `session_*` name: Claude's
- * MCP form, opencode's `claudeui_` (its hosted server, ADR-033), and none (pi's
- * own tools carry the bare name).
+ * MCP form, opencode's `claudeui_`, agy's `mcp_claudeui_`, and none for pi.
  */
-const SESSION_TOOL_PREFIXES = [`mcp__${SESSION_TOOLS_SERVER_NAME}__`, 'claudeui_', ''] as const
+export const AGY_HOSTED_TOOL_PREFIX = 'mcp_claudeui_'
+const SESSION_TOOL_PREFIXES = [
+  `mcp__${SESSION_TOOLS_SERVER_NAME}__`,
+  'claudeui_',
+  AGY_HOSTED_TOOL_PREFIX,
+  ''
+] as const
 
 /**
  * The bare tool a name stands for on any engine, or null for a name that is not one

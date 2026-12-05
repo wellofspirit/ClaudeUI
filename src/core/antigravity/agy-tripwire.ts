@@ -21,7 +21,8 @@
  *   ("tool call denied by pre-tool hook: …", `JSON hook "…" failed: …`, "failed to unmarshal
  *   result from hook …", captures 25–29) is not a bypass: an earlier hook in the chain ended it
  *   before ours ran. Nor is a `failed` call while the user's stop is pending (agy fails the running
- *   call on a cancel, before its hooks may have run).
+ *   call on a cancel, before its hooks may have run). A rejected permission request also cancels
+ *   never-started siblings in that prompt (trip-r1/r4): a lone failed announcement, without output.
  * - H4: a call the gate answered `force_ask` that ends without a permission request, or one it
  *   answered `deny` that completes, trips.
  */
@@ -40,6 +41,8 @@ interface CallRecord {
 }
 
 export interface AgyToolEvent {
+  sessionUpdate?: unknown
+  content?: unknown
   toolCallId?: unknown
   status?: unknown
   rawOutput?: unknown
@@ -78,6 +81,9 @@ export function acpToolCallId(
 export class AgyTripwire {
   private readonly calls = new Map<string, CallRecord>()
   private readonly ended = new Set<string>()
+  /** Seen on ACP (including request_permission), independent of the hook's receipt. */
+  private readonly seenOnAcp = new Set<string>()
+  private rejectedInPrompt = false
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   private armed = false
   private stopping = false
@@ -109,6 +115,14 @@ export class AgyTripwire {
     if (stopping) this.clearTimers()
   }
 
+  rejectAnswered(): void {
+    this.rejectedInPrompt = true
+  }
+
+  promptAnswered(): void {
+    this.rejectedInPrompt = false
+  }
+
   /** The gate received the hook request for this call (before answering). */
   received(acpId: string): void {
     if (!this.calls.has(acpId)) this.calls.set(acpId, { asked: false })
@@ -136,6 +150,7 @@ export class AgyTripwire {
    * request deny, then trips the gate (H1: never a card for such a call).
    */
   permissionRequested(acpId: string): boolean {
+    this.seenOnAcp.add(acpId)
     const record = this.calls.get(acpId)
     if (!record) return false
     record.asked = true
@@ -147,6 +162,8 @@ export class AgyTripwire {
     if (!this.armed || this.tripped) return
     const acpId = typeof event.toolCallId === 'string' ? event.toolCallId : ''
     if (acpId === '') return
+    const firstFrame = !this.seenOnAcp.has(acpId)
+    this.seenOnAcp.add(acpId)
     const status = event.status
     const record = this.calls.get(acpId)
     if (status === 'in_progress') {
@@ -166,6 +183,18 @@ export class AgyTripwire {
     if (status !== 'completed' && status !== 'failed') return
     this.clearTimer(acpId)
     this.extended.delete(acpId)
+    // trip-r1/r4: agy never started this queued call, so no hook could have run. Do not
+    // mark it ended: a later completion for the same id would disprove this explanation.
+    if (
+      !record &&
+      firstFrame &&
+      this.rejectedInPrompt &&
+      event.sessionUpdate === 'tool_call' &&
+      status === 'failed' &&
+      !Object.hasOwn(event, 'rawOutput') &&
+      !Object.hasOwn(event, 'content')
+    )
+      return
     if (this.ended.has(acpId)) return
     this.ended.add(acpId)
     const excused = status === 'failed' && (otherHookStopped(event.rawOutput) || this.stopping)

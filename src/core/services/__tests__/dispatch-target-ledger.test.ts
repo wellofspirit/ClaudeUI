@@ -122,7 +122,8 @@ describe('dispatch_target (migration v35)', () => {
         'owner_pid',
         'owner_boot',
         // v40: the dispatching session's own directory (the target's `cwd` may be its `workdir`).
-        'parent_cwd'
+        'parent_cwd',
+        'agy_mcp_names'
       ])
     } finally {
       older.close()

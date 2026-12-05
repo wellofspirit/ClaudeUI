@@ -26,6 +26,9 @@ export interface PendingApproval {
    */
   toolUseId?: string
   toolName: string
+  /** Antigravity: the gate resolved this tool to our initialized hosted shim. An absent
+   * or false flag on a hosted-looking ask must not present a foreign server as ClaudeUI. */
+  ours?: boolean
   input: Record<string, unknown>
   /**
    * opencode only: the matched argument(s) the engine evaluated its permission

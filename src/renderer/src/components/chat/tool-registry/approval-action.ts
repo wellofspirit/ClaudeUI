@@ -10,6 +10,7 @@
 import { ENGINE_META } from '../../../../../shared/engine-meta'
 import { firstPartyDisplayName } from '../../../../../shared/hosted-tools'
 import type { EngineId, PendingApproval } from '../../../../../shared/types'
+import { approvalToolMap } from './AntigravityEngineToolMap'
 import { engineToolMap } from './engine-tool-maps'
 
 /** The ask's tool name without the dispatch forward's `dispatch:` prefix. */
@@ -47,11 +48,12 @@ function thirdPartyMcpName(wire: string): string | null {
  * because an approval must say which tool it allows.
  */
 export function approvalActionName(
-  approval: { toolName: string; agent?: { subagentType?: string } },
+  approval: { toolName: string; ours?: boolean; agent?: { subagentType?: string } },
   sessionEngine: EngineId
 ): string {
   const wire = wireAction(approval)
-  const name = engineToolMap(approvalEngine(approval, sessionEngine)).displayName(wire)
+  const map = approvalToolMap(engineToolMap(approvalEngine(approval, sessionEngine)), approval)
+  const name = map.displayName(wire)
   if (name !== wire && name !== 'MCP') return name
   // Whatever the engine's map made of it, ClaudeUI's own tools keep their labels.
   return firstPartyDisplayName(wire, 'mcp') ?? thirdPartyMcpName(wire) ?? name

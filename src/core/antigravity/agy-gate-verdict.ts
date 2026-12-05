@@ -7,16 +7,17 @@
  *  - Auto (ClaudeUI `auto`, agy's own `auto` active): ClaudeUI's rules only. A deny rule or a
  *    containment refusal is `deny`; an ask rule, a human-only containment ask, an agent-control
  *    edit and agy's pre-rung asks are `force_ask`; everything else is `allow`, and agy's own auto
- *    mode decides it (ADR-125). An allow rule also answers `allow`, never `auto_approve`: skipping
- *    agy's monitors would need ADR-085 §4's strict coverage checks, which the ladder's allow tier
- *    does not make.
+ *    mode decides it (ADR-125). The exception is a vouched-for MCP tool: agy asks natively, so
+ *    a user's explicit consent, the hosted auto-allow rung, or an allow from ClaudeUI's own
+ *    session-tool policy answers `auto_approve` there.
+ *    After a delivery, evaluate as default while H4 still checks the actual agy mode.
  *  - `default`, `acceptEdits`, `plan`: the full ladder in that mode, no judge: allow is
  *    `auto_approve`, ask is `force_ask`, deny is `deny` with its reason. Plan mode's refusals say
  *    the user leaves plan mode from the picker (agy has no exit_plan tool).
  *
  * agy honours `force_ask` only on the tools it was probed on, by its own session mode (H4,
  * `agyForceAskHonoured`): the root's `read_file`, `run_command` and MCP tools, its `write_file` and
- * `edit_file` only in agy's `default` and `plan` modes, a child's `run_command` and `read_file`.
+ * `edit_file` only in agy's `default` and `plan` modes, a child's `run_command` and `read_file`, and its MCP tools outside plan mode.
  * Any other ask is refused, with the rule or reason in the refusal.
  *
  * The hook prints the decision verbatim; an unreadable payload, or one for another conversation,
@@ -66,6 +67,8 @@ export interface AgyGateAnswer {
   reason?: string
   source?: AgyVerdictSource
   rule?: string
+  /** Private gate metadata, never returned to the hook. */
+  hostedBare?: string
 }
 
 /** The card line when agy asks on its own (the gate did not force the ask). */
@@ -76,7 +79,7 @@ const RANK: Record<AgyHookDecision, number> = { allow: 0, auto_approve: 1, force
 function hookDecisionOf(verdict: AgyVerdict, auto: boolean): AgyHookDecision {
   if (verdict.decision === 'deny') return 'deny'
   if (verdict.decision === 'ask') return !auto || verdict.humanOnly ? 'force_ask' : 'allow'
-  return auto || verdict.defer ? 'allow' : 'auto_approve'
+  return (auto && !verdict.approveInAuto) || verdict.defer ? 'allow' : 'auto_approve'
 }
 
 /**
@@ -202,14 +205,23 @@ export function decideAgyPreTool(payload: unknown, ctx: AgyGateContext): AgyGate
   }
   const evaluation = evaluateAgyCall(call, ctx)
   const { decision, verdict } = foldAgyVerdicts(evaluation)
-  if (decision === 'deny') return answer('deny', verdict, denyReason(verdict, evaluation.mode))
+  const metadata = evaluation.hostedBare ? { hostedBare: evaluation.hostedBare } : {}
+  if (decision === 'deny')
+    return { ...answer('deny', verdict, denyReason(verdict, evaluation.mode)), ...metadata }
   if (decision === 'force_ask') {
     const child = call.conversationId !== call.rootConversationId
     return agyForceAskHonoured(call.name, child, ctx.agyMode)
-      ? answer('force_ask', verdict, askReason(verdict, call.name))
-      : answer('deny', verdict, cannotAskReason(verdict, call.name))
+      ? { ...answer('force_ask', verdict, askReason(verdict, call.name)), ...metadata }
+      : answer(
+          'deny',
+          verdict,
+          cannotAskReason(verdict, call.name) +
+            (ctx.nonUserInput && ctx.agyMode === 'auto'
+              ? ' This turn follows a message that did not come from you.'
+              : '')
+        )
   }
-  return answer(decision, verdict)
+  return { ...answer(decision, verdict), ...metadata }
 }
 
 // ---------------------------------------------------------------------------
@@ -243,6 +255,8 @@ export function agyCallFromPermissionRequest(
 export type AgyFactsSnapshot = readonly AgyFactsCheck[]
 
 export interface AgyCardInfo {
+  /** Resolved to our current, initialized hosted shim. */
+  ours: boolean
   /** What the gate answers for this call now (`force_ask` stays itself: a card can ask). */
   decision: AgyHookDecision
   /** Why, when the gate refuses the call now (the card is answered `deny` instead of shown). */
@@ -264,14 +278,15 @@ export function agyCardInfo(call: AgyToolCall, ctx: AgyGateContext): AgyCardInfo
   const evaluation = evaluateAgyCall(call, ctx)
   const { decision, verdict } = foldAgyVerdicts(evaluation)
   const facts = evaluation.facts
+  const ours = evaluation.hostedBare !== undefined
   if (decision === 'deny') {
-    return { decision, reason: denyReason(verdict, evaluation.mode), facts }
+    return { decision, reason: denyReason(verdict, evaluation.mode), facts, ours }
   }
   const primary = evaluation.calls[0]
   const sessionAllowKey = primary ? sessionKey(primary, ctx, evaluation.scope) : undefined
   const keyed = sessionAllowKey === undefined ? {} : { sessionAllowKey }
   if (decision !== 'force_ask') {
-    return { decision, decisionReason: AGY_OWN_ASK_REASON, ...keyed, facts }
+    return { decision, decisionReason: AGY_OWN_ASK_REASON, ...keyed, facts, ours }
   }
   const decisionReason =
     verdict.source === 'ask-rule' && verdict.rule
@@ -296,6 +311,7 @@ export function agyCardInfo(call: AgyToolCall, ctx: AgyGateContext): AgyCardInfo
     ...(decisionReason ? { decisionReason } : {}),
     ...(suggestions ? { suggestions } : {}),
     ...keyed,
+    ours,
     facts
   }
 }

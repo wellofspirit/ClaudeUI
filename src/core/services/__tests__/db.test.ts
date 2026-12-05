@@ -11,6 +11,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   getSessionMeta,
+  getAgyConversationMeta,
+  incrementAgyTokenTotals,
+  unionAgyMcpNames,
+  deleteAgyConversationMeta,
   setSessionMeta,
   deleteSessionMeta,
   allSessionMeta,
@@ -759,6 +763,30 @@ describe('renameSessionMeta', () => {
 // ---------------------------------------------------------------------------
 // session_meta.effort (v43)
 // ---------------------------------------------------------------------------
+
+describe('agy_conversation_meta', () => {
+  it('unions names and increments prompt counts by conversation, independent of routing rows', () => {
+    const id = 'conv'
+    const delta = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, thought: 1 }
+    expect(getAgyConversationMeta(id)).toBeUndefined()
+    setSessionMeta('routing-a', { engineId: 'antigravity' })
+    unionAgyMcpNames(id, ['a', 'a'])
+    incrementAgyTokenTotals(id, delta)
+    moveSessionMeta('routing-a', 'routing-b')
+    unionAgyMcpNames(id, ['a_b', 'a'])
+    unionAgyMcpNames(id, [])
+    incrementAgyTokenTotals(id, delta)
+    expect(getAgyConversationMeta(id)).toEqual({
+      mcpNames: ['a', 'a_b'],
+      totals: { input: 2, output: 4, cacheRead: 6, cacheWrite: 8, thought: 2 }
+    })
+    expect(getAgyConversationMeta('routing-b')).toBeUndefined()
+    incrementAgyTokenTotals('other', delta)
+    deleteAgyConversationMeta(id)
+    expect(getAgyConversationMeta(id)).toBeUndefined()
+    expect(getAgyConversationMeta('other')).toEqual({ mcpNames: [], totals: delta })
+  })
+})
 
 describe('session_meta.effort', () => {
   const agyModel = { engineId: 'antigravity' as const, vendorId: 'google', modelId: 'gemini-3-pro' }

@@ -883,7 +883,7 @@ const DISPATCH_CHIP_PREVIEW = 8
  * "Dispatch into <engine>" — the two rows that say what a calling agent may ask
  * this target for: the model used when it names none, and the set it may name.
  */
-function DispatchIntoSection({
+export function DispatchIntoSection({
   engineId,
   testid,
   noModelsMessage
@@ -1040,7 +1040,7 @@ export function DispatchConcurrencySection({
  * `useDispatchConfig` for its own read and edits keys the into-half never
  * touches.
  */
-function DispatchLimitsSection({
+export function DispatchLimitsSection({
   engineId,
   testid
 }: {

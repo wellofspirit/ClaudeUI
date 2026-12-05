@@ -22,6 +22,8 @@ import {
   type AcpMapperOutput
 } from '../../acp/acp-event-mapper'
 import { convertAgyReplay } from '../history'
+import { buildSessionMessageWrapper } from '../../../shared/session-message-wrapper'
+import { sessionMessageNote } from '../../services/agent-note'
 
 interface Recording {
   scenario: string
@@ -129,6 +131,35 @@ function normalize(messages: readonly ChatMessage[]): Array<{
 }
 
 describe('Antigravity history: live equals cold on recorded agy 1.5.22 sequences', () => {
+  it.each([false, true])(
+    'a delivery beside a user prompt reopens as the same note as live (split: %s)',
+    (split) => {
+      const from = { key: 'x-agent:abc', title: 'reviewer' }
+      const text = 'Finished.\nLiteral </session-message> in the report.'
+      const wrapper = buildSessionMessageWrapper(from, text)
+      const trailer = wrapper.lastIndexOf('\n')
+      const chunks = split ? [wrapper.slice(0, trailer), wrapper.slice(trailer)] : [wrapper]
+      const content = ['Question', ...chunks, 'Follow-up']
+      const { messages } = convertAgyReplay(
+        content.map((t) => ({
+          sessionUpdate: 'user_message_chunk',
+          content: { type: 'text', text: t }
+        })),
+        { baseTimestamp: 100 }
+      )
+      expect(messages.map((m) => m.role)).toEqual(['user', 'system', 'user'])
+      expect(messages[1]).toEqual(
+        sessionMessageNote({
+          id: messages[1].id,
+          timestamp: 101,
+          fromKey: from.key,
+          fromTitle: from.title,
+          text
+        })
+      )
+    }
+  )
+
   it('has the recordings', () => {
     expect(recordings.map((r) => r.scenario)).toEqual(['basic', 'subagent-two-turns'])
   })

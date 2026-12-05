@@ -290,8 +290,8 @@ describe('PAGES structure', () => {
     ])
     // pi joined as a dispatch TARGET: core has accepted it since M4c, the UI
     // pane is what was missing (ADR-065 § Cross-engine dispatch into pi).
-    expect(enginesOf(dispatchGroup('into'))).toEqual(['claude', 'opencode', 'pi'])
-    expect(enginesOf(dispatchGroup('limits'))).toEqual(['claude', 'opencode', 'pi'])
+    expect(enginesOf(dispatchGroup('into'))).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
+    expect(enginesOf(dispatchGroup('limits'))).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
   })
 
   it('the Limits card follows the Dispatch-into segment instead of drawing its own', () => {
@@ -321,9 +321,16 @@ describe('PAGES structure', () => {
     const limits = dispatchGroup('limits')
     // Every engine hosts `dispatch_agent`, so each is named as a possible CALLER of
     // every other target.
-    expect(noteOf(limits, 'pi')).toContain('into pi from a Claude or opencode session')
-    expect(noteOf(limits, 'claude')).toContain('into Claude from an opencode or pi session')
-    expect(noteOf(limits, 'opencode')).toContain('into opencode from a Claude or pi session')
+    expect(noteOf(limits, 'pi')).toContain('into pi from a Claude, opencode or Antigravity session')
+    expect(noteOf(limits, 'claude')).toContain(
+      'into Claude from an opencode, pi or Antigravity session'
+    )
+    expect(noteOf(limits, 'opencode')).toContain(
+      'into opencode from a Claude, pi or Antigravity session'
+    )
+    expect(noteOf(limits, 'antigravity')).toContain(
+      'into Antigravity from a Claude, opencode or pi session'
+    )
   })
 
   it('the Limits card carries no applies-later badge and no storage tag', () => {
@@ -427,7 +434,9 @@ describe('inventory guard', () => {
       'antigravitySignIn',
       'antigravityModels',
       'antigravityConversations',
-      'antigravityHook'
+      'antigravityHook',
+      'antigravityDispatch',
+      'antigravityDispatchLimits'
     ])
 
     expect([...reachable].sort()).toEqual([...fromSections, ...local].sort())
@@ -657,18 +666,20 @@ describe('harnesses that do not run', () => {
     expect(into.map((o) => [o.engine, o.selectable])).toEqual([
       ['claude', true],
       ['opencode', true],
-      ['pi', false]
+      ['pi', false],
+      ['antigravity', true]
     ])
     expect(into[2].title).toBe('pi is not installed · install it from Harnesses › Installed')
     // Limits follows the same rule, so the two cards never disagree.
     expect(segmentOptions(group('dispatch', 'limits'), runs)).toEqual(into)
   })
 
-  it('the Claude target needs a caller: greyed only while opencode and pi both do not run', () => {
+  it('the Claude target needs a caller: greyed only while no other harness runs', () => {
     const claude = (runs: EngineRuns) =>
       segmentOptions(group('dispatch', 'into'), runs).find((o) => o.engine === 'claude')!
     expect(claude(except('opencode')).selectable).toBe(true)
-    expect(claude(except('opencode', 'pi'))).toEqual({
+    expect(claude(except('opencode', 'pi'))?.selectable).toBe(true) // agy alone can call Claude
+    expect(claude(except('opencode', 'pi', 'antigravity'))).toEqual({
       engine: 'claude',
       selectable: false,
       title: 'No harness that can call Claude is installed · install one from Harnesses › Installed'
@@ -679,7 +690,7 @@ describe('harnesses that do not run', () => {
     const into = group('dispatch', 'into')
     expect(engineFor(into, 'opencode', except('pi'))).toBe('opencode')
     expect(engineFor(into, 'pi', except('pi'))).toBe('claude')
-    expect(engineFor(into, 'pi', except('opencode', 'pi'))).toBeUndefined()
+    expect(engineFor(into, 'pi', except('opencode', 'pi', 'antigravity'))).toBeUndefined()
     expect(engineFor(group('sessions', 'judge'), undefined, except('opencode'))).toBe('pi')
   })
 
@@ -715,7 +726,9 @@ describe('harnesses that do not run', () => {
       'otherEnginePermissions'
     )
     expect(
-      visibleGroups(pageOf('dispatch'), undefined, except('opencode', 'pi')).map((g) => g.id)
+      visibleGroups(pageOf('dispatch'), undefined, except('opencode', 'pi', 'antigravity')).map(
+        (g) => g.id
+      )
       // The dispatch tile's colour is app-level, like the cap: it stays.
     ).toEqual(['concurrency', 'tile'])
   })

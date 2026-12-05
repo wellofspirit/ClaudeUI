@@ -194,7 +194,7 @@ import { piAuthRequiredProviderId } from '../shared-providers/chatgpt-route'
 import { BashStreamGate } from '../opencode/bash-stream-gate'
 
 /** The engines pi's `dispatch_agent` can target (never pi itself). */
-const PI_DISPATCH_TARGETS: readonly DispatchTargetEngine[] = ['claude', 'opencode']
+const PI_DISPATCH_TARGETS: readonly DispatchTargetEngine[] = ['claude', 'opencode', 'antigravity']
 
 /**
  * The `dispatch_agent` description for the bridge (`CLAUDEUI_PI_DISPATCH_DESCRIPTION`):
@@ -3694,7 +3694,7 @@ export class PiSession extends BaseSession {
         content: [
           {
             type: 'text',
-            text: 'dispatch_agent requires "engine" (one of "claude"|"opencode") and a string "prompt".'
+            text: 'dispatch_agent requires "engine" (one of "claude"|"opencode"|"antigravity") and a string "prompt".'
           }
         ],
         isError: true

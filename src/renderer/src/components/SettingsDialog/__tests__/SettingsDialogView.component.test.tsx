@@ -646,7 +646,7 @@ describe('engine segments', () => {
     renderView({ activePage: 'dispatch', engineByGroup: { 'dispatch/into': 'pi' as EngineId } })
     expect(
       screen.getAllByTestId('SettingsGroup.engineSegment.option').map((el) => el.dataset.id)
-    ).toEqual(['claude', 'opencode', 'pi'])
+    ).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     // The app-level Concurrency row leads the page: its cap bounds every
     // direction, so it is read before any per-target rule (ADR-033, 2026-09-18).
     expect(screen.getAllByTestId('SettingsItem').map((el) => el.dataset.id)).toEqual([
@@ -675,7 +675,7 @@ describe('engine segments', () => {
     expect(limits.queryByTestId('SettingsGroup.storage')).not.toBeInTheDocument()
     expect(limits.queryByTestId('SettingsGroup.note.badge')).not.toBeInTheDocument()
     expect(limits.getByTestId('SettingsGroup.note')).toHaveTextContent(
-      'Governs dispatch_agent calls into opencode from a Claude or pi session'
+      'Governs dispatch_agent calls into opencode from a Claude, pi or Antigravity session'
     )
     expect(
       within(byId('SettingsGroup', 'into')).getByTestId('SettingsGroup.storage')
@@ -1106,7 +1106,7 @@ describe('a harness that does not run (ADR-082 §8)', () => {
       engineByGroup: { 'dispatch/into': 'pi' as EngineId }
     })
     await settle()
-    expect(segment()).toEqual(['claude', 'opencode', 'pi'])
+    expect(segment()).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     const pi = byId('SettingsGroup.engineSegment.option', 'pi')
     expect(pi).toHaveAttribute('aria-disabled', 'true')
     expect(pi).toHaveAttribute('tabindex', '-1')
@@ -1139,7 +1139,7 @@ describe('a harness that does not run (ADR-082 §8)', () => {
 
     cleanup()
     harnessStore.resetForTests()
-    harnesses(['opencode', 'pi'])
+    harnesses(['opencode', 'pi', 'antigravity'])
     renderView({ activePage: 'dispatch' })
     await settle()
     // No caller for Claude, no other target: nothing to configure but the slots

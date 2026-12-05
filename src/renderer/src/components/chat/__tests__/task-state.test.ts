@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import type { TaskNotification } from '../../../../../shared/types'
-import { deriveTaskState, latestNotification } from '../task-state'
+import { deriveTaskState, latestNotification, isDispatchToolName } from '../task-state'
 
 function notif(
   toolUseId: string,
@@ -9,6 +9,20 @@ function notif(
 ): TaskNotification {
   return { taskId: 'a1', toolUseId, status, outputFile: '', summary }
 }
+
+describe('isDispatchToolName', () => {
+  it.each([
+    'mcp__claude-ui-collab__dispatch_agent',
+    'claudeui_dispatch_agent',
+    'dispatch_agent',
+    'mcp_claudeui_dispatch_agent'
+  ])('recognizes %s', (name) => expect(isDispatchToolName(name)).toBe(true))
+  it.each([
+    'mcp_claudeui_extra_dispatch_agent',
+    'mcp_claudeui_dispatch_agent_extra',
+    'invoke_subagent'
+  ])('rejects %s', (name) => expect(isDispatchToolName(name)).toBe(false))
+})
 
 describe('latestNotification', () => {
   it('returns the LAST notification for the id, not the first', () => {

@@ -1,6 +1,6 @@
 /**
  * The Antigravity approval gate's transport (ADR-126): one loopback HTTP listener per agy process,
- * on `127.0.0.1:0`, with one route, `POST /pre-tool`, behind a bearer token minted per start and
+ * on `127.0.0.1:0`, with `POST /pre-tool` and the observation-only `POST /record`, behind a bearer token minted per start and
  * compared in constant time (`PiBridgeHost`'s model, much smaller: the gate answers at once, and a
  * human ask goes through ACP, not through this host).
  *
@@ -10,8 +10,8 @@
  * but a 200.
  *
  * The token is in agy's environment and so reachable from the agent's own shell commands: a forged
- * request gets a decision for the payload it sent and nothing else (the gate has no side effect but
- * its records; accepted, design §5).
+ * hook request can plant a hosted record, but that record is inert without an independently
+ * matching live ACP call; duplicate ids trip. Recorder traffic never authorizes a call.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
@@ -22,6 +22,10 @@ const LOG = 'AgyGateHost'
 
 /** agy's payload with the large content fields stripped by the hook (N5); a prompt can still be long. */
 export const AGY_GATE_MAX_BODY_BYTES = 8 * 1024 * 1024
+
+/** The recorder forwards only identity and idle status. Bound the host-loop parse even if a
+ * client ignores that contract and submits a raw result; no observation can authorize a call. */
+export const AGY_RECORD_MAX_BODY_BYTES = 256 * 1024
 
 export const AGY_GATE_ROUTE = '/pre-tool'
 
@@ -34,7 +38,8 @@ export class AgyGateHost {
 
   constructor(
     private readonly decide: AgyGateDecide,
-    private readonly maxBodyBytes = AGY_GATE_MAX_BODY_BYTES
+    private readonly maxBodyBytes = AGY_GATE_MAX_BODY_BYTES,
+    private readonly record?: (payload: unknown) => void
   ) {}
 
   /** Listen on an ephemeral loopback port with a fresh token. */
@@ -69,7 +74,7 @@ export class AgyGateHost {
   }
 
   private handle(req: IncomingMessage, res: ServerResponse): void {
-    if (req.method !== 'POST' || req.url !== AGY_GATE_ROUTE) {
+    if (req.method !== 'POST' || (req.url !== AGY_GATE_ROUTE && req.url !== '/record')) {
       res.writeHead(404).end()
       return
     }
@@ -83,13 +88,17 @@ export class AgyGateHost {
       res.writeHead(401).end()
       return
     }
+    const limit =
+      req.url === '/record'
+        ? Math.min(this.maxBodyBytes, AGY_RECORD_MAX_BODY_BYTES)
+        : this.maxBodyBytes
     const chunks: Buffer[] = []
     let size = 0
     let tooLarge = false
     req.on('data', (chunk: Buffer) => {
       if (tooLarge) return
       size += chunk.length
-      if (size > this.maxBodyBytes) {
+      if (size > limit) {
         // Answered at once; the rest is read and dropped so the hook gets the 413, not a reset.
         tooLarge = true
         chunks.length = 0
@@ -109,6 +118,11 @@ export class AgyGateHost {
       }
       let answer: { decision: string; reason?: string }
       try {
+        if (req.url === '/record') {
+          this.record?.(payload)
+          res.writeHead(204).end()
+          return
+        }
         answer = this.decide(payload)
       } catch (err) {
         logger.error(LOG, `decide failed: ${err instanceof Error ? err.message : String(err)}`)

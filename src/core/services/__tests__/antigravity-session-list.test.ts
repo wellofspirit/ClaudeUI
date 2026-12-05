@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(() => true),
   dispatchedCosts: vi.fn((): unknown[] => []),
   sessionMeta: vi.fn((_id: string): unknown => undefined),
+  agyMeta: vi.fn((_id: string): unknown => undefined),
+  isTarget: vi.fn((_id: string) => false),
   killTreeNow: vi.fn(),
   signedIn: vi.fn(),
   signedOut: vi.fn(),
@@ -46,8 +48,10 @@ vi.mock('../persisted-sessions-dir', () => ({
 }))
 vi.mock('../db', () => ({
   dispatchedCostsByRouting: mocks.dispatchedCosts,
-  getSessionMeta: mocks.sessionMeta
+  getSessionMeta: mocks.sessionMeta,
+  getAgyConversationMeta: mocks.agyMeta
 }))
+vi.mock('../dispatch-target-ledger', () => ({ isDispatchTargetSession: mocks.isTarget }))
 vi.mock('../../antigravity/agy-locate', () => ({
   agyBinaryAvailable: mocks.available,
   locateAgy: () => null
@@ -123,6 +127,7 @@ import {
   resetAgyActivityForTests
 } from '../../antigravity/agy-activity'
 import { agyDataDirs } from '../../antigravity/agy-data-dirs'
+import { AgyHostedRecords } from '../../antigravity/agy-hosted-records'
 import type { AgyGateLaunch, AgySessionGate } from '../../antigravity/agy-gate'
 import { AcpRpcError, type AcpConnection } from '../../acp/AcpConnection'
 import type { AcpListSessionsResponse, AcpSessionUpdate } from '../../acp/acp-protocol'
@@ -237,6 +242,8 @@ beforeEach(() => {
   mocks.available.mockReset().mockReturnValue(true)
   mocks.dispatchedCosts.mockReset().mockReturnValue([])
   mocks.sessionMeta.mockReset().mockReturnValue(undefined)
+  mocks.agyMeta.mockReset().mockReturnValue(undefined)
+  mocks.isTarget.mockReset().mockReturnValue(false)
   mocks.signedIn.mockReset()
   mocks.signedOut.mockReset()
   mocks.authMethods.mockReset()
@@ -303,6 +310,11 @@ describe('toAgySessionInfos', () => {
       null as never
     ])
     expect(ids(infos)).toEqual(['11111111-1111-4111-8111-111111111111'])
+  })
+
+  it('omits dispatch targets by ledger id, independent of their titles', () => {
+    mocks.isTarget.mockImplementation((id) => id === ID_B)
+    expect(ids(toAgySessionInfos(CAP07_ROWS))).toEqual([ID_C, ID_A])
   })
 
   it('an empty title is "Untitled"; an unreadable time is 0', () => {
@@ -783,6 +795,31 @@ describe('loadAntigravitySessionHistory (scripted host)', () => {
     expect(mocks.signedIn).toHaveBeenCalled()
   })
 
+  it('restores stored root-prompt tokens by conversation id without double counting thoughts', async () => {
+    mocks.agyMeta.mockImplementation((id) =>
+      id === ID_A
+        ? {
+            mcpNames: [],
+            totals: { input: 10, output: 20, cacheRead: 30, cacheWrite: 4, thought: 7 }
+          }
+        : undefined
+    )
+    scriptLoad(ID_A)
+    expect((await loadAntigravitySessionHistory(ID_A)).statusLine).toMatchObject({
+      totalInputTokens: 10,
+      totalOutputTokens: 20,
+      cachedTokens: 34,
+      totalTokens: 64,
+      contextWindow: { used: 10584, size: 1048576 }
+    })
+    mocks.agyMeta.mockReturnValue({
+      mcpNames: [],
+      totals: { input: 15, output: 22, cacheRead: 30, cacheWrite: 4, thought: 9 }
+    })
+    expect((await loadAntigravitySessionHistory(ID_A)).statusLine?.totalTokens).toBe(71)
+    expect(scripted.runs).toHaveLength(1)
+  })
+
   it('seeds the model and level ClaudeUI recorded for the conversation, not agy’s defaults', async () => {
     const model = { engineId: 'antigravity', vendorId: 'google', modelId: 'gemini-4-carbon' }
     mocks.sessionMeta.mockImplementation((id) =>
@@ -1130,6 +1167,10 @@ const INIT = {
 }
 
 class StubGate implements AgySessionGate {
+  readonly records = new AgyHostedRecords()
+  approveHosted() {
+    return false
+  }
   active = false
   async start(): Promise<AgyGateLaunch> {
     this.active = true

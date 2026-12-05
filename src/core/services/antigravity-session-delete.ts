@@ -84,7 +84,7 @@ import {
   forgetAgySession,
   refreshAgySessionList
 } from './antigravity-session-list'
-import { getSessionMeta } from './db'
+import { deleteAgyConversationMeta, getSessionMeta } from './db'
 import { logger } from './logger'
 import { PERSISTED_SESSIONS_DIR } from './persisted-sessions-dir'
 import { errorCode } from './worktree-fs'
@@ -543,5 +543,8 @@ function finish(id: string): true {
     logger.warn(LOG, `the listing could not drop ${id}`, err)
   }
   noteAgyConversationChanged(id)
+  // Only after agy has confirmed the conversation gone (also the ghost path). A DB write error
+  // must not keep the now-gone conversation in the sidebar, nor be reported as a clean success.
+  deleteAgyConversationMeta(id)
   return true
 }

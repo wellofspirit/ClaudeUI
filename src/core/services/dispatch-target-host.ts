@@ -56,6 +56,8 @@ export interface DispatchTargetHost {
     spec: {
       engine: EngineId
       harnessRef: string
+      preallocatedId?: string
+      agyMcpNames?: string[]
       /** Where the target runs ({@link targetCwd}); the parent's own directory is `ctx.cwd`. */
       cwd: string
       model: string

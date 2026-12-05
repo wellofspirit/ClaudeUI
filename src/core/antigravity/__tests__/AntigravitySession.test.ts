@@ -24,9 +24,85 @@ vi.mock('../../services/sync-host', () => ({
   removeExtraSink: vi.fn(),
   extraSinks: () => new Set()
 }))
-vi.mock('../../services/db', () => ({ dispatchedCostsByRouting: () => [] }))
+const s8 = vi.hoisted(() => ({
+  globals: vi.fn<() => string[]>(() => []),
+  collect: vi.fn<typeof import('../agy-mcp-bridge').collectClaudeMcpForAgy>(() => ({
+    names: [],
+    servers: [],
+    skipped: [],
+    globalCollisions: []
+  })),
+  meta: vi.fn<typeof import('../../services/db').getAgyConversationMeta>(() => undefined),
+  union: vi.fn(),
+  increment: vi.fn(),
+  record: vi.fn(),
+  rehold: vi.fn(),
+  captureHost:
+    vi.fn<
+      (
+        deps: import('../agy-hosted-tools').AgyHostedDeps,
+        security: import('../agy-hosted-tools').AgyHostedSecurity
+      ) => void
+    >(),
+  entry: { name: 'claudeui', command: 'fake', args: [], env: [] },
+  close: vi.fn(async () => {}),
+  hostStarting: vi.fn(async () => {}),
+  ready: false,
+  dispatchAvailable: false,
+  skills: vi.fn<typeof import('../../services/claude-skill-catalog').resolveClaudeSkillCatalog>(
+    () => ({ entries: [], skipped: [] })
+  ),
+  sessionsEnabled: false,
+  gate: vi.fn(() => ({ behavior: 'ask' })),
+  readInvoke: vi.fn(async () => 'call_spawn')
+}))
+vi.mock('../../services/db', () => ({
+  dispatchedCostsByRouting: () => [],
+  getAgyConversationMeta: s8.meta,
+  unionAgyMcpNames: s8.union,
+  incrementAgyTokenTotals: s8.increment
+}))
+vi.mock('../agy-brain', () => ({ readAgyChildInvokeId: s8.readInvoke }))
+vi.mock('../agy-mcp-config', async (original) => ({
+  ...(await original<typeof import('../agy-mcp-config')>()),
+  readAgyGlobalMcpNames: s8.globals
+}))
+vi.mock('../agy-mcp-bridge', () => ({ collectClaudeMcpForAgy: s8.collect }))
+vi.mock('../agy-hosted-host', () => ({
+  startAgyHostedHost: async (...args: Parameters<typeof s8.captureHost>) => {
+    s8.captureHost(...args)
+    await s8.hostStarting()
+    return {
+      entry: s8.entry,
+      get ready() {
+        return s8.ready
+      },
+      close: s8.close
+    }
+  }
+}))
+vi.mock('../../services/session-delivery', () => ({
+  reholdNonUserItem: s8.rehold,
+  HELD_INBOX_CAP: 100
+}))
+vi.mock('../../services/usage-recorder', () => ({ recordUsageEvent: s8.record }))
+vi.mock('../../services/claude-skill-catalog', async (original) => ({
+  ...(await original<typeof import('../../services/claude-skill-catalog')>()),
+  resolveClaudeSkillCatalog: s8.skills
+}))
+vi.mock('../../services/cross-engine-dispatcher', () => ({
+  crossEngineDispatchAvailable: () => s8.dispatchAvailable,
+  crossEngineDispatcher: { dispatch: vi.fn() }
+}))
+vi.mock('../../services/session-tools', () => ({
+  sessionToolsAvailable: () => s8.sessionsEnabled,
+  sessionToolsGate: s8.gate,
+  runSessionTool: vi.fn()
+}))
+import { voicePackPlatformKey } from '../../../shared/voice-pack'
 vi.mock('../../services/logger', () => ({ logger }))
-vi.mock('../../harness/resolve', () => ({
+vi.mock('../../harness/resolve', async (original) => ({
+  ...(await original<typeof import('../../harness/resolve')>()),
   harnessUnavailableMessage: () => 'Antigravity was not found',
   resolveHarness: vi.fn(),
   harnessAvailable: vi.fn(() => false)
@@ -41,6 +117,8 @@ const catalog = vi.hoisted(() => ({
   resolveAgySpawnModel: vi.fn(async (model?: string) => model)
 }))
 vi.mock('../model-discovery', () => ({
+  peekAgyTier: () => null,
+  peekAgyModels: () => [{ models: [{ value: 'anthropic/claude-sonnet-5-5' }] }],
   agyEffortLevels: (modelId: string) => catalog.levels.get(modelId) ?? null,
   noteAgyCatalogFromSession: catalog.noteAgyCatalogFromSession,
   resolveAgySpawnModel: catalog.resolveAgySpawnModel
@@ -76,6 +154,7 @@ import {
   type FakeAgent
 } from '../../acp/__tests__/fake-agent'
 import type { AcpConnection } from '../../acp/AcpConnection'
+import { argsHash, AgyHostedRecords } from '../agy-hosted-records'
 import type { AgyGateOptions, AgySessionGate } from '../agy-gate'
 import { decideAgyPreTool, type AgyCardInfo } from '../agy-gate-verdict'
 import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../../pi/permission-engine'
@@ -134,6 +213,10 @@ const AGY_OPTIONS = [
  * about the session's ACP handling; the gate's own wiring has its block below.
  */
 class FakeGate implements AgySessionGate {
+  readonly records = new AgyHostedRecords()
+  approveHosted(id: string) {
+    return this.records.approve(id)
+  }
   active = false
   started = 0
   disposed = 0
@@ -142,6 +225,7 @@ class FakeGate implements AgySessionGate {
   seen = (_id: string) => true
   card: (toolCall: unknown) => AgyCardInfo | undefined = () => ({
     decision: 'force_ask',
+    ours: false,
     facts: []
   })
   holds = true
@@ -246,6 +330,16 @@ afterEach(async () => {
 
 beforeEach(() => {
   emitEvent.mockClear()
+  s8.close.mockClear()
+  s8.captureHost.mockClear()
+  s8.meta.mockReset()
+  s8.collect.mockClear()
+  s8.union.mockClear()
+  s8.increment.mockClear()
+  s8.record.mockClear()
+  s8.dispatchAvailable = false
+  s8.sessionsEnabled = false
+  s8.ready = false
   recordEffort.mockReset()
   for (const fn of Object.values(logger)) fn.mockClear()
   catalog.levels.clear()
@@ -420,12 +514,12 @@ describe('AntigravitySession — identity', () => {
       queue: true,
       steer: true,
       plan: true,
-      voice: false,
-      hostedMcp: false,
-      subagents: false,
+      voice: voicePackPlatformKey() !== null,
+      hostedMcp: true,
+      subagents: true,
       fork: false,
-      slashCommands: false,
-      skills: false,
+      slashCommands: true,
+      skills: true,
       crossEngineDispatch: false
     })
     expect(caps.autonomyModes).toEqual(['plan', 'ask', 'autoEdit'])
@@ -455,15 +549,531 @@ describe('AntigravitySession — identity', () => {
   })
 })
 
+describe('AntigravitySession — S8 live bindings', () => {
+  const child = 'bbcc376d-0000-4000-8000-000000000002'
+  const busy = `Can't add this prompt to session ${SID}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`
+  const item = {
+    origin: 'dispatch-result' as const,
+    from: { key: 'agent', title: 'Agent' },
+    text: 'report',
+    wake: false
+  }
+  function ask(agent: FakeAgent, id = 'call_4') {
+    agent.send({
+      jsonrpc: '2.0',
+      id: 'approval',
+      method: 'session/request_permission',
+      params: {
+        sessionId: SID,
+        toolCall: { toolCallId: id, name: 'mcp_claudeui_render_mermaid', rawInput: {} },
+        options: AGY_OPTIONS
+      }
+    })
+  }
+  it.each([true, false])(
+    'passes the exact catalog and hosted entry and records only passed names (resume=%s)',
+    async (resume) => {
+      s8.dispatchAvailable = true
+      s8.sessionsEnabled = true
+      const server = { name: 'passed', command: 'cmd', args: [], env: [] }
+      s8.collect.mockReturnValueOnce({
+        servers: [server],
+        names: ['passed'],
+        skipped: [{ name: 'collision', reason: 'global name' }],
+        globalCollisions: ['collision']
+      })
+      s8.globals.mockReturnValueOnce(['collision', 'global'])
+      s8.meta.mockReturnValue({
+        mcpNames: ['old'],
+        totals: { input: 9, output: 0, thought: 0, cacheRead: 0, cacheWrite: 0 }
+      })
+      s8.skills.mockReturnValueOnce({
+        skipped: [],
+        entries: [
+          {
+            name: 'sketch',
+            file: '/skills/sketch/SKILL.md',
+            source: 'user',
+            kind: 'skill',
+            claudeOnly: [],
+            body: 'DRAW $ARGUMENTS',
+            argumentNames: [],
+            description: 'draw a diagram',
+            modelInvocable: true,
+            userInvocable: true
+          }
+        ]
+      })
+      const h = makeSession(resume ? { resumeSessionId: SID } : {})
+      const { frames, prompt } = await startTurn(h, '/sketch a', { resume })
+      expect(frames[0].params.mcpServers).toEqual([server, s8.entry])
+      expect(prompt.params.prompt[0].text).toContain('DRAW a')
+      expect(of('session:slash-commands').flat()).toContainEqual(
+        expect.objectContaining({ name: '/sketch' })
+      )
+      if (resume) expect(frames[0].params._meta).toBeUndefined()
+      else {
+        const append = frames[0].params._meta.antigravity.systemPrompt.append
+        expect(append).toContain('/skills/sketch/SKILL.md')
+        expect(append).toContain('mcp_claudeui_session_')
+      }
+      expect(h.session.capabilities.crossEngineDispatch).toBe(true)
+      const [deps, security] = s8.captureHost.mock.calls.at(-1)!
+      expect(deps).toMatchObject({
+        profile: 'session',
+        dispatch: expect.any(Function),
+        sessionTools: expect.any(Function)
+      })
+      expect(security.records).toBe(h.gates[0].records)
+      expect(security.rootConversationId()).toBe(SID)
+      expect(s8.collect).toHaveBeenCalledWith(WS, { globalNames: ['collision', 'global'] })
+      expect(s8.union).toHaveBeenCalledWith(SID, ['passed'])
+      expect(h.session.tokenTotals.input).toBe(9)
+      const live = h.gates[0].opts.live
+      expect(live().mcpServers).toEqual([
+        { name: 'collision', origin: 'agy' },
+        { name: 'global', origin: 'agy' },
+        { name: 'passed', origin: 'claudeui' },
+        { name: 'collision', origin: 'claudeui' },
+        { name: 'old', origin: 'stored' },
+        { name: 'claudeui', origin: 'hosted' }
+      ])
+      expect(live().hostedReady).toBe(false)
+      s8.ready = true
+      expect(live().hostedReady).toBe(true)
+      live().sessionToolsGate!('session_list', {})
+      expect(s8.gate).toHaveBeenCalledWith(
+        { routingId: 'rid', engine: 'antigravity', cwd: WS, permissionMode: 'default' },
+        'session_list',
+        {},
+        {}
+      )
+      expect(of('session:warning').join(' ')).toContain('collision: global name')
+      h.session.cancel()
+      expect(s8.close).toHaveBeenCalled()
+    }
+  )
+  it.each(['trip', 'crash'] as const)(
+    'closes the hosted server at %s and nulls the grant root',
+    async (reason) => {
+      const proc = new FakeChild(),
+        h = makeSession({}, { child: proc })
+      const { agent } = await startTurn(h)
+      const security = s8.captureHost.mock.calls.at(-1)![1]
+      expect(security.rootConversationId()).toBe(SID)
+      if (reason === 'trip') h.gates[0].opts.onTrip('test trip')
+      else {
+        agent.end()
+        proc.exit(1)
+      }
+      await vi.waitFor(() => expect(s8.close).toHaveBeenCalledOnce())
+      expect(security.rootConversationId()).toBeNull()
+    }
+  )
+  it('never binds an idle, stopping or old host to the next process', async () => {
+    const h = makeSession()
+    const { agent, prompt } = await startTurn(h)
+    const root = s8.captureHost.mock.calls.at(-1)![1].rootConversationId
+    await h.session.interrupt()
+    expect(root()).toBeNull()
+    reply(agent, prompt, { stopReason: 'cancelled' })
+    await settle()
+    expect(root()).toBeNull()
+    h.session.cancel()
+    const run = h.session.run('again')
+    const next = await h.agent(1)
+    await handshake(next, { resume: true })
+    await run
+    expect(root()).toBeNull()
+    expect(s8.captureHost.mock.calls.at(-1)![1].rootConversationId()).toBe(SID)
+  })
+  it('closes a hosted server whose async start was superseded', async () => {
+    let release!: () => void
+    s8.hostStarting.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    )
+    const h = makeSession()
+    const run = h.session.run('go')
+    await settle()
+    expect(s8.captureHost).toHaveBeenCalledOnce()
+    h.session.cancel()
+    release()
+    await run
+    await settle()
+    expect(s8.close).toHaveBeenCalledOnce()
+    expect(s8.captureHost.mock.calls[0][1].rootConversationId()).toBeNull()
+  })
+  it('closes the hosted server on handshake failure', async () => {
+    const h = makeSession()
+    const run = h.session.run('go')
+    const agent = await h.agent()
+    replyError(agent, await expectRequest(agent, 'initialize'), -32603, 'handshake failed')
+    await run
+    await settle()
+    expect(s8.close).toHaveBeenCalledOnce()
+  })
+  it('does not prompt or arm the gate if stored MCP names cannot be loaded', async () => {
+    s8.meta.mockImplementationOnce(() => {
+      throw new Error('bad metadata')
+    })
+    const h = makeSession({ resumeSessionId: SID })
+    await h.session.run('x')
+    expect(h.gates).toHaveLength(0)
+    expect(of('session:error').at(-1)).toContain('bad metadata')
+    expect(s8.union).not.toHaveBeenCalled()
+  })
+  it('approves a live hosted card, revokes a rejected one; steer answers do not clear turn grants', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    const gate = h.gates[0]
+    gate.card = () => ({ facts: [], ours: true, decision: 'force_ask' })
+    const approve = vi.spyOn(gate, 'approveHosted')
+    const rec = (id: string) =>
+      gate.records.note({
+        id,
+        conversationId: SID,
+        bare: 'render_mermaid',
+        argsHash: argsHash({}),
+        decision: 'force_ask',
+        stepIdx: 1
+      })
+    rec('call_4')
+    update(agent, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_4',
+      name: 'mcp_claudeui_render_mermaid',
+      rawInput: {},
+      status: 'pending'
+    })
+    ask(agent)
+    await settle()
+    const card = of('session:approval-request').at(-1)
+    expect(card.ours).toBe(true)
+    h.session.resolveApproval(card.requestId, 'allow')
+    // The grant is already usable by the handler as soon as ACP receives allow_once.
+    expect(approve).toHaveBeenCalledWith('call_4')
+    await agent.next()
+    const { records, acp } = s8.captureHost.mock.calls.at(-1)![1]
+    await expect(
+      records.consume(
+        { conversationId: SID, stepIdx: 1, bare: 'render_mermaid', argsHash: argsHash({}) },
+        acp
+      )
+    ).resolves.toEqual({ toolCallId: 'call_4' })
+    rec('call_5')
+    ask(agent, 'call_5')
+    await settle()
+    h.session.resolveApproval(of('session:approval-request').at(-1).requestId, 'deny')
+    await agent.next()
+    expect(gate.records.has('call_5')).toBe(false)
+    await h.session.run('steer')
+    const steer = await expectRequest(agent, 'session/prompt')
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    await settle()
+    expect(gate.records.has('call_4')).toBe(true)
+    reply(agent, steer, { stopReason: 'end_turn' })
+    await settle()
+    expect(gate.records.has('call_4')).toBe(false)
+  })
+  it('holds a delivery for a card, retries only after an update on question refusal, and renders a note', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    const live = h.gates[0].opts.live
+    ask(agent)
+    await settle()
+    await expect(h.session.deliverNonUser(item)).resolves.toBe('queued')
+    await settle()
+    expect(live().nonUserInput).toBe(false)
+    expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(1)
+    h.session.resolveApproval(of('session:approval-request').at(-1).requestId, 'deny')
+    await agent.next()
+    const first = await expectRequest(agent, 'session/prompt')
+    expect(live().nonUserInput).toBe(true)
+    replyError(agent, first, -32603, busy)
+    await settle()
+    expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(2)
+    update(agent, { sessionUpdate: 'current_mode_update', currentModeId: 'default' })
+    const retry = await expectRequest(agent, 'session/prompt')
+    expect(retry.params.prompt).toEqual(first.params.prompt)
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    reply(agent, retry, { stopReason: 'end_turn' })
+    await settle()
+    expect(of('session:error')).toEqual([])
+    expect(of('session:message').at(-1)).toMatchObject({
+      role: 'system',
+      content: [{ type: 'context_note' }]
+    })
+    expect(live().nonUserInput).toBe(true)
+    await h.session.run('real user')
+    await expectRequest(agent, 'session/prompt')
+    expect(live().nonUserInput).toBe(false)
+  })
+  it('paints the delivery note at steer acceptance before the text it caused, even in the same stdout chunk', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    const text = (s: string) => ({
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: s }
+    })
+    update(agent, text('earlier'))
+    await settle()
+    await h.session.deliverNonUser(item)
+    await expectRequest(agent, 'session/prompt')
+    emitEvent.mockClear()
+    agent.raw(
+      [
+        { jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } },
+        {
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId: SID, update: text('later') }
+        }
+      ]
+        .map((v) => JSON.stringify(v) + '\n')
+        .join('')
+    )
+    await settle()
+    expect(h.session.getMessages().map((m) => m.role)).toEqual([
+      'user',
+      'assistant',
+      'system',
+      'assistant'
+    ])
+    expect(channels().indexOf('session:message')).toBeLessThan(
+      channels().indexOf('session:item-open')
+    )
+  })
+  it('preserves every streamed text chunk exactly once across an accepted delivery note', async () => {
+    const h = makeSession()
+    const { agent, prompt } = await startTurn(h)
+    const chunk = (text: string) =>
+      update(agent, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+    chunk('one ')
+    await h.session.deliverNonUser(item)
+    const delivery = await expectRequest(agent, 'session/prompt')
+    chunk('two')
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    chunk('three ')
+    chunk('four')
+    reply(agent, delivery, { stopReason: 'end_turn' })
+    await settle()
+    const rows = h.session.getMessages().slice(1)
+    expect(rows.map((row) => row.role)).toEqual(['assistant', 'system', 'assistant'])
+    expect(rows.filter((row) => row.role === 'assistant').map((row) => row.content)).toEqual([
+      [{ type: 'text', text: 'one two' }],
+      [{ type: 'text', text: 'three four' }]
+    ])
+  })
+  it('a queued real user prompt resets the delivery ledger on its fresh write, not at the end of its answer', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    await h.session.deliverNonUser(item)
+    const d = await expectRequest(agent, 'session/prompt')
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    await settle()
+    expect(h.session.originLedger.userOriginClean).toBe(false)
+    h.session.enqueuePrompt('real user')
+    reply(agent, d, { stopReason: 'end_turn' })
+    await expectRequest(agent, 'session/prompt')
+    expect(h.session.originLedger.userOriginClean).toBe(true)
+    expect(h.session.queuedItems).toEqual([])
+    expect(h.gates[0].opts.live().nonUserInput).toBe(false)
+  })
+  it.each(['host-instruction', 'agent-brief'] as const)(
+    'sets the no-judge window for a queued %s and updates its ledger on acceptance',
+    async (origin) => {
+      const h = makeSession(),
+        { agent, prompt } = await startTurn(h)
+      h.session.originLedger.markAgentCreated()
+      h.session.enqueuePrompt('from host', undefined, undefined, origin)
+      update(agent, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'root',
+        name: 'read_file',
+        status: 'completed'
+      })
+      await expectRequest(agent, 'session/prompt')
+      expect(h.gates[0].opts.live().nonUserInput).toBe(true)
+      reply(agent, prompt, { stopReason: 'end_turn' })
+      await settle()
+      expect(h.gates[0].opts.live().nonUserInput).toBe(true)
+      expect(h.session.originLedger.agentCreated).toBe(true)
+      expect(h.session.originLedger.hostInstructionTurn).toBe(origin === 'host-instruction')
+      expect(h.session.queuedItems).toEqual([])
+    }
+  )
+  it('does not treat a direct agent-created brief as user consent', async () => {
+    const h = makeSession()
+    h.session.originLedger.markAgentCreated()
+    await startTurn(h)
+    expect(h.gates[0].opts.live().nonUserInput).toBe(true)
+  })
+  it('keeps the restrictive policy for a held user steer after a delivery, clearing it on the actual user send', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    await h.session.deliverNonUser(item)
+    const d = await expectRequest(agent, 'session/prompt')
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    await settle()
+    const sent = h.session.run('real prompt')
+    await settle()
+    expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(2)
+    expect(h.gates[0].opts.live().nonUserInput).toBe(true)
+    reply(agent, d, { stopReason: 'end_turn' })
+    await sent
+    const actual = await expectRequest(agent, 'session/prompt')
+    expect(actual.params.prompt[0].text).toBe('real prompt')
+    expect(h.gates[0].opts.live().nonUserInput).toBe(false)
+  })
+  it.each([false, true])(
+    'quietly reholds a non-wake delivery at turn end (open card: %s)',
+    async (openCard) => {
+      const h = makeSession(),
+        { agent, prompt } = await startTurn(h)
+      if (openCard) {
+        ask(agent)
+        await settle()
+      }
+      const delivered = h.session.deliverNonUser(item)
+      if (!openCard) {
+        const frame = await expectRequest(agent, 'session/prompt')
+        replyError(agent, frame, -32603, busy)
+        await settle()
+      }
+      reply(agent, prompt, { stopReason: 'end_turn' })
+      await expect(delivered).resolves.toBe('queued')
+      await settle()
+      expect(s8.rehold).toHaveBeenCalledWith(h.session, item)
+      expect(of('session:warning')).toEqual([])
+      expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(
+        openCard ? 1 : 2
+      )
+    }
+  )
+  it.each([busy, 'Session is waiting for a permission or question answer. Try later.'])(
+    'holds a busy steer despite changed wording and retries it on the next ACP update (%s)',
+    async (message) => {
+      const h = makeSession(),
+        { agent, prompt } = await startTurn(h)
+      h.session.enqueuePrompt('go')
+      update(agent, {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call_x',
+        name: 'read_file',
+        status: 'completed'
+      })
+      const frame = await expectRequest(agent, 'session/prompt')
+      replyError(agent, frame, -32603, message)
+      await settle()
+      expect(h.session.queuedItems).toHaveLength(1)
+      expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(2)
+      update(agent, { sessionUpdate: 'current_mode_update', currentModeId: 'default' })
+      const retry = await expectRequest(agent, 'session/prompt')
+      expect(retry.params.prompt).toEqual(frame.params.prompt)
+      reply(agent, prompt, { stopReason: 'end_turn' })
+      reply(agent, retry, { stopReason: 'end_turn' })
+      await settle()
+      expect(h.session.queuedItems).toHaveLength(0)
+      expect(of('session:error')).toEqual([])
+    }
+  )
+  it('only falls back to the root hook when ACP reported no model and the catalog knows the id', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h, 'hi', { reported: { model: '', effort: 'low' } })
+    h.gates[0].opts.onConversationSeen!(SID, { modelName: 'claude-sonnet-5-5' })
+    reply(agent, prompt, { stopReason: 'end_turn', usage: { inputTokens: 1 } })
+    await settle()
+    expect(s8.record.mock.calls.at(-1)![0].modelId).toBe('claude-sonnet-5-5')
+    await h.session.run('again')
+    const next = await expectRequest(agent, 'session/prompt')
+    h.gates[0].opts.onConversationSeen!(SID, { modelName: 'invented-model' })
+    reply(agent, next, { stopReason: 'end_turn', usage: { inputTokens: 1 } })
+    await settle()
+    expect(s8.record.mock.calls.at(-1)![0].modelId).toBe(h.session.status.model?.modelId)
+  })
+  it('prefers ACP over even a known root hook model, including every steer answer, not children or empty answers', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    const tap = h.gates[0].opts.onConversationSeen!
+    tap(SID, { modelName: 'claude-sonnet-5-5' })
+    tap(child, { modelName: 'wrong' })
+    await h.session.run('more')
+    const steer = await expectRequest(agent, 'session/prompt')
+    const usage = { inputTokens: 5, thoughtTokens: 2, outputTokens: 3 }
+    reply(agent, prompt, { stopReason: 'end_turn', usage })
+    reply(agent, steer, { stopReason: 'end_turn', usage })
+    await settle()
+    await h.session.run('cancel')
+    reply(agent, await expectRequest(agent, 'session/prompt'), { stopReason: 'cancelled' })
+    await settle()
+    expect(s8.increment.mock.calls).toEqual(
+      Array(2).fill([SID, { input: 5, output: 3, thought: 2, cacheRead: 0, cacheWrite: 0 }])
+    )
+    expect(s8.record.mock.calls.map(([r]) => r.modelId)).toEqual(Array(2).fill('gemini-4-neon'))
+  })
+  it('routes buffered child ACP output to its completed root invoke; no child blocks leak into later root snapshots', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    const gate = h.gates[0].opts
+    const childCall = {
+      sessionUpdate: 'tool_call',
+      toolCallId: child + ':call_1',
+      name: 'read_file',
+      rawInput: {},
+      status: 'completed'
+    }
+    update(agent, childCall)
+    gate.onConversationSeen!(child, {
+      conversationId: child,
+      rootConversationId: SID,
+      toolCall: { name: 'read_file' }
+    })
+    await settle()
+    expect(of('session:subagent-message')).toEqual([])
+    update(agent, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_spawn',
+      name: 'invoke_subagent',
+      rawInput: { TypeName: 'research' },
+      status: 'completed'
+    })
+    await settle()
+    expect(of('session:task-started').at(-1)).toMatchObject({
+      taskId: child,
+      toolUseId: 'call_spawn'
+    })
+    expect(of('session:subagent-message')[0]).toMatchObject({
+      toolUseId: 'call_spawn',
+      message: { content: [{ toolUseId: childCall.toolCallId }] }
+    })
+    expect(of('session:subagent-tool-result')[0]).toMatchObject({
+      toolUseId: 'call_spawn',
+      toolResultToolUseId: childCall.toolCallId
+    })
+    gate.onRecord!('Stop', { rootConversationId: SID, conversationId: child, fullyIdle: true })
+    expect(of('session:task-notification').at(-1)).toMatchObject({
+      status: 'completed',
+      taskId: child
+    })
+    reply(agent, prompt, { stopReason: 'end_turn' })
+    await settle()
+    expect(JSON.stringify(h.session.getMessages())).not.toContain(childCall.toolCallId)
+  })
+})
+
 describe('AntigravitySession — handshake', () => {
-  it('a new session: initialize, session/new in the cwd without MCP, then mode, model and effort', async () => {
+  it('a new session: initialize, session/new in the cwd with the hosted entry, then mode, model and effort', async () => {
     const h = makeSession({
       model: 'google/gemini-4-hydrogen',
       effort: 'low',
       permissionMode: 'acceptEdits'
     })
     const { frames, prompt } = await startTurn(h, 'hello', { configs: 2 })
-    expect(frames[0].params).toEqual({ cwd: WS, mcpServers: [] })
+    expect(frames[0].params).toEqual({ cwd: WS, mcpServers: [s8.entry] })
+    expect(s8.captureHost.mock.calls.at(-1)![0]).not.toHaveProperty('dispatch')
     expect(frames[1].params).toEqual({ sessionId: SID, modeId: 'default' })
     expect(frames[2].params).toEqual({
       sessionId: SID,
@@ -493,6 +1103,11 @@ describe('AntigravitySession — handshake', () => {
       vendorId: 'anthropic',
       modelId: 'claude-sonnet-5-5'
     })
+    expect(h.session.status.account).toMatchObject({
+      engineId: 'antigravity',
+      vendorId: 'google',
+      authState: 'authenticated'
+    })
     expect(of('session:config-changed')).toEqual([{ effort: 'medium' }])
   })
 
@@ -500,7 +1115,7 @@ describe('AntigravitySession — handshake', () => {
     const h = makeSession({ resumeSessionId: SID, model: 'google/gemini-4-hydrogen' })
     expect(h.session.getSessionId()).toBe(SID)
     const { frames } = await startTurn(h, 'again', { resume: true, configs: 1 })
-    expect(frames[0].params).toEqual({ sessionId: SID, cwd: WS, mcpServers: [] })
+    expect(frames[0].params).toEqual({ sessionId: SID, cwd: WS, mcpServers: [s8.entry] })
     expect(frames[2].params).toEqual({
       sessionId: SID,
       configId: 'model',
@@ -949,6 +1564,7 @@ describe('AntigravitySession — approvals', () => {
     const card = await ask(agent)
     expect(card).toEqual({
       requestId: expect.any(String),
+      ours: false,
       toolUseId: 'call_5',
       toolName: 'run_command',
       input: { CommandLine: 'echo hi', toolSummary: 'Echo' }
@@ -1192,7 +1808,10 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       agyAuto: true,
       agyMode: 'auto',
       rootConversationId: SID,
-      mcpServers: []
+      hostedReady: false,
+      nonUserInput: false,
+      sessionToolsGate: expect.any(Function),
+      mcpServers: [{ name: 'claudeui', origin: 'hosted' }]
     })
   })
 
@@ -1213,9 +1832,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     const { agent } = await startTurn(h)
     update(agent, { ...toolCall, status: 'in_progress' })
     await settle()
-    expect(h.gates[0].events).toEqual([
-      { toolCallId: 'call_5', status: 'in_progress', rawOutput: undefined }
-    ])
+    expect(h.gates[0].events).toEqual([{ ...toolCall, status: 'in_progress' }])
     const stopping = h.session.interrupt()
     expect(h.gates[0].stopping).toBe(true)
     await agent.next()
@@ -1263,6 +1880,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     h.gates[0].card = () => ({
       decision: 'deny',
       reason: 'Denied by permission rule: Bash',
+      ours: false,
       facts: []
     })
     ask(agent, '4')
@@ -1289,6 +1907,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       decision: 'force_ask',
       decisionReason: 'ClaudeUI asks because of your rule Bash(make:*).',
       suggestions,
+      ours: false,
       sessionAllowKey: 'bash:make test',
       facts: []
     })
@@ -1325,6 +1944,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     const { agent, prompt } = await startTurn(h)
     h.gates[0].card = () => ({
       decision: 'force_ask',
+      ours: false,
       sessionAllowKey: 'bash:make test',
       facts: []
     })
@@ -1493,7 +2113,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     reply(agent, prompt, { stopReason: 'end_turn' })
     await settle()
     // The gate went away without a trip (as after a failed restart): the prompt is not sent.
-    ;(h.session as unknown as { gate: unknown }).gate = null
+    ;(h.session as unknown as { runner: { gate: unknown } }).runner.gate = null
     await h.session.run('second')
     await settle()
     expect(of('session:error').at(-1)).toContain('permission gate is not running')
@@ -1544,12 +2164,8 @@ describe('AntigravitySession — queue (ADR-053)', () => {
     const second = await expectRequest(agent, 'session/prompt')
     expect(second.params.prompt).toEqual([{ type: 'text', text: 'second' }])
     await settle()
-    expect(h.session.queuedItems).toEqual([])
-    expect(
-      of('session:queue-changed')
-        .at(-1)
-        .items.map((i: any) => i.state)
-    ).toEqual(['consumed'])
+    // Before agy's answer to the earlier frame a question may still refuse the steer.
+    expect(h.session.queuedItems.map((i) => i.text)).toEqual(['second'])
 
     // agy answers the earlier prompt at once: not the turn's end.
     reply(agent, first, {
@@ -1560,6 +2176,8 @@ describe('AntigravitySession — queue (ADR-053)', () => {
     expect(of('session:result')).toEqual([])
     expect(h.session.willQueue).toBe(true)
 
+    expect(h.session.queuedItems).toEqual([])
+    expect(of('session:queue-changed').at(-1).items[0].state).toBe('consumed')
     reply(agent, second, {
       stopReason: 'end_turn',
       usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 }
@@ -1568,8 +2186,62 @@ describe('AntigravitySession — queue (ADR-053)', () => {
     expect(of('session:result')).toHaveLength(1)
     expect(h.session.willQueue).toBe(false)
     expect(h.session.tokenTotals).toMatchObject({ input: 15, output: 3 })
+    expect(h.session.queuedItems).toEqual([])
   })
 
+  it('broadcasts consumption before the next answer text, can steer again, and does not retract a taken steer on a later error', async () => {
+    const h = makeSession(),
+      { agent, prompt } = await startTurn(h)
+    h.session.enqueuePrompt('steer')
+    update(agent, callUpdate('call_1', 'completed'))
+    const steer = await expectRequest(agent, 'session/prompt')
+    emitEvent.mockClear()
+    agent.raw(
+      [
+        { jsonrpc: '2.0', id: prompt.id, result: { stopReason: 'end_turn' } },
+        {
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: {
+            sessionId: SID,
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: { type: 'text', text: 'answer to steer' }
+            }
+          }
+        }
+      ]
+        .map((v) => JSON.stringify(v) + '\n')
+        .join('')
+    )
+    await settle()
+    expect(h.session.queuedUserTurns()).toEqual([])
+    expect(of('session:queue-changed')[0].items[0].state).toBe('consumed')
+    expect(channels().indexOf('session:queue-changed')).toBeLessThan(
+      channels().indexOf('session:item-open')
+    )
+    expect(
+      h.session
+        .getMessages()
+        .slice(-2)
+        .map((m) => m.role)
+    ).toEqual(['user', 'assistant'])
+    h.session.enqueuePrompt('third')
+    update(agent, callUpdate('call_2', 'completed'))
+    const third = await expectRequest(agent, 'session/prompt')
+    reply(agent, steer, { stopReason: 'end_turn' })
+    await settle()
+    expect(h.session.queuedItems).toEqual([])
+    replyError(agent, third, -32603, 'later failure')
+    await settle()
+    expect(of('session:error')).toContain('later failure')
+    expect(
+      of('session:queue-changed')
+        .flatMap((r) => r.items)
+        .map((i) => i.state)
+    ).not.toContain('recalled')
+    expect(h.session.getMessages().at(-1)?.content).toMatchObject([{ text: 'third' }])
+  })
   // The root call's end and the first prompt's answer can arrive in one stdout chunk
   // (captures 03/17/04 show them ~2 ms apart): the forwarded prompt still carries the turn.
   it.each([false, true])(
@@ -1660,21 +2332,26 @@ describe('AntigravitySession — queue (ADR-053)', () => {
     expect(of('session:result')).toHaveLength(1)
   })
 
-  it('a forwarded prompt rejected before the earlier one answers is a turn error', async () => {
+  it('reports an unrecognized refusal but holds the queued steer for the next boundary', async () => {
     const h = makeSession()
     const { agent, prompt: first } = await startTurn(h, 'first')
     h.session.enqueuePrompt('second')
     update(agent, callUpdate('call_2', 'in_progress'))
     update(agent, callUpdate('call_2', 'completed'))
     const second = await expectRequest(agent, 'session/prompt')
-    replyError(agent, second, -32602, 'prompt refused')
+    replyError(agent, second, -32603, 'Timed out waiting for backend')
     await settle()
-    expect(of('session:error')).toEqual(['prompt refused'])
-    // The earlier prompt is still out: the turn ends with its answer.
+    expect(of('session:error')).toEqual(['Timed out waiting for backend'])
+    expect(h.session.queuedItems.map((i) => i.text)).toEqual(['second'])
+    expect(agent.received.filter((f) => f.method === 'session/prompt')).toHaveLength(2)
     expect(of('session:result')).toEqual([])
     reply(agent, first, { stopReason: 'end_turn' })
+    const retry = await expectRequest(agent, 'session/prompt')
+    expect(retry.params.prompt).toEqual(second.params.prompt)
+    expect(h.session.queuedItems).toEqual([])
+    reply(agent, retry, { stopReason: 'end_turn' })
     await settle()
-    expect(of('session:result')).toHaveLength(1)
+    expect(of('session:result')).toHaveLength(2)
     expect(h.session.willQueue).toBe(false)
   })
 
@@ -1746,7 +2423,7 @@ describe('AntigravitySession — lifecycle', () => {
     reply(agent, await expectRequest(agent, 'initialize'), INIT)
     replyError(agent, await expectRequest(agent, 'session/resume'), -32002, 'Resource not found')
     const fresh = await expectRequest(agent, 'session/new')
-    expect(fresh.params).toEqual({ cwd: WS, mcpServers: [] })
+    expect(fresh.params).toEqual({ cwd: WS, mcpServers: [s8.entry] })
     reply(agent, fresh, {
       sessionId: SID,
       modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'default' }] }

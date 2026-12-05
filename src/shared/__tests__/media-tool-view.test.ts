@@ -41,11 +41,14 @@ describe('mediaToolView', () => {
     expect(mediaKindOfTool('constructor')).toBeNull()
   })
 
-  it('recognises the three engine spellings and nothing else', () => {
+  it('recognises the four engine spellings and nothing else', () => {
     expect(isMediaToolName('mcp__claude-ui-media__generate_video')).toBe(true)
     expect(isMediaToolName('claudeui_generate_image')).toBe(true)
     expect(isMediaToolName('generate_image')).toBe(true)
     expect(isMediaToolName('mcp__other__generate_image')).toBe(false)
+    expect(isMediaToolName('mcp_claudeui_generate_image')).toBe(true)
+    expect(isMediaToolName('mcp_claudeui_generate_video')).toBe(true)
+    expect(isMediaToolName('mcp_claudeui_other_generate_video')).toBe(false)
     expect(isMediaToolName('Bash')).toBe(false)
   })
 })
