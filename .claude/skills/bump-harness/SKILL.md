@@ -1,6 +1,6 @@
 ---
 name: bump-harness
-description: Bump or adopt a new version of an engine ClaudeUI drives — Claude Code (the vendored, patched cli.js / bun-claude), opencode or pi. Use whenever asked to "bump <engine> to latest", check whether a new harness release is worth adopting, re-pin a harness, fix patches broken by a Claude Code update, or verify a harness version works. Carries the owner's standing bump contract, the gate order, per-engine checklists and the traps past bumps fell into.
+description: Bump or adopt a new version of an engine ClaudeUI drives — Claude Code (the vendored, patched cli.js / bun-claude), opencode, pi or Antigravity. Use whenever asked to "bump <engine> to latest", check whether a new harness release is worth adopting, re-pin a harness, fix patches broken by a Claude Code update, or verify a harness version works. Carries the owner's standing bump contract, the gate order, per-engine checklists and the traps past bumps fell into.
 ---
 
 # Bump a harness
@@ -54,13 +54,7 @@ the PR.
 - Claude Code → `references/claude-code.md`
 - opencode → `references/opencode.md`
 - pi → `references/pi.md`
-- Antigravity → no reference yet (S9 writes it). Until then, at least: under an isolated private `HOME`, re-capture
-  `agy conversations clean --dry-run` and `--yes` for a conversation with a subagent and diff them against
-  `src/core/antigravity/__tests__/agy-clean-fixtures.ts`; a changed table makes every delete answer `false`
-  (ADR-025, Antigravity). Re-check that `clean` still leaves `brain/` alone and still takes no `--gemini-dir`.
-  Re-probe (P-D3) that agy still keeps exactly one `conversations/<id>.db` per conversation and that `clean` still
-  leaves `brain/<id>/` behind: delete removes a brain only on that `.db`'s absence (plus agy's "not found" for a ghost).
-  On every agy bump, steer during a pending question and re-probe the ACP refusal (`-32603`, “waiting for a permission or question answer”); verify the running prompt stays unanswered and update the runner's matcher and fixture if the wording changes.
+- Antigravity → `references/antigravity.md`
 
 Each lists the files that must move with the pin and links to the procedure that already exists
 for that engine. Follow the linked procedure; the checklist is what past bumps forgot.
