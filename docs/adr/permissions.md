@@ -363,7 +363,53 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   child steps), so the file watch and the per-prompt check are what catch a broken `hooks.json` mid-turn. The gate's
   token is in the agent's environment, so a forged request can plant a record for a future call id. `agy`'s auto
   mode can rerun a command outside its sandbox (upstream #1964). On macOS, a background job a command deliberately
-  detached and its shell re-parented to `launchd` survives a trip, because macOS exposes no session id to find it by.
+  detached and its shell re-parented to `launchd` survives a trip, because macOS exposes no session id to find it by. A server removed in ClaudeUI comes back when an
+  older `agy` conversation resumes (`agy`'s behaviour; masking it fails), and a re-passed server whose command fails
+  falls back to the command `agy` stored. The hosted-tool shim's readiness proves only that a token holder
+  initialised, and a token holder can evict the live shim (availability only). A delivery or a target steer written
+  as `agy` finishes can wake it. Claude-spelled deny rules for ClaudeUI's own tools are not honoured (shared with pi).
+  A target folder whose removal waited on a late process exit stays if the app quits first, and one kept because
+  another ClaudeUI instance owns the row stays until removed by hand. A hand-back interrupt that lands while the
+  model streams would drop that turn's usage (a capped run says so); observed, it lands at the post-tool boundary
+  and the usage survives.
+
+- **MCP servers ClaudeUI passes to `agy`** (S8). Stdio only; http and sse servers are skipped with a reason.
+  `agy` stores every passed server (command, arguments, environment) in plaintext in its conversation database and
+  restarts it on resume, so a server with any environment variable is skipped (owner, 2026-12-04), decided on the
+  raw catalog entry before any `${VAR}` expansion. The one exemption is a plugin server whose only environment keys
+  are the three paths ClaudeUI injects (`CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`) with exactly
+  the injected values (owner). Arguments that look like credentials skip the server; the check is a heuristic, and
+  bare UUIDs and AWS key ids pass.
+- **Known MCP servers.** The gate resolves an `mcp_*` call to a server only when exactly one known server matches.
+  Known servers are tagged by origin: passed by ClaudeUI, `agy`'s global config, or stored for that conversation. A
+  stored or global name never resolves as ClaudeUI's. An unreadable or oversize global config refuses a session
+  start and suspends MCP approvals in a running session; an empty one means no global servers.
+- **Allow rules in auto.** A second evaluation with the judge off applies the user's allow rules, session allows and
+  the hosted auto-allow only to MCP calls that resolve to a ClaudeUI-passed server and to ClaudeUI's own hosted tools
+  (session tools ClaudeUI's policy allows included). It answers `auto_approve` there, because `agy` asks natively for
+  any MCP call it is merely allowed. `agy`'s own tools keep the verdicts above. A session allow on `dispatch_agent`
+  holds in auto (owner), and `Allow(mcp__*)` covers `dispatch_agent`, as in Claude Code.
+- **A child's MCP call.** `force_ask` is honoured for a child's `mcp_*` in `agy`'s `default`, `accept-edits` and
+  `auto` modes, and not in `plan`.
+- **ClaudeUI's hosted tools in `agy`.** A per-session stdio MCP shim serves them over loopback. A call runs only with
+  a one-shot grant the gate minted for a live root ACP call with the same id, name and arguments hash, approved
+  before `agy` is answered; the shim's token alone runs nothing. `dispatch_agent` from `agy` always runs in the
+  background (`agy` kills an MCP call after 3 minutes). The shim's folder is a protected gate file.
+- **After a delivered message.** Until the user's next genuine prompt, the gate asks a person (no judge). A prompt the
+  user types while the delivered turn runs waits until that turn ends, so the user's words never share a turn with
+  the delivered text (owner, 2026-12-05).
+- **The record-only hook.** A second, silent PostToolUse/Stop entry forwards only call identities and completion
+  status; the tripwire uses it to catch a child's call that ran unasked.
+- **A tripwire exception.** After a non-allow card answer, `agy` cancels the rest of that turn. A queued call it never
+  started arrives as one bare `failed` frame with no output and is not a trip; a `completed` one always is.
+- **`agy` as a dispatch target.** Each X-Agent runs its own `agy acp` with `--gemini-dir` set to a folder ClaudeUI
+  owns, `~/.claude/ui/dispatch/antigravity/<ref>` (the config root is resolved once; everything beneath it must be a
+  real directory), with the gate installed in that folder's hooks file. The gate decides every call with the target
+  rules (the parent's deny and ask rules, no allows, no judge); `auto` and `full` run as `default`, plan stays plan.
+  Its asks become forwarded cards on the parent (allow once or deny). `hand_back` is answered `auto_approve` only for
+  the root conversation's call to ClaudeUI's hosted server; `session_message` goes through the deny rules first. The
+  folder is removed only when the X-Agent ends for good, after its process exit is confirmed; a boot sweep removes
+  folders with no row that are over an hour old.
 
 Revisit when `agy` enforces its own rules over ACP: the hook may then shrink to what `agy` cannot express (path
 containment, agent-control paths).

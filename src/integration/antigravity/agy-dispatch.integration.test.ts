@@ -8,6 +8,7 @@ import {
   crossEngineDispatcher
 } from '../../core/services/cross-engine-dispatcher'
 import type { DispatchContext } from '../../core/services/dispatch-target-types'
+import type { UsageTurnEvent } from '../../core/services/usage-recorder'
 import { LiveCase, launch, model, skipAgy, turnMs } from './agy-live-fixture'
 
 // The source's pi target is synthetic. Never autodetect or run an unrelated engine here.
@@ -76,6 +77,7 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
       const ids: string[] = []
       const dirs: string[] = []
       const cards: string[] = []
+      const usage: UsageTurnEvent[] = []
       let continuing = false,
         stopped = false
       const file = join(c.cwd, 'probe.txt')
@@ -92,6 +94,7 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
         },
         loadEngineConfig: () => ({ dispatch: { defaultModel: model, allowedModels: [model] } }),
         requireHandBack: true,
+        recordUsageEvent: (e) => void usage.push(e),
         agyTargetHome: c.base,
         makeAgyRunner: (opts) => {
           const dir = opts.geminiDir!
@@ -162,6 +165,12 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
       expect(result.text).toContain('kiwi')
       expect(readFileSync(file, 'utf8').trim()).toBe('kiwi')
       expect(cards).toEqual(['true:dispatch:antigravity:write_file'])
+      // A hand-back run's prompt answer is its only usage carrier; it must be metered.
+      expect(
+        usage.map((u) => u.engineId),
+        'expected a usage row for the hand-back run'
+      ).toEqual(['antigravity'])
+      expect(usage[0].tokens.output).toBeGreaterThan(0)
       expect(ids).toEqual([result.sessionId])
       expect(basename(dirs[0])).toBe(result.agentRef)
       assertNoOAuth(dirs[0])
