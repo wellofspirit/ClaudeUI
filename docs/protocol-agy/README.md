@@ -14,12 +14,29 @@ sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use
 - The managed assets are the macOS and Linux (glibc) tarballs for arm64 and x64. Windows is
   disabled, including system installs and executable overrides. Development `postinstall` and
   `bun run ensure` install the tested copy on supported hosts and skip it on Windows.
-- The installer checks the archive against the asset's SHA-256 in the GitHub release API. For
-  the tested version it must **also** match the reviewed manifest digest. On macOS an untested
+- The tested archive comes directly from the release URL and must match the reviewed manifest
+  digest; it needs no GitHub API quota. For an untested version the installer checks the named
+  asset's SHA-256 in the GitHub release API. On macOS an untested
   download must pass `codesign --verify --strict` for Google's Developer ID team `EQHXZ8M8AV`
   before the staged executable is run. See [ADR-082](../adr/harness-installs.md).
-- Managed launches carry `AGY_CLI_DISABLE_AUTO_UPDATE=1`: replacing the executable in place
+- Managed launches carry `AGY_CLI_DISABLE_AUTO_UPDATE=true`: replacing the executable in place
   would break the pin. ClaudeUI does not manage updates of a system install.
+
+## Sign-in loss: upstream #1959
+
+On macOS, agy processes for the same user share one keychain item (service `gemini`, account
+`antigravity`), even when their `--gemini-dir` folders differ. If two processes refresh the sign-in at the same time, agy can
+purge that item, signing the user out of **every** agy session, including the standalone CLI.
+We suspect [upstream #1959](https://github.com/google-antigravity/antigravity-cli/issues/1959).
+If this happens, sign in to agy again.
+
+This is not just a startup race. Long-lived agy processes refresh about five minutes before expiry,
+so two open ClaudeUI sessions can race without the user starting another one. ClaudeUI cannot
+prevent the race inside agy. Before the integration tests, one agy attempts ACP `initialize` and
+`session/new` in a temporary workspace and data folder. This starts the backend without a prompt
+or model call, giving agy a chance to refresh before test files run one at a time. A warm-up
+failure is logged and the tests still run. This may reduce the risk; it does not guarantee a
+refresh or coordinate with other CLI processes, app sessions or separate test runs.
 
 ## Transport and processes
 

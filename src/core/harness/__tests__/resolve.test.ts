@@ -243,12 +243,12 @@ describe('Antigravity', () => {
       expect(resolveHarness('antigravity')).toEqual({
         id: 'antigravity',
         path: bin,
-        launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+        launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
         dir,
         source: 'managed',
         version: AGY_TESTED
       })
-      expect(harnessLaunch('antigravity')?.env).toEqual({ AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+      expect(harnessLaunch('antigravity')?.env).toEqual({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
     }
   )
 

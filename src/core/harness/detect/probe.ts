@@ -79,7 +79,7 @@ export function isolationEnv(id: HarnessId, probeDir: string): Record<string, st
       return {
         HOME: probeDir,
         USERPROFILE: probeDir,
-        AGY_CLI_DISABLE_AUTO_UPDATE: '1'
+        AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
       }
   }
 }

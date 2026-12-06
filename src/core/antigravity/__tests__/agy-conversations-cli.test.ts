@@ -121,7 +121,7 @@ describe('the command line', () => {
       {
         command: '/store/antigravity',
         args: ['--x'],
-        env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1', ANTIGRAVITY_FROM_LAUNCH: '1', HOME: '/real' }
+        env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true', ANTIGRAVITY_FROM_LAUNCH: '1', HOME: '/real' }
       },
       ROOT,
       'yes',
@@ -138,7 +138,7 @@ describe('the command line', () => {
     expect(spec.args).toEqual(['--x', 'conversations', 'clean', '--yes', ROOT])
     // A launch that carries HOME cannot point agy at the real store under the override.
     expect(spec.env.HOME).toBe('/priv/h-1')
-    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1')
+    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(spec.env.NO_COLOR).toBe('1')
     expect(spec.env.PATH).toBe('/usr/bin')
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
@@ -164,29 +164,30 @@ describe('the command line', () => {
       { command: '/bin/agy', args: [] },
       ROOT,
       'yes',
-      { geminiDir: '/me/.gemini' },
-      { HOME: '/me', ...xdg }
+      { geminiDir: path.join(base, '.gemini') },
+      { HOME: base, ...xdg }
     )
     expect(plain.env).toMatchObject(xdg)
   })
 
   it('without the override adds no HOME: agy reads $HOME/.gemini, which must be the snapshot’s', () => {
+    const geminiDir = path.join(base, '.gemini')
     const spec = agyCleanSpawnSpec(
       { command: '/bin/agy', args: [] },
       ROOT,
       'dry-run',
-      { geminiDir: '/Users/me/.gemini' },
-      { HOME: '/Users/me' }
+      { geminiDir },
+      { HOME: base }
     )
-    expect(spec.env.HOME).toBe('/Users/me')
-    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1')
+    expect(spec.env.HOME).toBe(base)
+    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(() =>
       agyCleanSpawnSpec(
         { command: '/bin/agy', args: [] },
         ROOT,
         'yes',
-        { geminiDir: '/Users/me/.gemini' },
-        { HOME: '/Users/someone-else' }
+        { geminiDir },
+        { HOME: path.join(base, 'someone-else') }
       )
     ).toThrow(AgyCleanRefusal)
     // A launch that moves HOME is refused too, rather than cleaning another store.
@@ -195,8 +196,8 @@ describe('the command line', () => {
         { command: '/bin/agy', args: [], env: { HOME: '/real' } },
         ROOT,
         'yes',
-        { geminiDir: '/Users/me/.gemini' },
-        { HOME: '/Users/me' }
+        { geminiDir },
+        { HOME: base }
       )
     ).toThrow(AgyCleanRefusal)
     expect(() =>
@@ -222,7 +223,7 @@ describe('the command line', () => {
   it('spawns with no shell, stdin ignored, its own group, the neutral cwd and the composed env', async () => {
     const { spawnFn, child, calls } = fakeSpawn()
     const pending = runAgyClean(
-      { command: '/bin/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+      { command: '/bin/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
       ROOT,
       'yes',
       { geminiDir: path.join(base, '.gemini') },
@@ -241,7 +242,7 @@ describe('the command line', () => {
       detached: true
     })
     const env = calls[0].opts.env as NodeJS.ProcessEnv
-    expect(env).toMatchObject({ HOME: base, AGY_CLI_DISABLE_AUTO_UPDATE: '1', NO_COLOR: '1' })
+    expect(env).toMatchObject({ HOME: base, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', NO_COLOR: '1' })
     expect(env.ANTIGRAVITY_GEMINI_DIR).toBeUndefined()
   })
 })
@@ -604,15 +605,18 @@ describe('findFileHolders', () => {
     })
   })
 
-  it.skipIf(process.getuid?.() === 0)('a database it cannot even stat is `failed`', async () => {
-    const dir = path.join(base, 'locked')
-    fs.mkdirSync(dir)
-    fs.writeFileSync(path.join(dir, 'c.db'), '')
-    fs.chmodSync(dir, 0o000)
+  it('a database it cannot even stat is `failed`', async () => {
+    // Simulate an ACL refusal without relying on chmod (ineffective on Windows or as root).
+    const stat = vi
+      .spyOn(fs.promises, 'stat')
+      .mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
     try {
-      expect(await findFileHolders(path.join(dir, 'c.db'))).toMatchObject({ state: 'failed' })
+      expect(await findFileHolders(path.join(base, 'c.db'))).toMatchObject({
+        state: 'failed',
+        reason: expect.stringContaining('EACCES')
+      })
     } finally {
-      fs.chmodSync(dir, 0o755)
+      stat.mockRestore()
     }
   })
 
@@ -654,21 +658,25 @@ describe('the private HOME', () => {
     fs.readFileSync(path.join(gemini, 'precious.txt'), 'utf8') === 'keep' &&
     fs.existsSync(path.join(gemini, 'antigravity-cli', 'conversations', `${ROOT}.db`))
 
-  it('is a fresh 0700 folder under ClaudeUI’s own base whose `.gemini` resolves to the snapshot', async () => {
-    const gemini = store()
-    const homes = path.join(base, 'homes')
-    const a = await openAgyCleanHome(gemini, homes)
-    const b = await openAgyCleanHome(gemini, homes)
-    expect(a.home).not.toBe(b.home)
-    expect(path.dirname(a.home)).toBe(homes)
-    expect(fs.statSync(homes).mode & 0o777).toBe(0o700)
-    expect(fs.statSync(a.home).mode & 0o777).toBe(0o700)
-    expect(fs.readdirSync(a.home)).toEqual(['.gemini'])
-    expect(fs.lstatSync(path.join(a.home, '.gemini')).isSymbolicLink()).toBe(true)
-    expect(fs.realpathSync(path.join(a.home, '.gemini'))).toBe(fs.realpathSync(gemini))
-    await a.dispose()
-    await b.dispose()
-  })
+  // agy clean protects its private HOME with POSIX mode 0700, not a Windows ACL.
+  it.skipIf(process.platform === 'win32')(
+    'is a fresh 0700 folder under ClaudeUI’s own base whose `.gemini` resolves to the snapshot',
+    async () => {
+      const gemini = store()
+      const homes = path.join(base, 'homes')
+      const a = await openAgyCleanHome(gemini, homes)
+      const b = await openAgyCleanHome(gemini, homes)
+      expect(a.home).not.toBe(b.home)
+      expect(path.dirname(a.home)).toBe(homes)
+      expect(fs.statSync(homes).mode & 0o777).toBe(0o700)
+      expect(fs.statSync(a.home).mode & 0o777).toBe(0o700)
+      expect(fs.readdirSync(a.home)).toEqual(['.gemini'])
+      expect(fs.lstatSync(path.join(a.home, '.gemini')).isSymbolicLink()).toBe(true)
+      expect(fs.realpathSync(path.join(a.home, '.gemini'))).toBe(fs.realpathSync(gemini))
+      await a.dispose()
+      await b.dispose()
+    }
+  )
 
   it('dispose unlinks the link first and never enters it: the data folder survives whole', async () => {
     const gemini = store()

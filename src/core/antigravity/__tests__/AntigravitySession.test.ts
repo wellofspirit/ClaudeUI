@@ -10,6 +10,7 @@
  */
 import { AGY_HOOK_ENV } from '../agy-hook-source'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolve } from 'node:path'
 
 const emitEvent = vi.hoisted(() => vi.fn())
 const logger = vi.hoisted(() => ({
@@ -1726,6 +1727,8 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
 
   it('takes the data folder from the session’s dependency, then CLAUDEUI_AGY_GEMINI_DIR', async () => {
     // A dependency wins.
+    const geminiDir = resolve('/isolated/gem')
+    const envDir = resolve('/from/env')
     const gates: FakeGate[] = []
     const session = new AntigravitySession(
       'rid',
@@ -1733,7 +1736,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       WS,
       {},
       {
-        geminiDir: '/isolated/gem',
+        geminiDir,
         locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
         createGate: (o) => {
           const g = new FakeGate(o)
@@ -1746,8 +1749,8 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       }
     )
     await session.run('x')
-    expect(gates[0].opts).toMatchObject({ geminiDir: '/isolated/gem', passGeminiDir: true })
-    vi.stubEnv('CLAUDEUI_AGY_GEMINI_DIR', '/from/env')
+    expect(gates[0].opts).toMatchObject({ geminiDir, passGeminiDir: true })
+    vi.stubEnv('CLAUDEUI_AGY_GEMINI_DIR', envDir)
     try {
       const envGates: FakeGate[] = []
       const fromEnv = new AntigravitySession(
@@ -1768,7 +1771,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
         }
       )
       await fromEnv.run('x')
-      expect(envGates[0].opts).toMatchObject({ geminiDir: '/from/env', passGeminiDir: true })
+      expect(envGates[0].opts).toMatchObject({ geminiDir: envDir, passGeminiDir: true })
     } finally {
       vi.unstubAllEnvs()
     }
@@ -2019,22 +2022,26 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     )
   }
 
-  it('the gate takes a stricter mode agy reports: acceptEdits, then agy in plan → a write is refused (R1)', async () => {
-    const h = makeSession({ permissionMode: 'acceptEdits' })
-    const { agent } = await startTurn(h)
-    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe(
-      'auto_approve'
-    )
-    update(agent, { sessionUpdate: 'current_mode_update', currentModeId: 'plan' })
-    await settle()
-    expect(h.session.getAutonomyMode()).toBe('plan')
-    expect(h.gates[0].opts.live().mode).toBe('plan')
-    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` })).toEqual({
-      decision: 'deny',
-      reason: PLAN_MODE_DENY_REASON_NO_EXIT_TOOL,
-      source: 'mode-base'
-    })
-  })
+  // agy's edit approval requires an exact POSIX path; agy is unavailable on Windows.
+  it.skipIf(process.platform === 'win32')(
+    'the gate takes a stricter mode agy reports: acceptEdits, then agy in plan → a write is refused (R1)',
+    async () => {
+      const h = makeSession({ permissionMode: 'acceptEdits' })
+      const { agent } = await startTurn(h)
+      expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe(
+        'auto_approve'
+      )
+      update(agent, { sessionUpdate: 'current_mode_update', currentModeId: 'plan' })
+      await settle()
+      expect(h.session.getAutonomyMode()).toBe('plan')
+      expect(h.gates[0].opts.live().mode).toBe('plan')
+      expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` })).toEqual({
+        decision: 'deny',
+        reason: PLAN_MODE_DENY_REASON_NO_EXIT_TOOL,
+        source: 'mode-base'
+      })
+    }
+  )
 
   it('a failed switch while agy reports accept-edits shows Ask, and the gate enforces at least Ask (R1)', async () => {
     const h = makeSession({ permissionMode: 'acceptEdits' })
@@ -2076,22 +2083,30 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     }
   )
 
-  it('during a switch into auto, a root write still asks until auto is active (R4)', async () => {
-    const h = makeSession({ permissionMode: 'default' })
-    const { agent, prompt } = await startTurn(h)
-    reply(agent, prompt, { stopReason: 'end_turn' })
-    await settle()
-    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('force_ask')
-    const switching = h.session.applyConfig({ permissionMode: 'auto' })
-    const setMode = await expectRequest(agent, 'session/set_mode')
-    expect(setMode.params.modeId).toBe('auto')
-    expect(h.gates[0].opts.live()).toMatchObject({ agyMode: 'default', agyAuto: false })
-    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('force_ask')
-    reply(agent, setMode, {})
-    await switching
-    expect(h.gates[0].opts.live()).toMatchObject({ mode: 'auto', agyAuto: true, agyMode: 'auto' })
-    expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('allow')
-  })
+  // This ordinary root write uses the POSIX-only exact-path arm of the agy adapter.
+  it.skipIf(process.platform === 'win32')(
+    'during a switch into auto, a root write still asks until auto is active (R4)',
+    async () => {
+      const h = makeSession({ permissionMode: 'default' })
+      const { agent, prompt } = await startTurn(h)
+      reply(agent, prompt, { stopReason: 'end_turn' })
+      await settle()
+      expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe(
+        'force_ask'
+      )
+      const switching = h.session.applyConfig({ permissionMode: 'auto' })
+      const setMode = await expectRequest(agent, 'session/set_mode')
+      expect(setMode.params.modeId).toBe('auto')
+      expect(h.gates[0].opts.live()).toMatchObject({ agyMode: 'default', agyAuto: false })
+      expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe(
+        'force_ask'
+      )
+      reply(agent, setMode, {})
+      await switching
+      expect(h.gates[0].opts.live()).toMatchObject({ mode: 'auto', agyAuto: true, agyMode: 'auto' })
+      expect(gateAnswer(h.gates[0], 'write_file', { Path: `${WS}/a.txt` }).decision).toBe('allow')
+    }
+  )
 
   it('the gate keeps the requested mode when agy refuses the switch (m5)', async () => {
     const h = makeSession({ permissionMode: 'default' })

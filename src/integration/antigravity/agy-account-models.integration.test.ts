@@ -14,8 +14,8 @@
 // @vitest-environment node
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const holder = vi.hoisted(() => ({
@@ -57,9 +57,9 @@ import { agyModelId, agyModelValue } from '../../core/antigravity/agy-session-co
 import { antigravityAuthProvider } from '../../core/auth/AntigravityAuthProvider'
 import { EFFORT_LEVELS } from '../../shared/model-capabilities'
 
-const REAL_HOME = userInfo().homedir
-const AGY = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY)
+import { launch, skipLiveAgy } from './agy-live-launch'
+
+const SKIP = skipLiveAgy()
 const STEP_MS = 120_000
 
 let base: string
@@ -73,7 +73,7 @@ beforeAll(() => {
   geminiDir = path.join(base, 'gemini')
   mkdirSync(geminiDir, { recursive: true })
   mkdirSync(path.join(base, 'ws'), { recursive: true })
-  holder.launch = { command: AGY, args: [], env: { HOME: REAL_HOME } }
+  holder.launch = launch().launch
   host = new AgyAuxHost({
     locate: () => ({ launch: holder.launch!, version: null }),
     dataDirs: () => agyDataDirs(geminiDir)
@@ -94,7 +94,7 @@ afterAll(async () => {
       interval: 100
     })
   }
-  if (base) rmSync(base, { recursive: true, force: true })
+  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 const modelValues = (groups: { models: { value: string }[] }[]): string[] =>

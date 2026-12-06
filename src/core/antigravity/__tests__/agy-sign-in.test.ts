@@ -74,7 +74,7 @@ function harness(scenario: string, over: Partial<AgySignInDeps> = {}): Harness {
       launch: {
         command: process.execPath,
         args: [FAKE],
-        env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' }
+        env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
       },
       version: '1.5.22'
     }),
@@ -226,13 +226,13 @@ describe('pure helpers', () => {
 
   it('the spawn spec keeps the launch’s env, adds NO_COLOR and drops ANTIGRAVITY_*', () => {
     const spec = agySignInSpawnSpec(
-      { command: '/store/antigravity', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+      { command: '/store/antigravity', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
       ['acp', '--disable-telemetry', '--login'],
       { PATH: '/usr/bin', HOME: '/h', ANTIGRAVITY_APP_DATA_DIR: '/x' }
     )
     expect(spec.command).toBe('/store/antigravity')
     expect(spec.args).toEqual(['acp', '--disable-telemetry', '--login'])
-    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1')
+    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(spec.env.NO_COLOR).toBe('1')
     expect(Object.keys(spec.env).some((k) => k.startsWith('ANTIGRAVITY_'))).toBe(false)
   })
@@ -264,7 +264,7 @@ describe('AgySignIn against a fake agy', () => {
     expect(rec.env).toEqual({
       NO_COLOR: '1',
       ANTIGRAVITY_GEMINI_DIR: null,
-      AGY_CLI_DISABLE_AUTO_UPDATE: '1'
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
     })
     expect(rec.cwd).toBe(realpath(dir))
     await h.flow.cancel(state.flowId)
@@ -366,7 +366,8 @@ describe('AgySignIn against a fake agy', () => {
     await until(() => h.killed[0].exitCode !== null || h.killed[0].signalCode !== null)
   })
 
-  it('no link in time: failed, and agy is ended', async () => {
+  // The real sign-in child's POSIX shutdown keeps its cwd open on Windows, where agy cannot run.
+  it.skipIf(process.platform === 'win32')('no link in time: failed, and agy is ended', async () => {
     const h = harness('no-url', { urlWaitMs: 200 })
     expect(phase(await h.flow.start())).toEqual({
       phase: 'failed',
@@ -499,19 +500,23 @@ describe('AgySignIn against a fake agy', () => {
       await until(() => h.flow.status().phase === 'succeeded')
     })
 
-    it('prepareQuit’s wait is bounded: a finishing agy that never exits does not hold the quit', async () => {
-      const h = harness('hang-after-code', { submitWaitMs: 20 })
-      const { flowId } = await h.flow.start()
-      await h.flow.submit(CODE, flowId)
-      const began = Date.now()
-      await h.flow.prepareQuit(150)
-      expect(Date.now() - began).toBeLessThan(1_500)
-      expect(h.killed).toHaveLength(0)
-      expect(h.flow.status().phase).toBe('verifying')
-      h.killed.length = 0
-      // Test cleanup only: the fake never exits on its own.
-      ;(h.flow as unknown as { run: { child: ChildProcess } }).run.child.kill('SIGKILL')
-    })
+    // This real child deliberately ignores shutdown; agy is not a supported Windows process.
+    it.skipIf(process.platform === 'win32')(
+      'prepareQuit’s wait is bounded: a finishing agy that never exits does not hold the quit',
+      async () => {
+        const h = harness('hang-after-code', { submitWaitMs: 20 })
+        const { flowId } = await h.flow.start()
+        await h.flow.submit(CODE, flowId)
+        const began = Date.now()
+        await h.flow.prepareQuit(150)
+        expect(Date.now() - began).toBeLessThan(1_500)
+        expect(h.killed).toHaveLength(0)
+        expect(h.flow.status().phase).toBe('verifying')
+        h.killed.length = 0
+        // Test cleanup only: the fake never exits on its own.
+        ;(h.flow as unknown as { run: { child: ChildProcess } }).run.child.kill('SIGKILL')
+      }
+    )
 
     it('stop sends EOF to a flow still waiting for its code, and leaves a finishing one', async () => {
       const waiting = harness('ok')

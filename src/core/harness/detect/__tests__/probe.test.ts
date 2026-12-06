@@ -166,7 +166,7 @@ describe('probeVersion isolation', () => {
     expect(env.HOME).not.toBe(parent.HOME)
     expect(path.dirname(env.HOME as string)).toBe(tmp)
     expect(env.USERPROFILE).toBe(env.HOME)
-    expect(env).toMatchObject({ PATH: '/usr/bin', AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+    expect(env).toMatchObject({ PATH: '/usr/bin', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
     for (const secret of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GITHUB_TOKEN', 'NODE_OPTIONS']) {
       expect(env).not.toHaveProperty(secret)
     }

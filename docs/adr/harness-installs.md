@@ -98,13 +98,13 @@ no override.
   metadata names the tarball, which must itself be on `https://registry.npmjs.org/`; only
   `package/bin/opencode[.exe]` is kept); pi and Antigravity from GitHub release assets, whose redirects may go only to
   `release-assets.githubusercontent.com`. Antigravity's asset comes from `google-antigravity/antigravity-cli`,
-  tag `<version>` (no `v`). Both version lists and Antigravity's asset digest come from `api.github.com`. HTTPS only,
+  tag `<version>` (no `v`). Both version lists and **untested** Antigravity asset digests come from `api.github.com`. HTTPS only,
   redirects followed by hand and checked hop by hop, any other host fails the install. Requests use the proxy-aware
   `fetch` of the judge (`services/net-fetch.ts`).
 - **Verification**: a tested version is checked against SHA-256 digests reviewed into this repo (the manifest,
   §5); `install.json`'s `verified` is `reviewed` only when every digest matched (opencode: tarball `integrity` and
-  `binarySha256`; pi: `archiveSha256` and its `SHA256SUMS` entry; Antigravity: the archive SHA-256 must match both
-  the reviewed `archiveSha256` and the named release asset's `digest` from the GitHub API). For an untested version
+  `binarySha256`; pi: `archiveSha256` and its `SHA256SUMS` entry; Antigravity: the archive SHA-256 must match
+  the reviewed `archiveSha256`, with no API request). For an untested version
   the publisher hash (npm `integrity`, pi `SHA256SUMS`, Antigravity's API asset digest) checks for corruption, not a
   compromised release. For Antigravity on macOS the signature check below also applies. An untested install is
   recorded `publisher` and labelled untested. A version outside [floor, ceiling) is refused before any download.
@@ -148,7 +148,7 @@ coordinates per platform and the reviewed digests. It is the source of truth for
   System selection (even with a kept ClaudeUI version) and Claude Code never count; an empty store is not an
   update (a first install is not). Bundled Claude Code moves only with ClaudeUI releases; System installs update
   themselves.
-- **Managed Antigravity** runs with `AGY_CLI_DISABLE_AUTO_UPDATE=1` at every spawn (`withLaunch`), so only the
+- **Managed Antigravity** runs with `AGY_CLI_DISABLE_AUTO_UPDATE=true` at every spawn (`withLaunch`), so only the
   installer updates that copy. A System install keeps its own update policy.
 - **Checks** run after the boot detection and every six hours; Latest asks upstream, Tested needs no network.
   `harness:check-updates` accepts an answer at most a minute old; a failed answer keeps the last good one. The

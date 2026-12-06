@@ -51,7 +51,7 @@ describe('locateAgy', () => {
       const dir = fakeHarnessInstall(store, 'antigravity', TESTED)
       const bin = path.join(dir, 'antigravity')
       expect(locateAgy()).toEqual({
-        launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+        launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
         version: TESTED
       })
       expect(agyBinaryAvailable()).toBe(true)

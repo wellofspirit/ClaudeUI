@@ -31,7 +31,7 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
 
 - Give every ACP probe, including a mere list, an explicit isolated `--gemini-dir`. Never use
   the real `~/.gemini`. agy alone uses the existing sign-in; never login, logout, `authenticate`
-  or read credentials. Set `AGY_CLI_DISABLE_AUTO_UPDATE=1`. Keep paid turns few and use
+  or read credentials. Set `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Keep paid turns few and use
   `gemini-4-hydrogen` with effort `low`.
 - On **every bump**, re-probe `PreToolUse`: nonzero exit, garbage, truncated JSON, unknown decision,
   timeout, missing binary, lone-surrogate output, `{}`, empty stdout and a well-formed deny control.
@@ -62,7 +62,9 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   `bun run update-antigravity` reinstalls it after a bump. The suite does not select that
   copy automatically: set `CLAUDEUI_ANTIGRAVITY_CLI` to the executable just installed.
 - `AGY_INTEGRATION_TESTS=1 bun run test:integration src/integration/antigravity`. Check that
-  actual model calls ran; a skipped suite has not passed. Report skips and untested platforms.
+  actual model calls ran; a skipped suite has not passed. Keep other agy runs closed: the suite
+  attempts one isolated `session/new` (no prompt) and runs files serially. This may reduce the
+  risk of upstream #1959; it does not confirm a refresh. Report skips and untested platforms.
 - Real-app verifier with isolated agy data: a tool approval and denial, steer/cancel, child,
   MCP and hosted tools, reopen with usage, and delete a disposable conversation. Exercise both
   dispatch directions, including target hand-back and continuation. Record evidence and gaps.

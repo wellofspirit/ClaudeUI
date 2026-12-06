@@ -502,17 +502,24 @@ describe('deleteAntigravitySession: reconciliation against the files (m1–m3)',
     expect(noPrivateHome()).toBe(true)
   })
 
-  it.skipIf(process.getuid?.() === 0)(
-    'm3: an unreadable `conversations/` counts as present, never absent → false',
-    async () => {
-      agy.respond((mode) => (mode === 'dry-run' ? { stdout: DRY_RUN_ROOT_WITH_CHILD } : undefined))
-      fs.chmodSync(dirs.conversationsDir, 0o000)
+  it('m3: an unreadable `conversations/` counts as present, never absent → false', async () => {
+    agy.respond((mode) => (mode === 'dry-run' ? { stdout: DRY_RUN_ROOT_WITH_CHILD } : undefined))
+    // POSIX mode 000 cannot simulate an ACL refusal on Windows (or as root).
+    const lstat = fs.promises.lstat.bind(fs.promises)
+    const stat = vi.spyOn(fs.promises, 'lstat').mockImplementation((p, opts) => {
+      if (p === dbFile(ROOT))
+        return Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' }))
+      return lstat(p, opts)
+    })
+    try {
       await expect(deleteAntigravitySession(ROOT, deps)).resolves.toBe(false)
-      fs.chmodSync(dirs.conversationsDir, 0o755)
+      expect(stat).toHaveBeenCalledWith(dbFile(ROOT))
       expect(agy.calls.map((c) => c.mode)).toEqual(['dry-run'])
       expect(has(brain(ROOT))).toBe(true)
+    } finally {
+      stat.mockRestore()
     }
-  )
+  })
 
   it('m2: a non-zero exit with the database gone is accepted; unnamed subagents keep their brains', async () => {
     agy.respond((mode) => {

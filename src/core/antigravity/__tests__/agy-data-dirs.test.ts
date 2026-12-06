@@ -22,14 +22,16 @@ afterEach(() => vi.unstubAllEnvs())
 
 describe('agyDataDirs', () => {
   it('under the override: the folder ClaudeUI chose, with --gemini-dir', () => {
-    const dirs = agyDataDirs('/x/gem')
+    const geminiDir = path.resolve('/x/gem')
+    const appDir = path.join(geminiDir, 'antigravity-cli')
+    const dirs = agyDataDirs(geminiDir)
     expect(dirs).toEqual({
-      geminiDir: '/x/gem',
+      geminiDir,
       passGeminiDir: true,
-      appDir: '/x/gem/antigravity-cli',
-      brainDir: '/x/gem/antigravity-cli/brain',
-      conversationsDir: '/x/gem/antigravity-cli/conversations',
-      geminiDirArgs: ['--gemini-dir', '/x/gem']
+      appDir,
+      brainDir: path.join(appDir, 'brain'),
+      conversationsDir: path.join(appDir, 'conversations'),
+      geminiDirArgs: ['--gemini-dir', geminiDir]
     })
   })
 
@@ -43,8 +45,9 @@ describe('agyDataDirs', () => {
 
   it('reads CLAUDEUI_AGY_GEMINI_DIR by default', () => {
     expect(AGY_GEMINI_DIR_ENV).toBe('CLAUDEUI_AGY_GEMINI_DIR')
-    vi.stubEnv(AGY_GEMINI_DIR_ENV, '/from/env')
-    expect(agyDataDirs().geminiDir).toBe('/from/env')
+    const dir = path.resolve('/from/env')
+    vi.stubEnv(AGY_GEMINI_DIR_ENV, dir)
+    expect(agyDataDirs().geminiDir).toBe(dir)
     expect(agyDataDirs().passGeminiDir).toBe(true)
   })
 
@@ -88,7 +91,7 @@ describe('the ANTIGRAVITY_* rule (m4)', () => {
       ANTIGRAVITY_CONVERSATION_ID: undefined
     })
     const composed = acpSpawnSpec(
-      { command: '/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+      { command: '/agy', args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
       { args: ['acp'], env },
       inherited
     ).env
@@ -97,7 +100,7 @@ describe('the ANTIGRAVITY_* rule (m4)', () => {
       PATH: '/bin',
       NOT_ANTIGRAVITY_X: 'kept',
       [AGY_HOOK_ENV.hook]: '/hook.cjs',
-      AGY_CLI_DISABLE_AUTO_UPDATE: '1'
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
     })
   })
 

@@ -19,8 +19,8 @@
  *             `<version>` (no `v`): the host's `agy_cli_<os>_<arch>.tar.gz`.
  *             There is no SHA256SUMS: the publisher's hash is the asset's
  *             `digest` in the release's API record (`api.github.com`).
- *             Tested: the reviewed `archiveSha256` and that digest must match.
- *             Otherwise the digest only (`publisher`), and on macOS the
+ *             Tested: the reviewed `archiveSha256` only (no API request).
+ *             Otherwise the API digest (`publisher`), and on macOS the
  *             extracted executable must also carry a valid Developer ID
  *             signature from Google's team (`ANTIGRAVITY_TEAM_ID`,
  *             `macos-codesign.ts`) before it runs. The archive holds one
@@ -378,6 +378,24 @@ async function acquireAntigravity(ctx: AcquireContext): Promise<Acquired> {
     throw new VerifyError(`the Antigravity manifest has no reviewed digest for ${key}`)
   }
 
+  // The reviewed pin needs no API quota. Only an unreviewed version asks GitHub for its hash.
+  const digest = ctx.tested ? reviewed : await publishedAgyDigest(ctx, name)
+  const archive = await download(
+    ctx,
+    `https://github.com/${ANTIGRAVITY_REPO}/releases/download/${ctx.version}/${name}`,
+    name,
+    GITHUB_RELEASES
+  )
+  ctx.phase('verifying')
+  if (archive.sha256 !== digest) {
+    const expected = ctx.tested ? `the reviewed ${digest}` : `GitHub's release digest (${digest})`
+    throw new VerifyError(`${name} SHA-256 ${archive.sha256} does not match ${expected}`)
+  }
+
+  return installAgyArchive(ctx, name, archive.file)
+}
+
+async function publishedAgyDigest(ctx: AcquireContext, name: string): Promise<string> {
   let release: unknown
   try {
     release = await fetchJson(
@@ -407,25 +425,15 @@ async function acquireAntigravity(ctx: AcquireContext): Promise<Acquired> {
     throw new VerifyError(`GitHub lists no SHA-256 digest for Antigravity ${ctx.version}'s ${name}`)
   }
 
-  const archive = await download(
-    ctx,
-    `https://github.com/${ANTIGRAVITY_REPO}/releases/download/${ctx.version}/${name}`,
-    name,
-    GITHUB_RELEASES
-  )
-  ctx.phase('verifying')
-  if (archive.sha256 !== published) {
-    throw new VerifyError(
-      `${name} SHA-256 ${archive.sha256} does not match GitHub's release digest (${published})`
-    )
-  }
-  if (ctx.tested && archive.sha256 !== reviewed) {
-    throw new VerifyError(
-      `${name} SHA-256 ${archive.sha256} does not match the reviewed ${String(reviewed)}`
-    )
-  }
+  return published
+}
 
-  const files = await extract(ctx, archive.file, 'tar.gz')
+async function installAgyArchive(
+  ctx: AcquireContext,
+  name: string,
+  file: string
+): Promise<Acquired> {
+  const files = await extract(ctx, file, 'tar.gz')
   const bin = files.find((f) => f.entryPath === ANTIGRAVITY_EXECUTABLE && f.dest !== null)
   if (!bin || bin.dest === null || !fs.statSync(bin.dest).isFile()) {
     throw new VerifyError(`${name} has no ${ANTIGRAVITY_EXECUTABLE}`)

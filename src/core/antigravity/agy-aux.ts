@@ -16,7 +16,7 @@
  *  - It never sends `session/close` (S6 ruling: a close writes a hidden inbox notice into a
  *    conversation with subagents, cap 132, and drops the trailing updates): EOF, or SIGKILL.
  *  - Spawn (§7's table): `AcpConnection.spawn` (so `withLaunch` keeps a managed copy's
- *    `AGY_CLI_DISABLE_AUTO_UPDATE=1`), `detached` (a kill reaches all agy started), the
+ *    `AGY_CLI_DISABLE_AUTO_UPDATE=true`), `detached` (a kill reaches all agy started), the
  *    `--gemini-dir` arguments, `ANTIGRAVITY_*` unset (m4), cwd `PERSISTED_SESSIONS_DIR` (no TCC
  *    prompt; no workspace `.agents/`, M5). No agy: the job fails with the harness message and
  *    nothing is spawned.

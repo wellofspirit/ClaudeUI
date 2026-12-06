@@ -358,7 +358,11 @@ export class AcpConnection {
    * Connect over `streams`. `child` is the process behind them, when there is one: its exit
    * code joins the close facts and dispose() can tree-kill it. Prefer {@link AcpConnection.spawn}.
    */
-  constructor(streams: AcpStreams, child: ChildProcess | null = null) {
+  constructor(
+    streams: AcpStreams,
+    child: ChildProcess | null = null,
+    private readonly platform: NodeJS.Platform = process.platform
+  ) {
     this.writable = streams.writable
     this.child = child
     this.childExited = child === null
@@ -595,7 +599,7 @@ export class AcpConnection {
    */
   private async readTree(): Promise<readonly ProcRow[] | null> {
     const child = this.child
-    if (!child || child.pid === undefined || this.childExited || process.platform === 'win32') {
+    if (!child || child.pid === undefined || this.childExited || this.platform === 'win32') {
       return null
     }
     const pid = child.pid
@@ -620,7 +624,7 @@ export class AcpConnection {
   private async killNow(): Promise<void> {
     const child = this.child
     if (!child || child.pid === undefined || this.childExited) return
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       killProcessTree(child)
       return
     }

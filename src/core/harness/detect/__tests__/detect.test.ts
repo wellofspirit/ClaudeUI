@@ -161,7 +161,7 @@ describe('Antigravity', () => {
     })
     const [, args, options] = vi.mocked(deps.probeRun!).mock.calls[0]
     expect(args).toEqual(['--version'])
-    expect(options.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: '1' })
+    expect(options.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
     expect(options.env?.HOME?.startsWith(tmp)).toBe(true)
   })
 

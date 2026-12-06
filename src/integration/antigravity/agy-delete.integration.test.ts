@@ -29,7 +29,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const events = vi.hoisted(() => [] as Array<{ channel: string; payload: any }>)
@@ -47,14 +47,8 @@ vi.mock('../../core/services/db', async (original) => ({
 }))
 // The list asks "is agy installed?" of the harness resolver; here agy is the binary under test.
 vi.mock('../../core/antigravity/agy-locate', async () => {
-  const { userInfo: who } = await import('node:os')
-  const { join } = await import('node:path')
-  const home = who().homedir
-  const command = process.env.CLAUDEUI_ANTIGRAVITY_CLI || join(home, '.local', 'bin', 'agy')
-  return {
-    agyBinaryAvailable: () => true,
-    locateAgy: () => ({ launch: { command, args: [], env: { HOME: home } }, version: null })
-  }
+  const { launch } = await import('./agy-live-launch')
+  return { agyBinaryAvailable: () => true, locateAgy: launch }
 })
 
 import { AntigravitySession } from '../../core/antigravity/AntigravitySession'
@@ -68,9 +62,9 @@ import {
 } from '../../core/services/antigravity-session-list'
 import { deleteAntigravitySession } from '../../core/services/antigravity-session-delete'
 
-const REAL_HOME = userInfo().homedir
-const AGY_BIN = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY_BIN)
+import { launch as signedInLaunch, skipLiveAgy } from './agy-live-launch'
+
+const SKIP = skipLiveAgy()
 const MODEL = 'google/gemini-4-hydrogen'
 const TURN_MS = 240_000
 const WORD = 'persimmon'
@@ -81,12 +75,6 @@ let geminiDir: string
 let dirs: AgyDataDirs
 let host: AgyAuxHost | null = null
 const sessions: AntigravitySession[] = []
-
-/** The ACP processes (live and auxiliary) sign in from the keyring: the real HOME. */
-const signedInLaunch = () => ({
-  launch: { command: AGY_BIN, args: [], env: { HOME: REAL_HOME } },
-  version: null
-})
 
 beforeAll(() => {
   if (SKIP) return
@@ -111,7 +99,7 @@ afterAll(async () => {
   host?.stop()
   __resetAgySessionListForTests()
   await new Promise((resolve) => setTimeout(resolve, 500))
-  if (base) rmSync(base, { recursive: true, force: true })
+  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 const since = (start: number, channel: string) =>
@@ -160,7 +148,7 @@ async function until(check: () => boolean, ms: number): Promise<void> {
 const deleteDeps = (homes: string) => ({
   dataDirs: () => dirs,
   // `clean` gets no HOME from its launch: the delete's private one is the only HOME it sees.
-  locate: () => ({ launch: { command: AGY_BIN, args: [] }, version: null }),
+  locate: () => ({ launch: { command: signedInLaunch().launch.command, args: [] }, version: null }),
   homeBase: homes
 })
 

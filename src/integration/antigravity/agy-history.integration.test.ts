@@ -15,8 +15,8 @@
 // @vitest-environment node
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const events = vi.hoisted(() => [] as Array<{ channel: string; payload: any }>)
@@ -29,14 +29,8 @@ vi.mock('../../core/services/sync-host', async (original) => ({
 }))
 // The list asks "is agy installed?" of the harness resolver; here agy is the binary under test.
 vi.mock('../../core/antigravity/agy-locate', async () => {
-  const { userInfo: who } = await import('node:os')
-  const { join } = await import('node:path')
-  const home = who().homedir
-  const command = process.env.CLAUDEUI_ANTIGRAVITY_CLI || join(home, '.local', 'bin', 'agy')
-  return {
-    agyBinaryAvailable: () => true,
-    locateAgy: () => ({ launch: { command, args: [], env: { HOME: home } }, version: null })
-  }
+  const { launch } = await import('./agy-live-launch')
+  return { agyBinaryAvailable: () => true, locateAgy: launch }
 })
 
 import { AntigravitySession } from '../../core/antigravity/AntigravitySession'
@@ -50,9 +44,9 @@ import {
   refreshAgySessionList
 } from '../../core/services/antigravity-session-list'
 
-const REAL_HOME = userInfo().homedir
-const AGY_BIN = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY_BIN)
+import { launch, skipLiveAgy } from './agy-live-launch'
+
+const SKIP = skipLiveAgy()
 const MODEL = 'google/gemini-4-hydrogen'
 const TURN_MS = 240_000
 const WORD = 'kumquat'
@@ -71,10 +65,7 @@ beforeAll(() => {
   mkdirSync(ws, { recursive: true })
   mkdirSync(geminiDir, { recursive: true })
   host = new AgyAuxHost({
-    locate: () => ({
-      launch: { command: AGY_BIN, args: [], env: { HOME: REAL_HOME } },
-      version: null
-    }),
+    locate: launch,
     dataDirs: () => agyDataDirs(geminiDir),
     // The neutral cwd: ClaudeUI's own folder in production; a temp one here.
     cwd: path.join(base, 'neutral')
@@ -90,7 +81,7 @@ afterAll(async () => {
   __resetAgySessionListForTests()
   // Let the reader's EOF exit land before its data folder goes.
   await new Promise((resolve) => setTimeout(resolve, 500))
-  if (base) rmSync(base, { recursive: true, force: true })
+  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 const since = (start: number, channel: string) =>
@@ -140,10 +131,7 @@ describe.skipIf(SKIP)('Antigravity session list and cold load — real agy', () 
         { model: MODEL, effort: 'low', permissionMode: 'default' },
         {
           geminiDir,
-          locate: () => ({
-            launch: { command: AGY_BIN, args: [], env: { HOME: REAL_HOME } },
-            version: null
-          })
+          locate: launch
         }
       )
       sessions.push(session)

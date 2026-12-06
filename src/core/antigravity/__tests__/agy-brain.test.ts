@@ -38,7 +38,7 @@ const sentinelIntact = (): boolean =>
   fs.readFileSync(path.join(sentinel, 'sub', 'deep.txt'), 'utf8') === 'precious too'
 
 beforeEach(() => {
-  base = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'agy-brain-')))
+  base = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(), 'agy-brain-')))
   gemini = path.join(base, 'gemini')
   dirs = agyDataDirs(gemini)
   fs.mkdirSync(dirs.brainDir, { recursive: true })
@@ -66,16 +66,20 @@ describe('readAgyChildInvokeId', () => {
       })
     )
   const read = () => readAgyChildInvokeId(dirs, ID, OTHER)
-  it('reads the first inbox file, not read.json; allows the gemini-dir symlink', async () => {
-    expect(await read()).toBeNull()
-    write(path.join(inbox(), 'read.json'), '{}')
-    seedMessage()
-    const link = path.join(base, 'gemini-link')
-    fs.symlinkSync(gemini, link)
-    expect(await readAgyChildInvokeId(agyDataDirs(link), ID, OTHER)).toBe('call_2')
-    expect(await readAgyChildInvokeId(dirs, OTHER, ID)).toBeNull()
-    expect(await readAgyChildInvokeId(dirs, ID, '../outside')).toBeNull()
-  })
+  // Child attribution requires O_NOFOLLOW; the agy-only reader deliberately refuses without it.
+  it.skipIf(!fs.constants.O_NOFOLLOW)(
+    'reads the first inbox file, not read.json; allows the gemini-dir symlink',
+    async () => {
+      expect(await read()).toBeNull()
+      write(path.join(inbox(), 'read.json'), '{}')
+      seedMessage()
+      const link = path.join(base, 'gemini-link')
+      fs.symlinkSync(gemini, link)
+      expect(await readAgyChildInvokeId(agyDataDirs(link), ID, OTHER)).toBe('call_2')
+      expect(await readAgyChildInvokeId(dirs, OTHER, ID)).toBeNull()
+      expect(await readAgyChildInvokeId(dirs, ID, '../outside')).toBeNull()
+    }
+  )
   it.each(['app', 'brain', 'child', 'generated', 'messages', 'file'])(
     'refuses a link at %s even with a valid message behind it',
     async (component) => {
@@ -325,7 +329,8 @@ describe('removeAgyBrainDir', () => {
     expect(fs.existsSync(path.join(brain(ID), 'scratch', 'notes.md'))).toBe(true)
   })
 
-  it.skipIf(process.getuid?.() === 0)(
+  // POSIX mode 000 blocks traversal; Windows ACLs (and POSIX root) don't enforce this fixture.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'N3: the pre-walk changes nothing: an unreadable directory refuses and keeps its mode',
     async () => {
       const locked = path.join(brain(ID), 'scratch', 'locked')

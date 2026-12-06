@@ -226,19 +226,40 @@ describe('the tool table', () => {
     expect(missing.verdicts.map((v) => v.source)).toContain('agy-exact-field')
   })
 
-  it('maps a run_command Cwd inside the workspace onto the ladder, and records its facts', () => {
+  it('does not trust a Windows Cwd as an exact agy path', () => {
+    const cwd = String.raw`C:\workspace`
     const evaluation = evaluateAgyCall(
       {
         name: 'run_command',
-        args: { CommandLine: 'ls', Cwd: path.join(tree.ws, 'src') },
+        args: { CommandLine: 'ls', Cwd: path.win32.join(cwd, 'src') },
         conversationId: ROOT,
         rootConversationId: ROOT
       },
-      gateCtx(tree)
+      gateCtx(tree, { cwd, platform: 'win32' })
     )
-    expect(evaluation.calls).toEqual([{ tool: 'bash', input: { command: 'ls' } }])
-    expect(evaluation.facts.map((f) => f.tool)).toEqual(['ls'])
+    expect(evaluation.facts).toEqual([])
+    expect(evaluation.verdicts).toContainEqual(
+      expect.objectContaining({ source: 'agy-cwd', decision: 'ask' })
+    )
   })
+
+  // This supported-host arm requires an exact POSIX Cwd backed by the real workspace tree.
+  it.skipIf(process.platform === 'win32')(
+    'maps a run_command Cwd inside the workspace onto the ladder, and records its facts',
+    () => {
+      const evaluation = evaluateAgyCall(
+        {
+          name: 'run_command',
+          args: { CommandLine: 'ls', Cwd: path.join(tree.ws, 'src') },
+          conversationId: ROOT,
+          rootConversationId: ROOT
+        },
+        gateCtx(tree)
+      )
+      expect(evaluation.calls).toEqual([{ tool: 'bash', input: { command: 'ls' } }])
+      expect(evaluation.facts.map((f) => f.tool)).toEqual(['ls'])
+    }
+  )
 })
 
 describe('the gate mode', () => {

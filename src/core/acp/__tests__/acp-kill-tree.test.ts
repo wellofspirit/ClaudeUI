@@ -11,7 +11,7 @@
  * for the real exit while `closed` does not; and the after-exit kill never signals a reused pid.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { AcpConnection } from '../AcpConnection'
@@ -33,6 +33,14 @@ import {
 } from '../kill-tree'
 
 const POSIX = process.platform !== 'win32'
+
+// Creation precedes the write: wait for the complete PID array, not just the directory entry.
+function readPids(file: string): Promise<number[]> {
+  return vi.waitFor(() => JSON.parse(readFileSync(file, 'utf8')) as number[], {
+    timeout: 10_000,
+    interval: 50
+  })
+}
 
 function alive(pid: number): boolean {
   try {
@@ -170,11 +178,7 @@ setInterval(() => {}, 1000)
       { command: process.execPath, args: [] },
       { args: [agent, pidFile], cwd: dir, detached: true }
     )
-    const deadline = Date.now() + 10_000
-    while (!existsSync(pidFile) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as number[]
+    const pids = await readPids(pidFile)
     expect(pids.every(alive)).toBe(true)
     await conn.killTree()
     const gone = Date.now() + 3000
@@ -362,20 +366,17 @@ describe.runIf(POSIX)('the one end sequence — real processes (S6.0 fix round)'
 
   async function startAgent(
     name: string,
-    source: string
+    source: string,
+    command = process.execPath
   ): Promise<{ conn: AcpConnection; pids: number[] }> {
     const pidFile = path.join(dir, `${name}.json`)
-    const agent = path.join(dir, `${name}.cjs`)
+    const agent = path.join(dir, `${name}.${command === process.execPath ? 'cjs' : 'sh'}`)
     writeFileSync(agent, source)
     const conn = await AcpConnection.spawn(
-      { command: process.execPath, args: [] },
+      { command, args: [] },
       { args: [agent, pidFile], cwd: dir, detached: true }
     )
-    const deadline = Date.now() + 10_000
-    while (!existsSync(pidFile) && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as number[]
+    const pids = await readPids(pidFile)
     started.push(...pids)
     return { conn, pids }
   }
@@ -450,18 +451,16 @@ setInterval(() => {}, 1000)
   it('`closed` can settle before the process has exited; `exited` waits for the real exit', async () => {
     const { conn, pids } = await startAgent(
       'mute',
-      `const fs = require('fs')
-process.on('SIGTERM', () => {})
-fs.writeFileSync(process.argv[2], JSON.stringify([process.pid]))
-// Its output closes, the process lives on.
-fs.closeSync(1)
-fs.closeSync(2)
-process.stdin.resume()
-setInterval(() => {}, 1000)
-`
+      // Let the parent arm its observer first. Redirect using the shell, not closeSync on
+      // descriptors Node/libuv owns (the CI fixture itself exited with SIGABRT).
+      `printf '[%s]' "$$" > "$1"
+IFS= read -r frame || exit 1
+exec sleep 300 >/dev/null 2>&1`,
+      '/bin/sh'
     )
     let exitSeen = false
     void conn.exited.then(() => (exitSeen = true))
+    await conn.notify('test/close-output', {})
     const info = await conn.closed
     expect(info).toMatchObject({ exitCode: null, signal: null, disposed: false })
     expect(exitSeen).toBe(false)

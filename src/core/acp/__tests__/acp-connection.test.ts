@@ -44,7 +44,8 @@ import { FakeAgent, FakeChild, connect, tick } from './fake-agent'
 const open: Array<{ agent: FakeAgent; conn: AcpConnection }> = []
 
 function setup(child?: FakeChild, writable?: Writable): { agent: FakeAgent; conn: AcpConnection } {
-  const pair = connect(child, writable)
+  // This fake models POSIX stop/read/kill/reap, regardless of the test host.
+  const pair = connect(child, writable, 'linux')
   open.push(pair)
   return pair
 }
@@ -541,6 +542,21 @@ describe('AcpConnection — close', () => {
 })
 
 describe('AcpConnection — dispose', () => {
+  it('on Windows kills the tree after EOF and grace, with no POSIX reads or reap', async () => {
+    const child = new FakeChild()
+    const { agent, conn } = connect(child, undefined, 'win32')
+    killProcessTree.mockImplementation(() => {
+      expect(agent.stdinEnded).toBe(true)
+      child.exit(1)
+      agent.end()
+    })
+    await conn.dispose(0)
+    expect(await conn.exited).toEqual({ exitCode: 1, signal: null })
+    expect(killProcessTree).toHaveBeenCalledExactlyOnceWith(child)
+    expect(tree.readProcessTable).not.toHaveBeenCalled()
+    expect(tree.killVerified).not.toHaveBeenCalled()
+  })
+
   it('ends stdin, rejects pending at once, and is idempotent', async () => {
     const child = new FakeChild()
     const { agent, conn } = setup(child)
@@ -694,14 +710,14 @@ describe('AcpConnection — the real exit (M1) and the response frame', () => {
 describe('acpSpawnSpec', () => {
   it('lays the site env over the base, the launch env over both, and removes undefined keys', () => {
     const spec = acpSpawnSpec(
-      { command: '/agy', args: ['--x'], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
+      { command: '/agy', args: ['--x'], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
       { args: ['acp'], env: { SITE: 's', DROP_ME: undefined } },
       { PATH: '/bin', DROP_ME: 'inherited', KEEP: 'k' }
     )
     expect(spec).toEqual({
       command: '/agy',
       args: ['--x', 'acp'],
-      env: { PATH: '/bin', KEEP: 'k', SITE: 's', AGY_CLI_DISABLE_AUTO_UPDATE: '1' }
+      env: { PATH: '/bin', KEEP: 'k', SITE: 's', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
     })
     expect('DROP_ME' in spec.env).toBe(false)
   })

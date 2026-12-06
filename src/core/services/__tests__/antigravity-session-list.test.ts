@@ -1157,7 +1157,7 @@ describe('loadAntigravitySessionHistory: reuse and live holders', () => {
 const MANAGED: HarnessLaunch = {
   command: '/store/antigravity',
   args: [],
-  env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' }
+  env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 }
 const INIT = {
   protocolVersion: 1,
@@ -1223,7 +1223,8 @@ function realHost(answer: (frame: Record<string, any>, agent: FakeAgent) => void
     connect: async (): Promise<AcpConnection> => {
       const child = new FakeChild()
       child.pid = pid++
-      const { agent, conn } = connectFake(child)
+      // This reader fake drives POSIX kill/reap; list and cache tests run on every host.
+      const { agent, conn } = connectFake(child, undefined, 'linux')
       agent.stdin.on('end', () => {
         agent.end()
         child.exit(0, null)

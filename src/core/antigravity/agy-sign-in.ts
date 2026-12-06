@@ -17,7 +17,7 @@
  * The flow, one at a time:
  *  - `start()`: spawn (argv, no shell, three pipes, its own process group, a neutral cwd, the
  *    environment without `ANTIGRAVITY_*`, `withLaunch` so a managed copy keeps
- *    `AGY_CLI_DISABLE_AUTO_UPDATE=1`, `--gemini-dir` under ClaudeUI's override). The argv is
+ *    `AGY_CLI_DISABLE_AUTO_UPDATE=true`, `--gemini-dir` under ClaudeUI's override). The argv is
  *    `acp --disable-telemetry [--gemini-dir d]` plus the args agy advertises for its
  *    `terminal`-type method (`terminal-login`, `["--login"]`) when they are known and safe, else
  *    `--login`. The URL is accepted only as `https://accounts.google.com/…`; anything else ends the
@@ -230,7 +230,7 @@ export function failureReason(
 
 /**
  * The spawn of `agy acp … <login args>`: `withLaunch` (a managed copy's
- * `AGY_CLI_DISABLE_AUTO_UPDATE=1` rides along), `NO_COLOR=1`, and no `ANTIGRAVITY_*` key, laid
+ * `AGY_CLI_DISABLE_AUTO_UPDATE=true` rides along), `NO_COLOR=1`, and no `ANTIGRAVITY_*` key, laid
  * last so a launch cannot re-add one.
  */
 export function agySignInSpawnSpec(

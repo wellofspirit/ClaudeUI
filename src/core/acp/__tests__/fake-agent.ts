@@ -92,12 +92,14 @@ export class FakeChild extends EventEmitter {
 /** `writable` replaces the agent's stdin (e.g. one that fails every write). */
 export function connect(
   child?: FakeChild,
-  writable?: Writable
+  writable?: Writable,
+  platform?: NodeJS.Platform
 ): { agent: FakeAgent; conn: AcpConnection } {
   const agent = new FakeAgent()
   const conn = new AcpConnection(
     { readable: agent.stdout, writable: writable ?? agent.stdin, stderr: agent.stderr },
-    child?.asChildProcess() ?? null
+    child?.asChildProcess() ?? null,
+    platform
   )
   return { agent, conn }
 }

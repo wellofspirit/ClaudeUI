@@ -144,7 +144,7 @@ const NEW_ID = '2bcc376d-0000-4000-8000-0000000000ee'
 const MANAGED: HarnessLaunch = {
   command: '/store/antigravity',
   args: [],
-  env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' }
+  env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 }
 
 const INIT = {
@@ -204,7 +204,8 @@ function spawnFake(
 ): FakeAgy {
   const child = new FakeChild()
   child.pid = nextPid++
-  const { agent, conn } = connectFake(child)
+  // The fake process table and exits above model agy's POSIX lifecycle, even on Windows CI.
+  const { agent, conn } = connectFake(child, undefined, 'linux')
   const p: FakeAgy = { agent, conn, child, launch, opts, exitOnEof, diesOnKill, gone: false }
   agent.stdin.on('end', () => {
     if (p.exitOnEof) die(p, 0, null)
@@ -581,7 +582,7 @@ describe('AgyAuxHost — the spawn (§1.4, §7)', () => {
     const spec = acpSpawnSpec(launch, opts, process.env)
     expect(spec.command).toBe('/store/antigravity')
     expect(spec.args).toEqual(['acp', '--disable-telemetry', '--gemini-dir', tree.gem])
-    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1')
+    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     for (const key of Object.values(AGY_HOOK_ENV)) expect(spec.env[key]).toBeTruthy()
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
     // The owner's ruling (m9 re-ruled): the aux spawn installs ClaudeUI's entry as a live one does.
@@ -1213,7 +1214,7 @@ describe('Evict (M4) and the claim before resume (M1)', () => {
     expect(env.ANTIGRAVITY_GEMINI_DIR).toBeUndefined()
     const spec = acpSpawnSpec(p.launch, p.opts, process.env)
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
-    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('1')
+    expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(spec.env[AGY_HOOK_ENV.hook]).toBe('/hook.cjs')
   })
 })

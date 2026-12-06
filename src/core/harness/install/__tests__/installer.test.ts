@@ -657,7 +657,7 @@ describe('releaseAssetDigest', () => {
 })
 
 describe.skipIf(!AGY_KEY)('Antigravity', () => {
-  it('installs the tested version as reviewed: GitHub digest and reviewed digest both match', async () => {
+  it('installs the tested version directly from the release, against the reviewed digest only', async () => {
     const fx = agyFixture(AGY_TESTED)
     const probe = okProbe(AGY_TESTED)
     const result = await installerFor(fx, AGY_TESTED, { probe: probe.probe }).installHarness(
@@ -673,18 +673,15 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
     const bin = path.join(store, 'antigravity', AGY_TESTED, 'antigravity')
     // Flat, and executable although the archive said 0644.
     expect(fs.statSync(bin).mode & 0o777).toBe(0o755)
-    // `--version` ran on the staged copy, after both digests matched.
+    // `--version` ran on the staged copy, after the reviewed digest matched.
     expect(probe.calls).toHaveLength(1)
     expect(path.basename(probe.calls[0].command)).toBe('antigravity')
     expect(probe.calls[0].args).toEqual([])
-    // The release record first (GitHub's API wants a User-Agent), then the asset.
-    expect(fx.f.calls.slice(0, 2)).toEqual([
-      agyRecord(AGY_TESTED),
-      agyDownload(AGY_TESTED, AGY_ASSET)
+    expect(fx.f.calls).toEqual([
+      agyDownload(AGY_TESTED, AGY_ASSET),
+      expect.stringMatching(/^https:\/\/release-assets\.githubusercontent\.com\//)
     ])
-    const headers = new Headers(fx.record()[0].headers)
-    expect(headers.get('user-agent')).toBe('ClaudeUI')
-    expect(headers.get('accept')).toBe('application/vnd.github+json')
+    expect(fx.record()).toEqual([])
     expect(readInstallRecord('antigravity', AGY_TESTED)?.verified).toBe('reviewed')
   })
 
@@ -717,6 +714,7 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
       signal: expect.any(AbortSignal)
     })
     expect(order).toEqual(['codesign', 'probe'])
+    expect(fx.f.calls[0]).toBe(agyRecord(version))
   })
 
   it('never runs the signature check for the reviewed pin', async () => {
@@ -786,15 +784,16 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
   )
 
   it("fails when the archive does not match GitHub's digest", async () => {
-    const fx = agyFixture(AGY_TESTED, { published: 'd'.repeat(64) })
-    const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
+    const version = untested(AGY_TESTED)
+    const fx = agyFixture(version, { published: 'd'.repeat(64) })
+    const result = await installerFor(fx, version).installHarness('antigravity', version)
     expect(result.status === 'failed' && result.reason).toMatch(
       /does not match GitHub's release digest \(d{64}\)/
     )
     expect(storeState()).toEqual({ versions: [], staging: [], trash: [] })
   })
 
-  it("fails when the reviewed digest does not match, though GitHub's does", async () => {
+  it('fails when the archive does not match the reviewed pin', async () => {
     const fx = agyFixture(AGY_TESTED, { reviewed: 'c'.repeat(64) })
     const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
     expect(result.status === 'failed' && result.reason).toMatch(/does not match the reviewed c{64}/)
@@ -802,14 +801,15 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
   })
 
   it('downloads nothing when GitHub lists no digest, or the record is another release', async () => {
-    const none = agyFixture(AGY_TESTED, { published: null })
-    const r1 = await installerFor(none, AGY_TESTED).installHarness('antigravity', 'tested')
+    const version = untested(AGY_TESTED)
+    const none = agyFixture(version, { published: null })
+    const r1 = await installerFor(none, version).installHarness('antigravity', version)
     expect(r1.status === 'failed' && r1.reason).toMatch(/GitHub lists no SHA-256 digest/)
-    expect(none.f.calls).toEqual([agyRecord(AGY_TESTED)])
-    const other = agyFixture(AGY_TESTED, { tag: '1.5.21' })
-    const r2 = await installerFor(other, AGY_TESTED).installHarness('antigravity', 'tested')
+    expect(none.f.calls).toEqual([agyRecord(version)])
+    const other = agyFixture(version, { tag: '1.5.21' })
+    const r2 = await installerFor(other, version).installHarness('antigravity', version)
     expect(r2.status === 'failed' && r2.reason).toMatch(/is not that release/)
-    expect(other.f.calls).toEqual([agyRecord(AGY_TESTED)])
+    expect(other.f.calls).toEqual([agyRecord(version)])
     expect(storeState()).toEqual({ versions: [], staging: [], trash: [] })
   })
 
@@ -819,21 +819,23 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
   ] as const)(
     "says GitHub's API rate limit was reached (%s), and downloads nothing",
     async (_label, status, headers) => {
-      const fx = agyFixture(AGY_TESTED)
-      fx.f.routes.set(agyRecord(AGY_TESTED), { status, headers, body: '{}' })
-      const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
+      const version = untested(AGY_TESTED)
+      const fx = agyFixture(version)
+      fx.f.routes.set(agyRecord(version), { status, headers, body: '{}' })
+      const result = await installerFor(fx, version).installHarness('antigravity', version)
       expect(result.status === 'failed' && result.reason).toBe(
-        `Antigravity ${AGY_TESTED} could not be checked: GitHub's API rate limit was reached; try again later`
+        `Antigravity ${version} could not be checked: GitHub's API rate limit was reached; try again later`
       )
-      expect(fx.f.calls).toEqual([agyRecord(AGY_TESTED)])
+      expect(fx.f.calls).toEqual([agyRecord(version)])
       expect(storeState()).toEqual({ versions: [], staging: [], trash: [] })
     }
   )
 
   it('keeps any other refusal of the release record as it is', async () => {
-    const fx = agyFixture(AGY_TESTED)
-    fx.f.routes.set(agyRecord(AGY_TESTED), { status: 403, body: '{}' })
-    const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
+    const version = untested(AGY_TESTED)
+    const fx = agyFixture(version)
+    fx.f.routes.set(agyRecord(version), { status: 403, body: '{}' })
+    const result = await installerFor(fx, version).installHarness('antigravity', version)
     expect(result.status === 'failed' && result.reason).toMatch(/answered HTTP 403$/)
   })
 
@@ -878,7 +880,7 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
       source: 'managed',
       version: AGY_TESTED,
       path: bin,
-      launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' } }
+      launch: { command: bin, args: [], env: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }
     })
   })
 })

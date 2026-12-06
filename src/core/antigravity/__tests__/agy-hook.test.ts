@@ -455,7 +455,8 @@ describe('hooks.json', () => {
     PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'true', ...handler }] }]
   })
 
-  it('creates the file with both versioned entries', () => {
+  // agy's hooks.json uses POSIX creation permissions; Windows modes don't express 0600.
+  it.skipIf(process.platform === 'win32')('creates the file with both versioned entries', () => {
     const file = fresh()
     installAgyHooksEntry(file, entry)
     expect(AGY_HOOK_KEY).toBe('claudeui-v2')
@@ -468,23 +469,31 @@ describe('hooks.json', () => {
     expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it('keeps the user’s hooks, their order and the file’s mode, and is idempotent', () => {
-    const file = fresh()
-    const mine = { 'lint-checker': { PostToolUse: [] }, [AGY_HOOK_KEY]: { stale: true }, last: {} }
-    seed(file, mine)
-    chmodSync(file, 0o644)
-    installAgyHooksEntry(file, entry)
-    const written = JSON.parse(readFileSync(file, 'utf8'))
-    expect(Object.keys(written)).toEqual(['lint-checker', AGY_HOOK_KEY, 'last', AGY_REC_KEY])
-    expect(written['lint-checker']).toEqual({ PostToolUse: [] })
-    expect(written[AGY_HOOK_KEY]).toEqual(entry)
-    expect(statSync(file).mode & 0o777).toBe(0o644)
-    const text = readFileSync(file, 'utf8')
-    installAgyHooksEntry(file, entry)
-    expect(readFileSync(file, 'utf8')).toBe(text)
-    // No temp file left behind.
-    expect(readdirSync(path.dirname(file))).toEqual(['hooks.json'])
-  })
+  // Preserving an exact POSIX file mode is an agy-host guarantee, not a Windows ACL check.
+  it.skipIf(process.platform === 'win32')(
+    'keeps the user’s hooks, their order and the file’s mode, and is idempotent',
+    () => {
+      const file = fresh()
+      const mine = {
+        'lint-checker': { PostToolUse: [] },
+        [AGY_HOOK_KEY]: { stale: true },
+        last: {}
+      }
+      seed(file, mine)
+      chmodSync(file, 0o644)
+      installAgyHooksEntry(file, entry)
+      const written = JSON.parse(readFileSync(file, 'utf8'))
+      expect(Object.keys(written)).toEqual(['lint-checker', AGY_HOOK_KEY, 'last', AGY_REC_KEY])
+      expect(written['lint-checker']).toEqual({ PostToolUse: [] })
+      expect(written[AGY_HOOK_KEY]).toEqual(entry)
+      expect(statSync(file).mode & 0o777).toBe(0o644)
+      const text = readFileSync(file, 'utf8')
+      installAgyHooksEntry(file, entry)
+      expect(readFileSync(file, 'utf8')).toBe(text)
+      // No temp file left behind.
+      expect(readdirSync(path.dirname(file))).toEqual(['hooks.json'])
+    }
+  )
 
   it('leaves another build’s entry alone, and verifies only its own (m8)', () => {
     const file = fresh()

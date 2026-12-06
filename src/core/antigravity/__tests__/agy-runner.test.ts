@@ -1,5 +1,6 @@
 /** @vitest-environment node */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resolve } from 'node:path'
 import { connect, FakeChild, tick } from '../../acp/__tests__/fake-agent'
 import { agyHolders, beginAgyDelete, resetAgyActivityForTests } from '../agy-activity'
 import type { AcpRequestPermissionOutcome } from '../../acp/acp-protocol'
@@ -14,7 +15,7 @@ vi.mock('../model-discovery', () => ({
   agyEffortLevels: () => null
 }))
 
-const GEM = '/runner-test/agy-data'
+const GEM = resolve('/runner-test/agy-data')
 const WORKSPACE = '/runner-test/workspace'
 const SERVERS = [{ name: 'probe', command: 'probe-cmd', args: [], env: [] }]
 const finish: (() => Promise<void>)[] = []

@@ -3,9 +3,9 @@
  * review's M2, M3, m1, m2, m10): the runner, the parser of its table, the "who else has this file
  * open" check, and the private HOME that points it at an overridden data folder.
  *
- * The runner. `withLaunch` composes the argv (a managed copy's `AGY_CLI_DISABLE_AUTO_UPDATE=1`
+ * The runner. `withLaunch` composes the argv (a managed copy's `AGY_CLI_DISABLE_AUTO_UPDATE=true`
  * rides along), then ClaudeUI's own keys are laid over the result, last: `HOME` (only under the
- * override), `AGY_CLI_DISABLE_AUTO_UPDATE=1` and `NO_COLOR=1` always, and no `ANTIGRAVITY_*` key
+ * override), `AGY_CLI_DISABLE_AUTO_UPDATE=true` and `NO_COLOR=1` always, and no `ANTIGRAVITY_*` key
  * (m4). The argv is always `conversations clean --dry-run|--yes <one id>`: never batched (one
  * unknown id fails a whole batch, P-D6), never without `--yes` for a delete (agy then refuses, exit
  * 1), and the id is an exact uuid (`clean` accepts unique prefixes, P-D5). No shell, stdin ignored,
@@ -233,7 +233,7 @@ export function agyCleanSpawnSpec(
   base: NodeJS.ProcessEnv = process.env
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
   const own: NodeJS.ProcessEnv = {
-    AGY_CLI_DISABLE_AUTO_UPDATE: '1',
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     NO_COLOR: '1',
     ...(target.home !== undefined ? { HOME: target.home } : {})
   }

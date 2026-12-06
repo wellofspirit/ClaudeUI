@@ -87,7 +87,7 @@ describe('removeHarnessState', () => {
     fs.symlinkSync(storage, path.join(home, '.claude'), 'junction')
     const dir = await prepareAgyDataDir('s-111111', true, home)
     expect(dir).toBe(
-      path.join(fs.realpathSync(storage), 'ui', 'dispatch', 'antigravity', 's-111111')
+      path.join(fs.realpathSync.native(storage), 'ui', 'dispatch', 'antigravity', 's-111111')
     )
     expect(await prepareAgyDataDir('s-111111', false, home)).toBe(dir)
     await removeHarnessState(row({ id: 's-111111', engine: 'antigravity' }), { home })

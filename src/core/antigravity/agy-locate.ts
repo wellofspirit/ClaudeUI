@@ -7,7 +7,7 @@
  * ClaudeUI's copy is the release's single executable,
  * `~/.claude/ui/harnesses/antigravity/<version>/antigravity`, put there by the
  * installer (`../harness/install/`, or `bun run ensure-antigravity` in
- * development); its launch carries `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so agy's
+ * development); its launch carries `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so agy's
  * self-updater never replaces the verified copy. A System install (`agy` on
  * PATH or `~/.local/bin/agy`) runs as detection found it, under its own update
  * policy. On Windows nothing resolves (`../harness/host-support.ts`).

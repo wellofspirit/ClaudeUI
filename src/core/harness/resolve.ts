@@ -93,13 +93,13 @@ const EXECUTABLES: Record<HarnessId, string> = {
 /**
  * Environment ClaudeUI's own copy of a harness always runs with, at every
  * spawn site (`withLaunch`). Antigravity: its self-updater off
- * (`AGY_CLI_DISABLE_AUTO_UPDATE`, any non-empty value), so the verified,
+ * (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), so the verified,
  * pinned copy in the store is never replaced behind ClaudeUI's back; updates
  * go through the installer (ADR-082 §6). A System install is the user's and
  * keeps its own update policy.
  */
 const MANAGED_LAUNCH_ENV: Partial<Record<HarnessId, Readonly<Record<string, string>>>> = {
-  antigravity: { AGY_CLI_DISABLE_AUTO_UPDATE: '1' }
+  antigravity: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 }
 
 function exe(base: string): string {

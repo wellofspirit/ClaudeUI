@@ -1,7 +1,6 @@
 // Paid, opt-in turns only. ClaudeUI's SQLite DB, settings and shim stay in Vitest's private HOME;
 // only agy needs the keyring HOME. Every ACP process receives an explicit temporary --gemini-dir.
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -9,7 +8,7 @@ import {
   writeFileSync,
   appendFileSync
 } from 'node:fs'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { vi } from 'vitest'
@@ -29,15 +28,12 @@ import { addHostObserver } from '../../core/services/sync-host'
 import type { SessionEventChannel, SessionEventData } from '../../core/shared/sync/events'
 import type { ApprovalDecision, PendingApproval, PermissionMode } from '../../shared/types'
 
-const home = userInfo().homedir
-const binary = process.env.CLAUDEUI_ANTIGRAVITY_CLI || join(home, '.local', 'bin', 'agy')
-export const skipAgy = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(binary)
+import { launch, skipLiveAgy } from './agy-live-launch'
+
+export { launch }
+export const skipAgy = skipLiveAgy()
 export const model = 'google/gemini-4-hydrogen'
 export const turnMs = 180_000
-export const launch = () => ({
-  launch: { command: binary, args: [], env: { HOME: home, AGY_CLI_DISABLE_AUTO_UPDATE: '1' } },
-  version: null
-})
 
 export class LiveCase {
   readonly base: string
@@ -146,7 +142,7 @@ export class LiveCase {
   async close() {
     this.unsubscribe()
     await Promise.all(this.sessions.map((s) => this.closeSession(s)))
-    rmSync(this.base, { recursive: true, force: true })
+    rmSync(this.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
 

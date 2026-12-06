@@ -871,7 +871,8 @@ describe('AgyGate', () => {
   })
 
   it('resolves the data folder: ClaudeUI’s choice must be absolute; else agy’s default, no flag', () => {
-    expect(resolveAgyGeminiDir('/x/gem')).toEqual({ geminiDir: '/x/gem', passGeminiDir: true })
+    const geminiDir = path.resolve('/x/gem')
+    expect(resolveAgyGeminiDir(geminiDir)).toEqual({ geminiDir, passGeminiDir: true })
     expect(resolveAgyGeminiDir(undefined).passGeminiDir).toBe(false)
     expect(resolveAgyGeminiDir(undefined).geminiDir).toMatch(/\.gemini$/)
     expect(() => resolveAgyGeminiDir('rel/gem')).toThrow(AgyGateError)

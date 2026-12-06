@@ -26,7 +26,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { tmpdir, userInfo } from 'node:os'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 const events = vi.hoisted(() => [] as Array<{ channel: string; payload: any }>)
@@ -43,9 +43,9 @@ import { isKnownAgyTool } from '../../core/antigravity/agy-ladder-adapter'
 import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../../core/pi/permission-engine'
 import type { ApprovalDecision, PermissionMode } from '../../shared/types'
 
-const REAL_HOME = userInfo().homedir
-const AGY = process.env.CLAUDEUI_ANTIGRAVITY_CLI || path.join(REAL_HOME, '.local', 'bin', 'agy')
-const SKIP = process.env.AGY_INTEGRATION_TESTS !== '1' || !existsSync(AGY)
+import { launch, skipLiveAgy } from './agy-live-launch'
+
+const SKIP = skipLiveAgy()
 const MODEL = 'google/gemini-4-hydrogen'
 const TURN_MS = 240_000
 const BYPASS = 'permission checks may have been bypassed'
@@ -58,8 +58,9 @@ beforeAll(() => {
 })
 afterAll(() => {
   for (const session of sessions) session.dispose()
-  // The isolated data folders hold the conversations these tests made.
-  if (base) rmSync(base, { recursive: true, force: true })
+  // The isolated data folders hold the conversations these tests made. An agy child may
+  // still be writing as it exits, so retry on ENOTEMPTY/EBUSY.
+  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 })
 
 interface Case {
@@ -91,10 +92,7 @@ function newCase(
     { model: MODEL, effort: 'low', permissionMode: mode },
     {
       geminiDir,
-      locate: () => ({
-        launch: { command: AGY, args: [], env: { HOME: REAL_HOME } },
-        version: null
-      })
+      locate: launch
     }
   )
   sessions.push(session)
