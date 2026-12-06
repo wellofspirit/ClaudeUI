@@ -36,6 +36,7 @@ import type { SendPromptOptions } from '../ipc/handlers-core'
 import type { CreateSessionArgs } from '../ipc/create-session'
 import type { CommandConnection } from '../ipc/command-registry'
 import type { SessionManager } from './session-manager'
+import type { TurnOriginLedger } from '../providers/turn-origin-ledger'
 import { appendAuditLog } from './db'
 import {
   dispatchLedger,
@@ -61,8 +62,8 @@ import {
   releaseProposal,
   type Proposal
 } from './session-proposals'
-import { noteHandedOff, noteTurnStopped } from './context-pressure'
-import { deliver, type DeliveryResult } from './session-delivery'
+import { handOffPending, noteHandedOff, noteTurnStopped } from './context-pressure'
+import { deliver, forwardHandOffHold, type DeliveryResult } from './session-delivery'
 import {
   awaitingClientPrompt,
   engineOfId,
@@ -810,7 +811,9 @@ const refusalText = (r: StartRefusal): string => `${r.reason} ${r.advice}`.trim(
  * Why this session may not start or hand off right now, or null. Fails closed: a
  * session whose taint cannot be read (no ledger) cannot start anything.
  * `hand_off` on a host-instruction turn is exempt from the agent-created rule, so
- * an automatic hand-off chains.
+ * an automatic hand-off chains. The taint and agent-created rules each have an off
+ * switch (`sessionToolsTaintGate`, `sessionToolsAgentStartGate`), read here at every
+ * call; {@link bypassedStartRules} names the rules a switch let through, for the audit.
  */
 export function startGateInfo(
   caller: SessionToolCaller,
@@ -824,7 +827,8 @@ export function startGateInfo(
       convertible: false
     }
   }
-  if (!ledger.userOriginClean) {
+  const bypassed = bypassedStartRulesOf(caller, tool, ledger)
+  if (!ledger.userOriginClean && !bypassed.includes('taint')) {
     return {
       reason:
         'this turn includes text that did not come from the user (a message from another session ' +
@@ -834,6 +838,7 @@ export function startGateInfo(
     }
   }
   if (
+    !bypassed.includes('agent-created') &&
     agentCreatedAndUnprompted(caller, ledger.agentCreated) &&
     !(tool === 'session_hand_off' && ledger.hostInstructionTurn)
   ) {
@@ -853,6 +858,48 @@ export function startGateInfo(
     }
   }
   return null
+}
+
+/** A start-gate rule the user can switch off. */
+export type SwitchableStartRule = 'taint' | 'agent-created'
+
+/**
+ * The switchable rules that would refuse this call but are switched off, so the call goes
+ * through. Empty when both switches are on or neither rule applies.
+ */
+function bypassedStartRulesOf(
+  caller: SessionToolCaller,
+  tool: 'session_start' | 'session_hand_off',
+  ledger: TurnOriginLedger
+): SwitchableStartRule[] {
+  const out: SwitchableStartRule[] = []
+  if (!appSetting('sessionToolsTaintGate') && !ledger.userOriginClean) out.push('taint')
+  if (
+    !appSetting('sessionToolsAgentStartGate') &&
+    !(tool === 'session_hand_off' && ledger.hostInstructionTurn) &&
+    agentCreatedAndUnprompted(caller, ledger.agentCreated)
+  ) {
+    out.push('agent-created')
+  }
+  return out
+}
+
+/** {@link bypassedStartRulesOf} for the live session, for the audit row of a start that went through. */
+export function bypassedStartRules(
+  caller: SessionToolCaller,
+  tool: 'session_start' | 'session_hand_off'
+): SwitchableStartRule[] {
+  const ledger = need().manager.get(caller.routingId)?.originLedger
+  return ledger ? bypassedStartRulesOf(caller, tool, ledger) : []
+}
+
+/** The audit suffix for a start that went through only because a rule is switched off, or ''. */
+function gateOffNote(
+  caller: SessionToolCaller,
+  tool: 'session_start' | 'session_hand_off'
+): string {
+  const off = bypassedStartRules(caller, tool)
+  return off.length > 0 ? `; gate-off: ${off.join(', ')}` : ''
 }
 
 /** {@link startGateInfo} as the sentence a refusal carries. */
@@ -1485,18 +1532,23 @@ function recordCustomTitle(routingId: string, title: string): void {
 }
 
 /** Send the first prompt; a failure to send marks the link failed rather than leaving it starting. */
-function sendFirstPrompt(childRoutingId: string, childRef: string, prompt: string): string | null {
+function sendFirstPrompt(
+  childRoutingId: string,
+  childRef: string,
+  prompt: string
+): { error: string | null; sent: Promise<unknown> } {
   const fail = (err: unknown): void => {
     logger.warn(LOG, `first prompt of ${childRef} failed: ${errText(err)}`)
     setLinkState(childRef, 'failed')
   }
   try {
     const pending = need().sendPrompt(childRoutingId, prompt, { origin: 'user', agentBrief: true })
-    if (pending) void Promise.resolve(pending).catch(fail)
-    return null
+    const sent = Promise.resolve(pending)
+    void sent.catch(fail)
+    return { error: null, sent }
   } catch (err) {
     fail(err)
-    return errText(err)
+    return { error: errText(err), sent: Promise.resolve() }
   }
 }
 
@@ -1668,15 +1720,15 @@ async function launchProposal(
       return { ok: false, error: `Could not start the session: ${spawned.error}` }
     finished = finishProposal(claimed.id, spawned.childRef)
     const parentTitle = oneLine(titleOf(parent.id) || 'Untitled session')
-    const sendError = sendFirstPrompt(
+    const brief = sendFirstPrompt(
       spawned.routingId,
       spawned.childRef,
       `Background (from session ${claimed.parentRef} "${parentTitle}" that started this one):\n${claimed.background}\n\nTask:\n${claimed.prompt}`
     )
-    if (sendError) {
+    if (brief.error) {
       return {
         ok: false,
-        error: `The session ${spawned.childRef} was created but could not be given its task: ${sendError}`,
+        error: `The session ${spawned.childRef} was created but could not be given its task: ${brief.error}`,
         created: true
       }
     }
@@ -1720,6 +1772,7 @@ export async function sessionStart(
         `refused: ${check.text}`
       )
     }
+    const gateOff = gateOffNote(caller, 'session_start')
     reserveStart(caller)
     const launched = await launchProposal(check.proposal, 'agent')
     if (!launched.ok) {
@@ -1733,7 +1786,7 @@ export async function sessionStart(
         `started ${launched.childRef} ${JSON.stringify(check.proposal.title)} ${placedText(launched.grouped)}${notes}. It is starting up; if it fails to start, its card shows it.`
       ),
       launched.childRef,
-      `started proposal ${check.proposal.id}`
+      `started proposal ${check.proposal.id}${gateOff}`
     )
   }
 
@@ -1839,6 +1892,7 @@ export async function sessionStart(
     )
   }
 
+  const gateOff = gateOffNote(caller, 'session_start')
   reserveStart(caller)
   const cwd = childCwdFor(caller, input.cwd)
   if (!cwd.ok) {
@@ -1870,18 +1924,18 @@ export async function sessionStart(
     )
   }
   const parentTitle = oneLine(titleOf(caller.routingId) || 'Untitled session')
-  const sendError = sendFirstPrompt(
+  const brief = sendFirstPrompt(
     spawned.routingId,
     spawned.childRef,
     `Background (from session ${callerRef(caller)} "${parentTitle}" that started this one):\n${background}\n\nTask:\n${prompt}`
   )
-  if (sendError) {
+  if (brief.error) {
     return finish(
       failed(
-        `The session ${spawned.childRef} was created but could not be given its task: ${sendError}`
+        `The session ${spawned.childRef} was created but could not be given its task: ${brief.error}`
       ),
       spawned.childRef,
-      `error: first prompt ${sendError}`
+      `error: first prompt ${brief.error}`
     )
   }
   const notes = plan.notes.length > 0 ? ` (${plan.notes.join('; ')})` : ''
@@ -1890,7 +1944,7 @@ export async function sessionStart(
       `started ${spawned.childRef} ${JSON.stringify(title)} ${placedText(proposalGrouped(relation))}${notes}. It is starting up; if it fails to start, its card shows it.`
     ),
     spawned.childRef,
-    `started ${plan.engine}${plan.model ? `/${plan.model}` : ''} in ${plan.cwd}`
+    `started ${plan.engine}${plan.model ? `/${plan.model}` : ''} in ${plan.cwd}${gateOff}`
   )
 }
 
@@ -2108,6 +2162,7 @@ export async function sessionHandOff(
   if (typeof base === 'string') return finish(failed(base), null, `invalid: ${base}`)
   const refusal = startRefusal(caller, 'session_hand_off', {})
   if (refusal) return finish(refused(refusal), null, `refused: ${refusal}`)
+  const gateOff = gateOffNote(caller, 'session_hand_off')
   reserveStart(caller)
   const plan: NewSessionPlan = { ...base, cwd: caller.cwd }
 
@@ -2139,21 +2194,34 @@ export async function sessionHandOff(
     saved = null
     logger.warn(LOG, `could not save the handoff of ${spawned.childRef}: ${saveError}`)
   }
-  const sendError = sendFirstPrompt(
+  const brief = sendFirstPrompt(
     spawned.routingId,
     spawned.childRef,
     `You are continuing the work of session ${mine} "${parentTitle}". Its handoff${
       saved ? ` (saved at ${saved})` : ''
     }:\n\n${handoff}\n\nCarry on.`
   )
-  if (sendError) {
+  if (brief.error) {
     return finish(
       failed(
-        `The session ${spawned.childRef} was created but could not be given the handoff: ${sendError}`
+        `The session ${spawned.childRef} was created but could not be given the handoff: ${brief.error}`
       ),
       spawned.childRef,
-      `error: first prompt ${sendError}`
+      `error: first prompt ${brief.error}`
     )
+  }
+  // A hand-off ClaudeUI asked for (context pressure): the messages held while it was pending
+  // were meant for the work, which now lives in the new session. They follow its brief.
+  if (handOffPending(caller.routingId)) {
+    const fromTitle = oneLine(titleOf(caller.routingId) || 'Untitled session')
+    void forwardHandOffHold(
+      need().manager,
+      caller.routingId,
+      spawned.routingId,
+      brief.sent,
+      (row) =>
+        `[Forwarded by ClaudeUI: this was sent to session ${mine} "${fromTitle}", which handed its work off to you.]\n${row.body}`
+    ).catch((err) => logger.warn(LOG, `forwarding held messages failed: ${errText(err)}`))
   }
   const where = saved
     ? `handoff saved at ${saved}`
@@ -2163,7 +2231,7 @@ export async function sessionHandOff(
       `handed off to ${spawned.childRef} ${placedText(true)}; ${where}. The new session is starting up (if it fails to start, its card shows it) and carries this work on: stop the work here and answer the user.`
     ),
     spawned.childRef,
-    `handed off ${plan.engine}${plan.model ? `/${plan.model}` : ''} in ${plan.cwd}; ${saved ?? 'no file'}`
+    `handed off ${plan.engine}${plan.model ? `/${plan.model}` : ''} in ${plan.cwd}; ${saved ?? 'no file'}${gateOff}`
   )
 }
 

@@ -4,8 +4,10 @@ import {
   sessionToolDescriptions,
   sessionToolsGuidanceParts,
   SESSION_TOOL_NAMES,
-  type SessionToolName
+  type SessionToolName,
+  type StartGateSwitches
 } from '../../shared/session-tools-description'
+import { appSetting } from './app-settings'
 import {
   X_AGENT_MESSAGE_TOOL,
   X_AGENT_SESSION_MESSAGE_DESCRIPTION,
@@ -121,9 +123,17 @@ export function sessionToolJsonSchema(name: SessionToolName): SessionToolJsonSpe
   }
 }
 
+/** The start-gate switches as the tool descriptions read them, when a session spawns. */
+export function currentStartGates(): StartGateSwitches {
+  return {
+    taint: appSetting('sessionToolsTaintGate'),
+    agentCreated: appSetting('sessionToolsAgentStartGate')
+  }
+}
+
 /** All nine tools as JSON specs, with the shared descriptions. */
 export function sessionToolJsonSpecs(opts: { ownMessageTool?: string }): SessionToolJsonSpec[] {
-  const descriptions = sessionToolDescriptions(opts)
+  const descriptions = sessionToolDescriptions({ ...opts, startGates: currentStartGates() })
   return SESSION_TOOL_NAMES.map((name) => ({
     name,
     description: descriptions[name],

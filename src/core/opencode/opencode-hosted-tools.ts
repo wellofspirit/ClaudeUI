@@ -65,7 +65,7 @@ import {
   sessionToolsGuidance,
   type SessionToolName
 } from '../../shared/session-tools-description'
-import { SESSION_TOOL_SHAPES } from '../services/session-tool-specs'
+import { SESSION_TOOL_SHAPES, currentStartGates } from '../services/session-tool-specs'
 import { formatOpencodeModelList, OPENCODE_MODEL_LIST_EMPTY } from './model-list'
 import type { SessionToolCaller, SessionToolResult } from '../services/session-tools'
 import type { SdkMcpTool, SdkToolExtra } from '../sdk/types'
@@ -734,7 +734,7 @@ function registerSessionTools(
 ): void {
   // No `ownMessageTool`: opencode has no teammate-messaging tool to point `session_message`
   // away from (pi passes `send_message`, Claude `SendMessage`).
-  const descriptions = sessionToolDescriptions({})
+  const descriptions = sessionToolDescriptions({ startGates: currentStartGates() })
   const refuse = (text: string): { content: { type: 'text'; text: string }[]; isError: true } => ({
     content: [{ type: 'text' as const, text: `Refused: ${text}` }],
     isError: true

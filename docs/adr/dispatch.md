@@ -202,8 +202,9 @@ supersedes the older blocking-only dispatch over in-memory targets and `session_
   is stamped when the item is handed to the parent's engine, not when it is held. An X-Agent result is held past the
   inbox cap and never refused for capacity, because it is the only trace of the run the parent model gets. A launch that
   failed before the X-Agent existed, and a run whose parent was deleted, deliver nothing.
-- **Origin `dispatch-result`.** It wakes the parent, is NOT counted in ADR-104's ten-turn budget, and has its own cap
-  of 25 wakes since the user's last prompt (`DISPATCH_WAKE_CAP`; past it the result is held). It still taints the
+- **Origin `dispatch-result`.** It wakes the parent, is NOT counted in ADR-104's agent-turn budget, and has its own cap
+  of wakes since the user's last prompt (the `sessionToolsDispatchWakeCap` setting, default 25, `0` unlimited; past it
+  the result is held; changed 2026-12-06: was a fixed 25). It still taints the
   session like any agent text and cannot satisfy the clean-user-turn gate. The sender is named behind an `x-agent:`
   prefix on the ledger id (it survives every engine's echo and cli.js's envelope round trip), so the transcript row
   reads "Report from X-Agent <name>", "from an X-Agent, not from you", never "Message from"; a native peer cannot take
@@ -527,16 +528,24 @@ non-user origins `session-message`, `agent-note` and `dispatch-result`. Session 
 they use Claude Code's own cross-session form (the `<cross-session-message>` envelope plus a `peer` origin), which
 Claude Code frames as another session's message and its classifier treats as non-user; ClaudeUI's gate is the approval
 surface, so the frame asserts the receiving session's mode class. A per-session taint (`userOriginClean`) records
-whether anything not from the user reached the current turn. A started session's first prompt IS origin `user` (its
-judge treats the starter's brief as user intent): accepted, because a start only follows a clean user turn and the
-started session's mode is capped.
+whether anything not from the user reached the current turn: it is set when the model reads the item (the engine's
+own signal: Claude's `command_lifecycle` `started`, opencode's row, pi's `agent_delivery`), not when an engine queues
+it, so a call the model is already making when a message arrives is not counted against it (changed 2026-12-06). A
+started session's first prompt IS origin `user` (its judge treats the starter's brief as user intent): accepted,
+because by default a start only follows a clean user turn and the started session's mode is capped. A user who turns
+the taint rule off (§6) accepts that a brief may then carry text another session wrote, which the new session's
+auto-mode judge treats as the user's instruction.
 
 ### §6 Safety
 
 - A session starts or hands off only on a clean user turn; otherwise the call becomes a proposal card. An
   agent-started session cannot start sessions until its user types into it (a hand-off requested by the user's
   context-pressure setting is exempt); so is a session started from a proposal by the user's click, since an agent
-  wrote its brief. At most 10 starts per user turn (`STARTS_PER_USER_TURN`); proposals are capped per turn and per
+  wrote its brief. Each of these two rules has an off switch in Settings (`sessionToolsTaintGate`,
+  `sessionToolsAgentStartGate`, both on by default, read at every check), for unattended runs where an agent hands off
+  on its own and the chain must carry on; a start that passes only because a switch is off says so in its audit row
+  (`gate-off: taint` / `agent-created`). The starts cap, the mode cap and the directory rule have no switch (changed
+  2026-12-06). At most 10 starts per user turn (`STARTS_PER_USER_TURN`); proposals are capped per turn and per
   session; a proposal whose folder is outside the proposer's says so on its card (the click is the only consent).
 - A started session's permission mode is capped at the starter's (it inherits it as is and may only request a mode at or
   below); a working directory outside the starter's tree turns the start into a proposal.
@@ -546,7 +555,8 @@ started session's mode is capped.
   < `acceptEdits` < `auto` < `bypassPermissions`. The scope is the whole flat group: the last session of a hand-off
   chain reaches the first without asking, and the user's "Add to group" is also a grant. A group spans projects only
   through the user.
-- Turns started by other sessions are bounded (`AGENT_TURN_BUDGET` = 10 since the last user prompt); past that, and for
+- Turns started by other sessions are bounded (the `sessionToolsAgentTurnBudget` setting, default 10 since the last
+  user prompt, `0` unlimited; changed 2026-12-06: was a fixed 10); past that, and for
   idle, closed or out-of-budget targets, items wait in a persistent per-session inbox and are delivered at the target's
   next turn. Messages never resume a closed session (an idle X-Agent is the one exception, ADR-105 §4).
 - Every acting call is audited with the calling session as actor.
@@ -566,7 +576,14 @@ The user picks threshold percentages and a mode: off, ask (a banner above the co
 first turn end past a threshold, ask shows the banner; auto, or the user's click, sends the session a host
 instruction to finish the current step and call `session_hand_off`. A threshold fires once, re-arms only after usage
 falls below it and crosses it again (compaction, a clear), does not fire again after a hand-off until the user's next
-prompt, and falls back to the banner when an automatic hand-off does not happen. Whether the hand-off happened is
+prompt, and falls back to the banner when an automatic hand-off does not happen. While that hand-off is pending (the instruction
+sent and not settled), every message from another session or an agent is held instead of reaching the turn, and the
+held inbox does not lead the instruction's turn, so nothing taints the turn that must call `session_hand_off`. A
+hand-off settles it by forwarding the held session messages to the new session after its brief (framed as forwarded;
+an X-Agent's messages and results stay with the old session, ADR-105 §4); any other end releases them to the old
+session within its caps, except a turn the user stopped or that died (a release never brings an engine back), whose
+rows wait for the user's next prompt. The hold gives up
+after 15 minutes if the instruction has not been taken in (changed 2026-12-06). Whether the hand-off happened is
 judged at the end of the turn that read the instruction; a turn the user stopped is not a refusal. In plan mode the
 session can only be asked, never instructed. The instruction's "don't start new work here" is guidance, not a gate:
 that turn is the user's standing instruction, so the start rules treat it as the user speaking. Engines that report no

@@ -3,7 +3,12 @@ import * as path from 'path'
 import * as os from 'os'
 import { claudeLoginSignal } from '../services/claude-login-state'
 import { SessionManager } from '../services/session-manager'
-import { configureContextPressure } from '../services/context-pressure'
+import { configureContextPressure, handOffPending } from '../services/context-pressure'
+import {
+  forgetHandOffHold,
+  releaseHandOffHold,
+  setHandOffProbe
+} from '../services/session-delivery'
 import { configureSessionTools } from '../services/session-tools'
 import { startApplyingSettings } from '../services/app-settings-apply'
 import { emitEvent } from '../services/sync-host'
@@ -312,8 +317,14 @@ export function registerSessionIpc(authDeps: AuthCommandDeps): SessionManager {
   configureContextPressure({
     manager,
     sendPrompt: (routingId, prompt, options) =>
-      sendPrompt(manager, routingId, prompt, undefined, options)
+      sendPrompt(manager, routingId, prompt, undefined, options),
+    settleHold: (routingId, outcome) => {
+      if (outcome === 'stopped') forgetHandOffHold(routingId)
+      else void releaseHandOffHold(manager, routingId)
+    }
   })
+  // Messages to a session in a context-pressure hand-off are held until it settles.
+  setHandOffProbe(handOffPending)
 
   // The volatile lane's subscription verb (phase 5 S1). Same declaration the
   // remote transport registers — see `ipc/stream-watch.ts`.

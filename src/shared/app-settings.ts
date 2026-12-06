@@ -160,6 +160,27 @@ export interface AppSettings {
    */
   sessionTools?: boolean
   /**
+   * The session tools' taint rule (ADR-104 §6): a turn that has read a message from another session
+   * or an agent cannot start or hand off a session (the call becomes a proposal card). Off lets it.
+   * Read at every check, so a change binds open sessions.
+   */
+  sessionToolsTaintGate: boolean
+  /**
+   * The session tools' agent-created rule (ADR-104 §6): a session another session started cannot start
+   * or hand off until a client types into it. Off lets it. Read at every check.
+   */
+  sessionToolsAgentStartGate: boolean
+  /**
+   * Turns other sessions' messages may start in an idle session since the user last spoke; past it
+   * they wait in the inbox. `0` is unlimited. Resolved by {@link turnCap}. Read at every delivery.
+   */
+  sessionToolsAgentTurnBudget: number
+  /**
+   * Turns X-Agent results may start in an idle session since the user last spoke (ADR-105 §3).
+   * `0` is unlimited. Resolved by {@link turnCap}. Read at every delivery.
+   */
+  sessionToolsDispatchWakeCap: number
+  /**
    * "Start new sessions in a worktree": the global default. Absent from {@link DEFAULT_SETTINGS}:
    * unset is off, and Reset deletes the key. See `shared/worktree-start.ts`.
    */
@@ -264,6 +285,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mockupAllowHttp: false,
   toolOutputMaxChars: 5000,
   defaultAutonomyMode: DEFAULT_AUTONOMY_MODE,
+  sessionToolsTaintGate: true,
+  sessionToolsAgentStartGate: true,
+  sessionToolsAgentTurnBudget: 10,
+  sessionToolsDispatchWakeCap: 25,
   appUpdateChannel: 'auto',
   appUpdateMode: 'auto'
 }
@@ -287,6 +312,20 @@ export function resolveAppSetting<K extends keyof AppSettings>(
   if (value === undefined || value === null) return fallback
   if (fallback !== undefined && typeof value !== typeof fallback) return fallback
   return value as AppSettings[K]
+}
+
+/**
+ * A turn cap setting as the delivery rule reads it: a whole number of turns, or `Infinity` for `0`
+ * (unlimited). Anything else (negative, fractional, not a finite number: a hand-edited file) is the
+ * default.
+ */
+export function turnCap(
+  key: 'sessionToolsAgentTurnBudget' | 'sessionToolsDispatchWakeCap',
+  value: unknown
+): number {
+  const n =
+    Number.isInteger(value) && (value as number) >= 0 ? (value as number) : DEFAULT_SETTINGS[key]
+  return n === 0 ? Infinity : n
 }
 
 /**

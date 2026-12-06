@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS, resolveAppSetting, sessionToolsEnabled } from '../app-settings'
+import { DEFAULT_SETTINGS, resolveAppSetting, sessionToolsEnabled, turnCap } from '../app-settings'
 
 describe('resolveAppSetting', () => {
   it('returns the saved value of a key the document has', () => {
@@ -61,6 +61,21 @@ describe('resolveAppSetting', () => {
     expect(resolveAppSetting({ dispatchMaxConcurrent: 0 }, 'dispatchMaxConcurrent')).toBe(0)
     expect(resolveAppSetting({}, 'sessionTools')).toBeUndefined()
     expect(resolveAppSetting({ sessionTools: false }, 'sessionTools')).toBe(false)
+  })
+})
+
+describe('turnCap', () => {
+  it('reads a whole number as is and 0 as unlimited', () => {
+    expect(turnCap('sessionToolsAgentTurnBudget', 3)).toBe(3)
+    expect(turnCap('sessionToolsAgentTurnBudget', 0)).toBe(Infinity)
+    expect(turnCap('sessionToolsDispatchWakeCap', 0)).toBe(Infinity)
+  })
+
+  it('falls back to the default for a hand-edited value', () => {
+    for (const bad of [-1, 2.5, Number.NaN, Infinity, '5', null, undefined]) {
+      expect(turnCap('sessionToolsAgentTurnBudget', bad)).toBe(10)
+      expect(turnCap('sessionToolsDispatchWakeCap', bad)).toBe(25)
+    }
   })
 })
 

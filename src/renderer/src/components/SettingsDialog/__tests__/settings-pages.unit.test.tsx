@@ -401,6 +401,11 @@ describe('inventory guard', () => {
       'contextPressure',
       // Session tools, host-wide switch.
       'sessionTools',
+      // Session tools: the start gate's two rules and the two turn caps.
+      'sessionToolsTaintGate',
+      'sessionToolsAgentStartGate',
+      'sessionToolsAgentTurnBudget',
+      'sessionToolsDispatchWakeCap',
       // Worktrees: the global default for starting new sessions in one.
       'startInWorktree',
       // Claude Code's disableAutoMode, edited in its settings.json.

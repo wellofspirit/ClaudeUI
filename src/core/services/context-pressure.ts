@@ -65,7 +65,19 @@ export interface ContextPressureHost {
     prompt: string,
     options: SendPromptOptions
   ) => void | Promise<void>
+  /**
+   * The ask settled without a hand-off: deliver what the hold kept back (`releaseHandOffHold`).
+   * `stopped` (the user stopped the turn) keeps the rows for the user's next prompt.
+   */
+  settleHold?: (routingId: string, outcome: 'released' | 'stopped') => void
 }
+
+/**
+ * How long the hold on incoming messages may stand while the instruction has not been taken in.
+ * A turn that took it in is held until it ends; one that never does must not stall the session's
+ * inbox (an unattended chain would stop with nothing to wake it).
+ */
+export const HAND_OFF_HOLD_MS = 15 * 60 * 1000
 
 let host: ContextPressureHost | null = null
 
@@ -93,6 +105,10 @@ interface Asked {
   queued: boolean
   /** Clean turn ends seen since delivery while it was not yet taken in. */
   waited: number
+  /** The hold on incoming messages was given up ({@link HAND_OFF_HOLD_MS}); the ask itself stands. */
+  holdExpired?: boolean
+  /** The timer that gives the hold up. */
+  holdTimer?: ReturnType<typeof setTimeout>
 }
 
 interface Watch {
@@ -195,20 +211,60 @@ function deliverInstruction(id: string, w: Watch, given: Pick<Asked, 'percent' |
   const asked: Asked = { ...given, started: false, queued: false, waited: 0 }
   const engine = syncCore.getCanonicalState().sessions[id]?.selectedEngineId ?? 'claude'
   w.asked = asked
+  armHoldTimer(id, w, asked)
   const sent = host
   const fail = (err: unknown): void => {
     logger.warn(LOG, `could not deliver the hand-off instruction to ${id}: ${String(err)}`)
     if (w.asked !== asked) return
     w.asked = null
+    settleAsk(id, asked, 'released')
     setBanner(id, { kind: 'failed', percent: asked.percent }, asked.level)
   }
   if (!sent) return fail(new Error('context pressure is not configured'))
   // Out of the observer's stack: the send starts a turn, which emits its own events.
   Promise.resolve()
     .then(() =>
-      sent.sendPrompt(id, handOffInstruction(asked.percent, engine), { origin: 'host-instruction' })
+      sent.sendPrompt(id, handOffInstruction(asked.percent, engine), {
+        origin: 'host-instruction',
+        // The inbox stays held: it would otherwise lead the very turn that must hand off.
+        keepInboxHeld: true
+      })
     )
     .catch(fail)
+}
+
+/**
+ * Is a hand-off ClaudeUI asked for still pending in this session (the instruction was sent and
+ * its turn has not settled)? While it is, `session-delivery` holds every message from another
+ * session or an agent, so nothing taints the turn that must call `session_hand_off`.
+ */
+export function handOffPending(routingId: string): boolean {
+  const asked = watches.get(routingId)?.asked
+  return !!asked && !asked.holdExpired
+}
+
+/**
+ * The ask is over: stop its hold timer and settle what the hold kept back, outside the observer's
+ * stack. `handed-off` is settled by the hand-off itself (`session-tools`, which forwards).
+ */
+function settleAsk(id: string, asked: Asked, outcome: 'handed-off' | 'released' | 'stopped'): void {
+  if (asked.holdTimer) clearTimeout(asked.holdTimer)
+  asked.holdTimer = undefined
+  if (outcome === 'handed-off' || asked.holdExpired) return
+  const settle = host?.settleHold
+  if (settle) void Promise.resolve().then(() => settle(id, outcome))
+}
+
+/** Give the hold up after {@link HAND_OFF_HOLD_MS} while the instruction is still not taken in. */
+function armHoldTimer(id: string, w: Watch, asked: Asked): void {
+  asked.holdTimer = setTimeout(() => {
+    asked.holdTimer = undefined
+    if (w.asked !== asked || asked.started) return
+    logger.warn(LOG, `the hand-off instruction to ${id} was not taken in; releasing held messages`)
+    asked.holdExpired = true
+    host?.settleHold?.(id, 'released')
+  }, HAND_OFF_HOLD_MS)
+  asked.holdTimer.unref?.()
 }
 
 /** The first turn end after a crossing: ask, or act. Called when a turn has just ended or a reading arrives while idle. */
@@ -241,6 +297,7 @@ function onTurnEnd(id: string, w: Watch, clean: boolean): void {
   // session's fault. No banner; the thresholds stay fired and the banner's Hand off is a click away.
   if (asked?.started && stopped) {
     w.asked = null
+    settleAsk(id, asked, 'stopped')
     return
   }
   // The turn that was already running when the instruction was queued ends without having read
@@ -255,6 +312,8 @@ function onTurnEnd(id: string, w: Watch, clean: boolean): void {
   if (asked) {
     w.asked = null
     // handed_off: `noteHandedOff` already cleared `asked`, so reaching here means no hand-off.
+    // A turn that died (a crash, a cancel, a delete) is not one to answer: the rows wait for the user.
+    settleAsk(id, asked, clean ? 'released' : 'stopped')
     setBanner(id, { kind: 'failed', percent: asked.percent }, asked.level)
     return
   }
@@ -354,6 +413,7 @@ function onQueueChanged(id: string, data: unknown): void {
   } else if (asked.queued) {
     // It was waiting and is gone without being taken in (recalled, cleared): it was not read.
     w.asked = null
+    settleAsk(id, asked, 'released')
     setBanner(id, { kind: 'failed', percent: asked.percent }, asked.level)
   }
 }
@@ -387,9 +447,12 @@ addHostObserver((channel, args) => {
         return onUserMessage(id, args[1])
       case 'session:queue-changed':
         return onQueueChanged(id, args[1])
-      case 'session:removed':
+      case 'session:removed': {
+        const timer = watches.get(id)?.asked?.holdTimer
+        if (timer) clearTimeout(timer)
         watches.delete(id)
         return
+      }
     }
   } catch (err) {
     logger.warn(LOG, `bookkeeping for "${channel}" failed: ${String(err)}`)
@@ -409,6 +472,7 @@ export function noteHandedOff(routingId: string): void {
   if (!syncCore.getCanonicalState().sessions[routingId]) return
   const w = watchOf(routingId)
   w.handedOff = true
+  if (w.asked) settleAsk(routingId, w.asked, 'handed-off')
   w.asked = null
   setBanner(routingId, null, null)
 }
