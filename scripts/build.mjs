@@ -21,9 +21,9 @@
  * with a summary of every failed stage (quiet and -v alike).
  *
  * Targets mirror the package.json scripts: build, build:mac, build:win,
- * build:linux, build:unpack, ensure (the CLI and the two harnesses together),
+ * build:linux, build:unpack, ensure (the CLI and three managed harnesses together),
  * postinstall, ensure-cli, update-cli, ensure-opencode, update-opencode,
- * ensure-pi, update-pi; plus build:stage, the desktop app's local rebuild
+ * ensure-pi, update-pi, ensure-antigravity, update-antigravity; plus build:stage, the desktop app's local rebuild
  * (no ensure-cli; needs CLAUDEUI_BUILD_OUT). The stage lists live in
  * `scripts/lib/build-targets.mjs`; `-h` prints them.
  */

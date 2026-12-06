@@ -12,7 +12,8 @@ sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use
 - Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.25**;
   the floor is the pin and the exclusive ceiling is **2.0.0**.
 - The managed assets are the macOS and Linux (glibc) tarballs for arm64 and x64. Windows is
-  disabled, including system installs and executable overrides.
+  disabled, including system installs and executable overrides. Development `postinstall` and
+  `bun run ensure` install the tested copy on supported hosts and skip it on Windows.
 - The installer checks the archive against the asset's SHA-256 in the GitHub release API. For
   the tested version it must **also** match the reviewed manifest digest. On macOS an untested
   download must pass `codesign --verify --strict` for Google's Developer ID team `EQHXZ8M8AV`

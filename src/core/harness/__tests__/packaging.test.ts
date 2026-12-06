@@ -6,8 +6,7 @@
  * native addons (voice captures in the renderer). opencode, pi and
  * Antigravity are downloaded into ClaudeUI's managed store, so no package,
  * release zip or server tarball may carry their `vendor/<id>-cli` directories,
- * and `postinstall` installs opencode and pi into the store for development
- * (Antigravity: `bun run ensure-antigravity`).
+ * and `postinstall` installs their tested versions for development on supported hosts.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -82,17 +81,22 @@ describe('release workflows', () => {
 })
 
 describe('postinstall', () => {
-  it('runs the postinstall build target, which installs opencode and pi into the managed store', async () => {
+  it('runs the postinstall build target, which installs the three unbundled harnesses into the managed store', async () => {
     expect(pkg.scripts.postinstall).toBe('node scripts/build.mjs postinstall')
     const { targets }: any = await import('../../../../scripts/lib/build-targets.mjs')
-    const stages = targets({ quiet: true, childEnv: {} }).postinstall
-    const group = stages.find((s: any) => s.parallel)
-    for (const id of ['opencode', 'pi']) {
-      const member = group.parallel.find((m: any) => m.label === `ensure-${id}`)
-      expect(member.steps[0][1][0]).toBe(`scripts/ensure-${id}.mjs`)
-      expect(pkg.scripts[`ensure-${id}` as keyof typeof pkg.scripts]).toBe(
-        `node scripts/build.mjs ensure-${id}`
-      )
+    const built = targets({ quiet: true, childEnv: {} })
+    const group = built.postinstall.find((s: any) => s.parallel)
+    for (const id of ['opencode', 'pi', 'antigravity'] as const) {
+      const ensure = `ensure-${id}` as const
+      const update = `update-${id}` as const
+      const member = group.parallel.find((m: any) => m.label === ensure)
+      expect(member.steps).toEqual([['bun', [`scripts/${ensure}.mjs`, '--quiet']]])
+      expect(built[ensure]).toEqual([member])
+      expect(built[update][0].steps).toEqual([
+        ['bun', [`scripts/${ensure}.mjs`, '--quiet', '--force']]
+      ])
+      expect(pkg.scripts[ensure]).toBe(`node scripts/build.mjs ${ensure}`)
+      expect(pkg.scripts[update]).toBe(`node scripts/build.mjs ${update}`)
     }
   })
 })

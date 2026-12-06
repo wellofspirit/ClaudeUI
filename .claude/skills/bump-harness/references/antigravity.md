@@ -58,7 +58,8 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
 
 ## Gates
 
-- `bun run update-antigravity` installs the tested managed copy. The suite does not select that
+- `postinstall` and `bun run ensure` install the tested managed copy on supported hosts (Windows skips).
+  `bun run update-antigravity` reinstalls it after a bump. The suite does not select that
   copy automatically: set `CLAUDEUI_ANTIGRAVITY_CLI` to the executable just installed.
 - `AGY_INTEGRATION_TESTS=1 bun run test:integration src/integration/antigravity`. Check that
   actual model calls ran; a skipped suite has not passed. Report skips and untested platforms.

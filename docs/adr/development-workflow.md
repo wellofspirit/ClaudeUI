@@ -330,10 +330,10 @@ original incident) is caught early.
   `out/build-info.json` (release builds with their channel), every packaged desktop build and server archive carries an
   install marker (ADR-120, ADR-122), and a mac release build fails instead of signing ad-hoc when `MAC_CERT_P12` is
   missing (changed 2026-11-25).
-- No artifact carries `vendor/opencode-cli` or `vendor/pi-cli` (ADR-082 §8): a fresh server has none until an admin
+- No artifact carries a vendored opencode, pi or Antigravity (ADR-082 §8): a fresh server has none until an admin
   installs them from Settings › Harnesses › Installed. `packaging.test.ts` holds this (it parses
-  `electron-builder.yml` and the workflows). CI's `bun install` postinstall installs opencode and pi into the
-  runner's managed store, so CI exercises the download path.
+  `electron-builder.yml` and the workflows). CI's `bun install` postinstall installs the supported managed harnesses into the
+  runner's store, so CI exercises the download path (Antigravity skips on Windows).
 - The server artifact's layout is the executable beside `out/renderer` (the one UI build, ADR-099); the server
   resolves its app path to the directory holding it, and `locateBunClaude()` reads
   `<appPath>/vendor/claude-cli/bun-claude[.exe]` whenever the path is not an `app.asar` path.

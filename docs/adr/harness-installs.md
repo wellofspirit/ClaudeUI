@@ -181,19 +181,19 @@ would treat it as its own envelope). See remote-access.md for the capability mod
 
 ### §8 Unbundling
 
-The installer, release zips and Linux server tarball carry no `vendor/opencode-cli` or `vendor/pi-cli`;
+The installer, release zips and Linux server tarball carry no vendored opencode, pi or Antigravity;
 `electron-builder.yml` ships `vendor/claude-cli` (the Bun binary and `version.json`) only, and
 `src/core/harness/__tests__/packaging.test.ts` fails if a package or workflow carries an unbundled engine. Voice
 needs no loose native addon (voice-capture is in the renderer, ADR-098).
 
-- **Dev and CI use the same path.** `scripts/ensure-{opencode,pi}.mjs` and `scripts/ensure-antigravity.mjs` wrap
+- **Dev and CI use the same path.** `scripts/ensure-{opencode,pi,antigravity}.mjs` wrap
   `scripts/ensure-harness.mjs`, which calls `installHarness(id, <tested>)` under bun into the managed store
   (`CLAUDEUI_HARNESS_STORE` moves it); a valid install is kept. `update-*` (`--force`) moves the installed tested
   version into `.trash/` and installs again,
   failing, changing nothing, only when the move is refused; close sessions first (a running pi loads assets relative
   to its executable). `ensure-*` skips a harness `harnessInstallable` says no to (no release for this platform).
-  `postinstall` runs the opencode and pi ensures; it does **not** run `ensure-antigravity` yet. Use
-  `bun run ensure-antigravity` for the tested copy, `bun run update-antigravity` to reinstall it. The opencode and
+  `postinstall` runs the same four-member group as `bun run ensure`: Claude Code plus the tested opencode, pi and
+  Antigravity (added 2026-12-05; skipped on Windows). No packaging target runs the three managed installs. The opencode and
   pi integration suites use the real store; Antigravity's uses `CLAUDEUI_ANTIGRAVITY_CLI` or `~/.local/bin/agy`.
   Each skips when its executable is missing. pi's version-exact docs are read from `vendor/pi-src/`.
 - **`claudeui-server` gets no special path**: a fresh server has no managed opencode, pi or Antigravity until an

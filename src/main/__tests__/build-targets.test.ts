@@ -35,6 +35,7 @@ const build = (opts: { quiet?: boolean; platform?: string; env?: Record<string, 
     platform: opts.platform ?? 'win32'
   })
 
+const ensureLabels = ['ensure-cli', 'ensure-opencode', 'ensure-pi', 'ensure-antigravity']
 const memberLabels = (stage: any) => stage.parallel.map((m: any) => m.label)
 
 describe('postinstall', () => {
@@ -44,7 +45,7 @@ describe('postinstall', () => {
     expect(stages[0].label).toBe('electron install')
     expect(stages[0].keepGoing).toBeUndefined() // a failed Electron download still stops
     expect(stages[1].label).toBe('native deps')
-    expect(memberLabels(stages[2])).toEqual(['ensure-cli', 'ensure-opencode', 'ensure-pi'])
+    expect(memberLabels(stages[2])).toEqual(ensureLabels)
   })
 
   it('lets the native stage fail without stopping the ensures', () => {
@@ -61,10 +62,10 @@ describe('postinstall', () => {
 })
 
 describe('ensure', () => {
-  it('is the same three-member parallel group postinstall ends with', () => {
+  it('is the same four-member parallel group postinstall ends with', () => {
     const t = build()
     expect(t.ensure).toHaveLength(1)
-    expect(memberLabels(t.ensure[0])).toEqual(['ensure-cli', 'ensure-opencode', 'ensure-pi'])
+    expect(memberLabels(t.ensure[0])).toEqual(ensureLabels)
     expect(t.ensure[0]).toEqual(t.postinstall[2])
   })
 
@@ -117,10 +118,12 @@ describe('the other targets keep their shape', () => {
         'build:win',
         'ensure',
         'ensure-cli',
+        'ensure-antigravity',
         'ensure-opencode',
         'ensure-pi',
         'postinstall',
         'update-cli',
+        'update-antigravity',
         'update-opencode',
         'update-pi'
       ].sort()

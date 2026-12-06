@@ -96,11 +96,11 @@ export function targets({ quiet, childEnv, platform = process.platform }) {
       ]
     }
   ]
-  // opencode and pi install into ClaudeUI's managed store through the
+  // opencode, pi and Antigravity install into ClaudeUI's managed store through the
   // app's own installer (`scripts/ensure-harness.mjs`, ADR-082 §8), which is
   // TypeScript: bun runs it. A host without a reviewed release exits 0 with
   // a skip line; real failures exit non-zero and stop the target. No build target
-  // runs these: packages no longer carry opencode or pi, and development
+  // runs these: packages carry none of the three, and development
   // gets them from `postinstall`.
   const ensureHarness = (id, update) => [
     {
@@ -193,8 +193,8 @@ export function targets({ quiet, childEnv, platform = process.platform }) {
     ...stampInstallMarker(winDir, 'win')
   ]
 
-  // The CLI and the two harnesses, installed together. The members share no
-  // outputs except the harness store's `.staging` dir: the two installs
+  // The CLI and the three managed harnesses, installed together. The members share no
+  // outputs except the harness store's `.staging` dir: the managed installs
   // share its stale-entry sweep (`store-writer.ts` cleanStaleEntries, 1 h
   // mtime guard), which is safe unless an install runs longer than an hour.
   // Every member runs to completion, so one run reports every failure.
@@ -203,7 +203,8 @@ export function targets({ quiet, childEnv, platform = process.platform }) {
       parallel: [
         ...ensureCli(false),
         ...ensureHarness('opencode', false),
-        ...ensureHarness('pi', false)
+        ...ensureHarness('pi', false),
+        ...ensureHarness('antigravity', false)
       ]
     }
   ]
@@ -275,6 +276,8 @@ export function targets({ quiet, childEnv, platform = process.platform }) {
     'ensure-opencode': [...ensureHarness('opencode', false)],
     'update-opencode': [...ensureHarness('opencode', true)],
     'ensure-pi': [...ensureHarness('pi', false)],
-    'update-pi': [...ensureHarness('pi', true)]
+    'update-pi': [...ensureHarness('pi', true)],
+    'ensure-antigravity': [...ensureHarness('antigravity', false)],
+    'update-antigravity': [...ensureHarness('antigravity', true)]
   }
 }

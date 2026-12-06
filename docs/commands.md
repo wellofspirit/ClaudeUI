@@ -18,13 +18,12 @@ source file, incremental typecheck) is in the root `CLAUDE.md`, "Fast loop".
 
 ## Engines and native modules
 
-- `bun run ensure` — the Claude Code binary and the tested opencode and pi, together; `postinstall` runs it after the native rebuild
+- `bun run ensure` — the Claude Code binary and the tested opencode, pi and Antigravity, together; `postinstall` runs it after the native rebuild
 - `bun run ensure-cli` / `update-cli` — (re)build the patched `bun-claude` binary and boot-probe it; version pinned by `package.json#claudeCliVersion`, which must equal `src/shared/harness-manifests/claude.json#tested`
-- `bun run ensure-opencode` / `ensure-pi` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it
-- `bun run ensure-antigravity` / `bun run update-antigravity` — install or reinstall the tested Antigravity in the managed store on macOS and Linux; skips on Windows. Neither `ensure` nor `postinstall` installs Antigravity yet
+- `bun run ensure-opencode` / `ensure-pi` / `ensure-antigravity` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it. Antigravity installs on supported macOS and Linux hosts and skips on Windows
 - `bun run rebuild:native` — rebuild native modules (node-pty) for the Electron ABI; `postinstall` already does this
 
-Only Claude Code is vendored (`vendor/claude-cli`). opencode and pi install into ClaudeUI's managed store
+Only Claude Code is vendored (`vendor/claude-cli`). opencode, pi and Antigravity install into ClaudeUI's managed store
 `~/.claude/ui/harnesses` (ADR-082 §8). No engine is forked: opencode is the upstream npm release, digest-checked by
 the harness installer (ADR-081, ADR-082 §4). The upstream source checkouts in `vendor/<engine>-src/` are gitignored
 and excluded from ESLint and electron-builder; the rules for reading them are in the root `CLAUDE.md`,
