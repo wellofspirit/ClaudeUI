@@ -1207,6 +1207,8 @@ export function describeDelivery(result: DeliveryResult): string {
           return 'held (the session is closed; it sees the message at its next turn, and ClaudeUI does not reopen it for this)'
         case 'budget-exhausted':
           return 'held (the session has used its agent-started turns since its user last spoke; it sees the message at its next turn)'
+        case 'handoff-pending':
+          return 'held (the session is handing off to a new session; if it does, the message goes to the new session, otherwise to this one once the hand-off settles)'
         default:
           return "held until the session's next turn"
       }

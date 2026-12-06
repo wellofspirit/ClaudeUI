@@ -81,6 +81,7 @@ import {
   withSessionCards
 } from '../session-links'
 import {
+  describeDelivery,
   configureSessionTools,
   handoffFileName,
   handoffsDir,
@@ -2322,6 +2323,14 @@ describe('the host-wide Session tools setting', () => {
     }
     expect(sessionToolsAvailable()).toBe(true)
     expect((await runSessionTool(p.caller, 'session_list', {})).isError).toBeUndefined()
+  })
+})
+
+describe('describeDelivery', () => {
+  it('tells the sender a message is held because the session is handing off', () => {
+    expect(describeDelivery({ result: 'held', why: 'handoff-pending' })).toMatch(
+      /^held \(the session is handing off to a new session; if it does, the message goes to the new session/
+    )
   })
 })
 
