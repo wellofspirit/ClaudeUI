@@ -67,10 +67,18 @@ offered an update. Rotating the key ships the new public key in a release signed
 
 An admin can rebuild ClaudeUI from source and restart into it, so a change made with an agent on a remote host can be
 tried without touching that machine. Trees are the host's own list: the source checkout of a local build (or the
-admin-set source) and its git worktrees; a client never supplies a path. The build (`build:stage`) never runs
-`ensure-cli` (a worktree's `vendor/` is the main checkout's), is refused when the tree's Claude Code or lockfile
-differ from what is installed, writes into a staging directory (never the running install or the tree's `dist/`) and
-is applied through the same swap, health and rollback as an update.
+admin-set source) and its git worktrees; a client never supplies a path. A worktree's build
+(`build:stage`) never runs `ensure-cli` (its `vendor/` is the main checkout's) and is refused when the tree's Claude
+Code or lockfile differ from what is installed. The main checkout's build starts with
+`bun install --frozen-lockfile` (`build:stage --install`), whose postinstall runs Electron's install, the native
+modules, and ensure-cli, ensure-opencode and ensure-pi, so it is not refused for a missing `node_modules` or a
+vendored Claude Code other than the pin. That install writes the main checkout's `node_modules`, the `vendor/`
+shared by every worktree (ensure-cli empties and rewrites `vendor/claude-cli`), the harness store and caches, so a
+remote admin can disrupt local worktrees and dev apps. Every build, whatever the tree, checks that the packaged Claude
+Code equals the pin read at its start, binary included, before anything is staged. The build writes into a staging directory (never
+the running install or the tree's `dist/`) and is applied through the same swap, health and rollback as an update.
+(Changed 2026-12-03: the main checkout's build installs its dependencies first; before, every tree's build was
+refused until they were installed by hand.)
 
 ## The headless server supervises itself and keeps one folder per version (ADR-122)
 

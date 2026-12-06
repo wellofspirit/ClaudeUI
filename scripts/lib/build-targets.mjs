@@ -16,6 +16,14 @@
 import { posix, win32 } from 'node:path'
 
 /**
+ * The flag that makes `build:stage` start with `bun install --frozen-lockfile`
+ * (the desktop app passes it for the main checkout's rebuild). The app checks
+ * a tree's copy of this file for this export before passing it, so an older
+ * checkout keeps running without it.
+ */
+export const BUILD_STAGE_INSTALL = '--install'
+
+/**
  * Why a `build*` target must not run while CLAUDEUI_CLI_VENDOR_DIR is set, or
  * null when it may. Packaging always copies `vendor/claude-cli`
  * (electron-builder.yml), so an overridden dir would build a package around a
@@ -59,12 +67,25 @@ export function stageTargetRefusal(target, env, platform = process.platform) {
 }
 
 /**
+ * Why the install flag must not run as asked, or null: it belongs to
+ * `build:stage` alone.
+ *
+ * @param {string} target
+ * @param {boolean} install  whether the flag was given
+ */
+export function stageInstallRefusal(target, install) {
+  if (!install || target === 'build:stage') return null
+  return `build.mjs: refusing ${BUILD_STAGE_INSTALL} on "${target}": only build:stage takes it`
+}
+
+/**
  * @param {object} opts
  * @param {boolean} opts.quiet   quiet-by-default output: pass --quiet / --logLevel warn
  * @param {NodeJS.ProcessEnv} opts.childEnv  the env children inherit (FORCE_COLOR already set)
  * @param {string} [opts.platform]  host platform (boot-probe is warn-only on darwin)
+ * @param {boolean} [opts.install]  build:stage starts with `bun install --frozen-lockfile`
  */
-export function targets({ quiet, childEnv, platform = process.platform }) {
+export function targets({ quiet, childEnv, platform = process.platform, install = false }) {
   const Q = quiet ? ['--quiet'] : []
   const LL = quiet ? ['--logLevel', 'warn'] : []
 
@@ -233,7 +254,14 @@ export function targets({ quiet, childEnv, platform = process.platform }) {
     // other tree; the app checks instead that the tree's `claudeCliVersion`
     // matches what `vendor/claude-cli` holds. Output only into
     // CLAUDEUI_BUILD_OUT (`stageTargetRefusal` makes it required).
+    // With BUILD_STAGE_INSTALL (the app passes it for the main checkout only)
+    // it starts with `bun install --frozen-lockfile`, whose postinstall runs
+    // ensure-cli among the rest, so that one run does write vendor/claude-cli
+    // (ADR-121); without the flag the target is unchanged.
     'build:stage': [
+      ...(install
+        ? [{ label: 'bun install', steps: [['bun', ['install', '--frozen-lockfile']]] }]
+        : []),
       { parallel: [...typecheckStages, ...electronViteBuild] },
       ...stampBuildInfo,
       ...(platform === 'darwin' ? macPackage : platform === 'win32' ? winPackage : [])

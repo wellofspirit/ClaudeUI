@@ -2,8 +2,9 @@ name: Set up workspace
 description: >-
   Node, bun, the install/CLI/Electron caches, `bun install` (with its
   postinstall) and the native rebuild: everything a CI job needs before it
-  can typecheck, test or build. Shared by every job in ci.yml, on Linux, macOS
-  and Windows (the Windows-only steps mirror pre-release.yml's build job).
+  can typecheck, test or build. Shared by every job in ci.yml and the release
+  workflows' tests jobs, on Linux, macOS and Windows (the Windows-only steps
+  mirror pre-release.yml's build job).
 runs:
   using: composite
   steps:

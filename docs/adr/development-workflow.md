@@ -290,13 +290,17 @@ mockup preview shipped that way).
 ## CI type-checks, lints and builds every PR, and releases are built from `pre-release` and `main` (ADR-061)
 
 `.github/workflows/`: `ci.yml` (pull requests and manual dispatch), `pre-release.yml` (push to `pre-release`) and
-`release.yml` (the mirrored release workflow for `main`). The two release workflows are kept in sync by hand; there
-is no unit test for a workflow, a YAML parse of both and a diff of their divergence is the check.
+`release.yml` (the mirrored release workflow for `main`). The two release workflows are kept in sync by hand; a YAML parse of both and a diff of their divergence is the
+check. `src/core/harness/__tests__/packaging.test.ts` pins that their `tests` jobs are identical and read-only,
+that the `release` job needs every other job, and that it refuses a version that is already tagged.
 
 ### §1 PR gates build everything buildable on Linux
 
 `ci.yml` runs on pull requests only (a push to any other branch runs nothing until it is opened as a PR; pushes to
-`pre-release` and `main` run the release workflows, which carry their own test step before any tag is published).
+`pre-release` and `main` run the release workflows, which carry their own tests before any tag is published: a
+`tests` job, 3 shards on each desktop OS with a read-only token, that the `release` job needs; changed 2026-12-03
+from a test step in each build job, whose unsharded run tripped wall-clock budget tests. The build job now packages,
+signs and uploads its artifacts even when a shard fails; nothing is published).
 Its `gates` job on `ubuntu-latest`: `bun run typecheck`, `bun run lint`, `bun run format:check` (Prettier cache keyed
 on content), `bunx electron-vite build` (the one renderer build), then `build:server`, `build:server:compile` and a
 `--help` boot smoke of the compiled `claudeui-server`. These are **gates, not artifacts**: nothing is uploaded, and
@@ -320,7 +324,7 @@ original incident) is caught early.
 - The mac and Windows server zips are steps appended to the desktop `build` matrix job (host-native
   `build:server:compile`, which carries `verify:sqlite`, a stage directory and an archive); they stage
   `vendor/claude-cli`. The Linux tarballs are a `server` matrix job (`ubuntu-latest` for x64, `ubuntu-24.04-arm` for
-  arm64, everything host-native, so no cross-compilation). The `release` job needs `[version, build, server]`.
+  arm64, everything host-native, so no cross-compilation). The `release` job needs `[version, build, server, tests]`.
 - Every cache key in the Linux job carries `runner.arch`; the Claude CLI source-binary cache has no cross-arch
   fallback (an x64 ELF restored onto the arm runner would extract as if native).
 - Tarballs, not bare uploads, because `actions/upload-artifact` strips the executable bit; the mac zip carries it in

@@ -3,6 +3,8 @@
  *
  * A rebuild's progress from a recorded `scripts/build.mjs build:stage -v` run.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BuildProgress, MAX_LINE, expectedStageLabels } from '../progress'
 
@@ -90,6 +92,76 @@ describe('BuildProgress', () => {
     p.push('  ✓ electron-vite build (20.0s)')
     expect(p.failure()).toEqual({ label: 'typecheck:node', code: 2 })
     expect(p.currentStage()).toBe('typecheck:node ‖ typecheck:web ‖ electron-vite build')
+  })
+
+  it('replays a real build:stage --install run (macOS, fresh tree) stage for stage', () => {
+    // Recorded 2026-12-03 from `bun scripts/build.mjs build:stage --install -v` in a fresh checkout
+    // (no node_modules, no vendor): bun install's postinstall prints its own [1/3]…[3/3].
+    const log = readFileSync(
+      join(__dirname, 'fixtures', 'build-stage-install-darwin.txt'),
+      'utf8'
+    ).split('\n')
+    let t = 0
+    const p = new BuildProgress(() => ++t, scrub, expectedStageLabels('darwin', { install: true }))
+    const accepted = log.filter((line) => p.push(line))
+    expect(accepted).toEqual(
+      expectedStageLabels('darwin', { install: true }).map((l, i) => `[${i + 1}/7] ${l}`)
+    )
+    p.finish()
+    expect(p.stages().map((s) => [s.label, s.state])).toEqual(
+      expectedStageLabels('darwin', { install: true }).map((l) => [l, 'done'])
+    )
+    expect(p.failure()).toBeNull()
+  })
+
+  describe('with bun install as the first stage', () => {
+    // What build.mjs prints: the outer run, with the nested postinstall's own lines streamed in.
+    const NESTED = [
+      '[1/7] bun install',
+      '$ bun install --frozen-lockfile',
+      '[1/3] electron install',
+      '[2/3] native deps',
+      '  ✗ native deps failed (exit 1)',
+      '[3/3] ensure-cli ‖ ensure-opencode ‖ ensure-pi',
+      '  ✗ ensure-cli failed (exit 1)',
+      '[4/4] something'
+    ]
+
+    it('ignores the nested [i/N] lines: one running stage, the outer total', () => {
+      const p = new BuildProgress(() => 0, scrub, expectedStageLabels('darwin', { install: true }))
+      for (const line of NESTED) p.push(line)
+      const s = p.stages()
+      expect(s).toHaveLength(7)
+      expect(s[0]).toMatchObject({ label: 'bun install', state: 'running' })
+      expect(s[1].label).toBe('typecheck:node ‖ typecheck:web ‖ electron-vite build')
+      expect(p.currentStage()).toBe('bun install')
+      p.push('[2/7] typecheck:node ‖ typecheck:web ‖ electron-vite build')
+      expect(p.stages()[0].state).toBe('done')
+    })
+
+    it('a nested failure is not the failure; the outer one at bun install is', () => {
+      const p = new BuildProgress(() => 0, scrub)
+      for (const line of NESTED) p.push(line)
+      expect(p.failure()).toBeNull()
+      p.push('  ✗ bun install failed (exit 1)')
+      expect(p.failure()).toEqual({ label: 'bun install', code: 1 })
+    })
+
+    it('a failure names the current stage or one of its members, nothing else', () => {
+      const p = new BuildProgress(() => 0, scrub)
+      p.push('[1/6] stamp build-info')
+      p.push('  ✗ codesign failed (exit 1)')
+      expect(p.failure()).toBeNull()
+      p.push('  ✗ stamp build-info failed (exit 3)')
+      expect(p.failure()).toEqual({ label: 'stamp build-info', code: 3 })
+    })
+
+    it('puts bun install first in the expected labels, on both hosts', () => {
+      for (const platform of ['darwin', 'win32'] as const) {
+        const base = expectedStageLabels(platform)
+        expect(expectedStageLabels(platform, { install: true })).toEqual(['bun install', ...base])
+      }
+    })
   })
 
   it('an unexpected stage count falls back to numbered pending stages', () => {

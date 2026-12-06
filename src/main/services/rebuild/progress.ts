@@ -6,6 +6,12 @@
  * Stages not reached yet are listed as pending, with the labels the host
  * expects for `build:stage` when the count matches, else `Stage k`.
  *
+ * With `bun install` as the first stage its nested postinstall prints its own
+ * `[i/N]` and `✗ … failed` lines: a stage line counts only when it is the next
+ * index and carries the first total seen, a failure line only when it names the
+ * current stage (or one of its members), so a nested failure is reported at
+ * `bun install`.
+ *
  * Lines are untrusted text: colour codes are stripped, local paths replaced
  * (`scrub`), and the length capped before anything reaches a view.
  */
@@ -22,18 +28,23 @@ const FAILED_RE = /^\s*✗\s+(.+?)\s+failed \(exit (\d+)\)\s*$/
 export const MAX_LINE = 300
 
 /** The `build:stage` stage labels `scripts/lib/build-targets.mjs` prints, per host. */
-export function expectedStageLabels(platform: 'darwin' | 'win32'): string[] {
+export function expectedStageLabels(
+  platform: 'darwin' | 'win32',
+  opts: { install?: boolean } = {}
+): string[] {
   const prepare = 'typecheck:node ‖ typecheck:web ‖ electron-vite build'
-  return platform === 'darwin'
-    ? [
-        prepare,
-        'stamp build-info',
-        'electron-builder --mac --dir',
-        'stamp install-marker',
-        'codesign',
-        'xattr -cr'
-      ]
-    : [prepare, 'stamp build-info', 'electron-builder --win --dir', 'stamp install-marker']
+  const stages =
+    platform === 'darwin'
+      ? [
+          prepare,
+          'stamp build-info',
+          'electron-builder --mac --dir',
+          'stamp install-marker',
+          'codesign',
+          'xattr -cr'
+        ]
+      : [prepare, 'stamp build-info', 'electron-builder --win --dir', 'stamp install-marker']
+  return opts.install ? ['bun install', ...stages] : stages
 }
 
 export class BuildProgress {
@@ -56,17 +67,27 @@ export class BuildProgress {
     this.last = clean.length > MAX_LINE ? `${clean.slice(0, MAX_LINE - 1)}…` : clean
     const stage = STAGE_RE.exec(line)
     if (stage) {
+      const index = Number(stage[1])
+      const total = Number(stage[2])
+      if (index !== this.started.length + 1 || (this.total !== 0 && total !== this.total))
+        return false
       const t = this.now()
       const prev = this.started.at(-1)
       if (prev && prev.endedAt === undefined) prev.endedAt = t
-      this.total = Math.max(this.total, Number(stage[2]))
+      this.total = total
       this.started.push({ label: this.scrub(stage[3].trim()).slice(0, MAX_LINE), at: t })
       return true
     }
     const failed = FAILED_RE.exec(line)
-    if (failed && !this.failed)
+    if (failed && !this.failed && this.isCurrent(this.scrub(failed[1])))
       this.failed = { label: this.scrub(failed[1]), code: Number(failed[2]) }
     return false
+  }
+
+  /** `label` is the running stage or one of its ` ‖ ` members. */
+  private isCurrent(label: string): boolean {
+    const cur = this.started.at(-1)?.label
+    return cur !== undefined && (label === cur || cur.split(' ‖ ').includes(label))
   }
 
   /** The build ended (exit 0): the running stage is done. */

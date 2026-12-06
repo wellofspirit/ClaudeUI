@@ -19,7 +19,13 @@ import { join, resolve } from 'node:path'
 import { expectedStageLabels } from '../services/rebuild/progress'
 
 const mod: any = await import('../../../scripts/lib/build-targets.mjs')
-const { targets, vendorOverrideRefusal, stageTargetRefusal } = mod
+const {
+  targets,
+  vendorOverrideRefusal,
+  stageTargetRefusal,
+  stageInstallRefusal,
+  BUILD_STAGE_INSTALL
+} = mod
 
 const childEnv = {
   PATH: '/bin',
@@ -28,8 +34,11 @@ const childEnv = {
   // Windows env keys are case-insensitive: any spelling must go.
   nodefaultcurrentdirectoryinexepath: '1'
 }
-const build = (opts: { quiet?: boolean; platform?: string; env?: Record<string, string> } = {}) =>
+const build = (
+  opts: { quiet?: boolean; platform?: string; env?: Record<string, string>; install?: boolean } = {}
+) =>
   targets({
+    install: opts.install,
     quiet: opts.quiet ?? true,
     childEnv: { ...childEnv, ...opts.env },
     platform: opts.platform ?? 'win32'
@@ -325,6 +334,8 @@ describe('build:stage (the local rebuild)', () => {
   const OUT = '/stage/rebuild-0123abcd'
   const stage = (platform: string, env: Record<string, string> = { CLAUDEUI_BUILD_OUT: OUT }) =>
     build({ platform, env })['build:stage']
+  const install = (platform: string) =>
+    build({ platform, env: { CLAUDEUI_BUILD_OUT: OUT }, install: true })['build:stage']
   const printed = (stages: any[]) =>
     stages.map((s) => (s.parallel ? memberLabels(s).join(' ‖ ') : s.label))
 
@@ -398,8 +409,56 @@ describe('build:stage (the local rebuild)', () => {
     '%s prints the stage labels the rebuild progress expects',
     (platform) => {
       expect(printed(stage(platform))).toEqual(expectedStageLabels(platform))
+      expect(printed(install(platform))).toEqual(expectedStageLabels(platform, { install: true }))
     }
   )
+
+  describe('with the install flag', () => {
+    it.each(['darwin', 'win32'] as const)(
+      "%s: postinstall's stage count differs from build:stage --install's (progress tells the nested [i/N] lines apart by N)",
+      (platform) => {
+        expect(build({ platform }).postinstall.length).not.toBe(install(platform).length)
+      }
+    )
+
+    it.each(['darwin', 'win32'] as const)(
+      '%s starts with a sequential `bun install --frozen-lockfile`, the rest unchanged',
+      (platform) => {
+        const stages = install(platform)
+        expect(stages[0]).toEqual({
+          label: 'bun install',
+          steps: [['bun', ['install', '--frozen-lockfile']]]
+        })
+        expect(stages[0].keepGoing).toBeUndefined()
+        expect(stages.slice(1)).toEqual(stage(platform))
+      }
+    )
+
+    it('without it nothing mentions bun install', () => {
+      expect(JSON.stringify(stage('darwin'))).not.toContain('"install"')
+    })
+
+    it('the flag is accepted on build:stage only', () => {
+      expect(BUILD_STAGE_INSTALL).toBe('--install')
+      expect(stageInstallRefusal('build:stage', true)).toBeNull()
+      expect(stageInstallRefusal('build:mac', false)).toBeNull()
+      for (const t of ['build', 'build:mac', 'build:win', 'postinstall', 'ensure-cli'])
+        expect(stageInstallRefusal(t, true)).toContain(t)
+    })
+
+    it('build.mjs exits 2 on build:mac --install, before running any stage', () => {
+      const env: Record<string, string | undefined> = { ...process.env }
+      delete env.CLAUDEUI_CLI_VENDOR_DIR
+      const r = spawnSync(
+        process.execPath,
+        [resolve(__dirname, '../../../scripts/build.mjs'), 'build:mac', '--install'],
+        { env, encoding: 'utf8', timeout: 30000 }
+      )
+      expect(r.status).toBe(2)
+      expect(r.stderr).toContain('--install')
+      expect(r.stdout).not.toContain('[1/')
+    })
+  })
 
   describe('stageTargetRefusal', () => {
     it('refuses without CLAUDEUI_BUILD_OUT, or with a relative one', () => {

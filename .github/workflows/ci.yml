@@ -6,12 +6,12 @@ name: CI
 # pre-release had already started publishing a tag. This workflow runs the full
 # headless gate set on every PR, independently
 # of the release path (it publishes nothing and does not gate the release
-# workflows, which keep their own build+test step before the release job).
+# workflows, which run their own sharded tests job that the release job needs).
 #
 # The gates job runs on ubuntu-latest. The tests run on Linux, macOS and
 # Windows, so an OS-specific regression is caught BEFORE merge rather than at
-# push-to-pre-release time (release.yml / pre-release.yml keep their own test
-# step before any tag is published).
+# push-to-pre-release time (release.yml / pre-release.yml run their own sharded
+# tests job before any tag is published).
 #
 # The build steps at the end are gates, not artifacts: the electron-vite build
 # (one renderer build, desktop + web) catches vite-config regressions that

@@ -58,9 +58,11 @@ as-built map: modules, the files they write, the protocols between them, and the
   relaunch, and a swap (whose backup would be that build), is refused until the seal lands, for at most 5 minutes
   after the marker (`build:unpack` never signs). A swap names the install's build as `fromBuild` (what it backs up
   and rolls back to); a relaunch names the running process's.
-- **Rebuild.** A tree from the host's list is built with `bun scripts/build.mjs build:stage` (no `ensure-cli`) into
-  `updates/desktop/rebuild-<t8>`, copied through an extract container to the staging name, and applied as a swap with
-  `source: 'rebuild'` (an equal or older version is allowed; no codesign identity check).
+- **Rebuild.** A tree from the host's list is built with `bun scripts/build.mjs build:stage` into
+  `updates/desktop/rebuild-<t8>`: a worktree without `ensure-cli`, the main checkout with `--install` (first stage
+  `bun install --frozen-lockfile`, whose postinstall runs ensure-cli and rewrites the shared `vendor/claude-cli`;
+  ADR-121). The packaged `claude-cli/version.json` must equal the tree's pin, with a non-empty `bun-claude` beside it, before staging. The result is copied
+  through an extract container to the staging name, and applied as a swap with `source: 'rebuild'` (an equal or older version is allowed; no codesign identity check).
 - **Server.** See [remote.md](remote.md): the monitor restarts the worker on exit code 75; an update lands in
   `versions/<v>/`, `current` switches, and a worker that is not healthy within 90 s is replaced by the previous one.
 
