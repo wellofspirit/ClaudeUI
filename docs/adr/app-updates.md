@@ -71,7 +71,7 @@ admin-set source) and its git worktrees; a client never supplies a path. A workt
 (`build:stage`) never runs `ensure-cli` (its `vendor/` is the main checkout's) and is refused when the tree's Claude
 Code or lockfile differ from what is installed. The main checkout's build starts with
 `bun install --frozen-lockfile` (`build:stage --install`), whose postinstall runs Electron's install, the native
-modules, and ensure-cli, ensure-opencode and ensure-pi, so it is not refused for a missing `node_modules` or a
+modules, and ensure-cli, ensure-opencode, ensure-pi and ensure-antigravity, so it is not refused for a missing `node_modules` or a
 vendored Claude Code other than the pin. That install writes the main checkout's `node_modules`, the `vendor/`
 shared by every worktree (ensure-cli empties and rewrites `vendor/claude-cli`), the harness store and caches, so a
 remote admin can disrupt local worktrees and dev apps. Every build, whatever the tree, checks that the packaged Claude
