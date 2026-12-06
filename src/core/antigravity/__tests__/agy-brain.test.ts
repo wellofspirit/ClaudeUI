@@ -321,8 +321,11 @@ describe('removeAgyBrainDir', () => {
         first = false
         return st
       }
-      // Every later look sees another inode under the same name.
-      return Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: st.ino + 1 })
+      // Every later look sees another inode under the same name. Not `st.ino + 1`: an NTFS file
+      // id can exceed 2^53, where adding 1 yields the same number.
+      return Object.assign(Object.create(Object.getPrototypeOf(st)), st, {
+        ino: st.ino === 1 ? 2 : 1
+      })
     }
     const res = await removeAgyBrainDir(dirs, ID, { fs: { lstat } })
     expect(res).toMatchObject({ outcome: 'refused', reason: expect.stringMatching(/changed/) })
