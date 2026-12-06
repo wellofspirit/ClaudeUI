@@ -266,6 +266,10 @@ describe('rebuilds', () => {
   })
 
   it('a rebuild refused for an unwritable install folder says why without the folder', async () => {
+    fs.writeFileSync(
+      path.join(root, 'package.json'),
+      JSON.stringify({ name: 'claudui', claudeCliVersion: '2.1.330' })
+    )
     const { h } = host({
       probes: {
         canWriteDir: () => false,
@@ -274,7 +278,15 @@ describe('rebuilds', () => {
       },
       rebuilder: {
         listTrees: async () => [
-          { id: '0123456789abcdef', path: root, name: 't', branch: 'b', commit: 'c', dirty: 0 }
+          {
+            id: '0123456789abcdef',
+            path: root,
+            name: 't',
+            branch: 'b',
+            commit: 'c',
+            dirty: 0,
+            main: false
+          }
         ],
         precheck: () => null,
         findBun: () => path.join(root, 'bun')
@@ -350,10 +362,22 @@ describe('rebuilds', () => {
     fs.mkdirSync(tree)
     const script = path.join(root, 'fake-build.cjs')
     fs.writeFileSync(script, FAKE_BUILD)
+    fs.writeFileSync(
+      path.join(tree, 'package.json'),
+      JSON.stringify({ name: 'claudui', claudeCliVersion: '2.1.330' })
+    )
     const { h, relaunch } = host({
       rebuilder: {
         listTrees: async () => [
-          { id: '0123456789abcdef', path: tree, name: 't', branch: 'b', commit: 'c', dirty: 0 }
+          {
+            id: '0123456789abcdef',
+            path: tree,
+            name: 't',
+            branch: 'b',
+            commit: 'c',
+            dirty: 0,
+            main: false
+          }
         ],
         precheck: () => null,
         findBun: () => path.join(root, 'bun'),
@@ -362,6 +386,7 @@ describe('rebuilds', () => {
           FAKE_BUILD_MODE: 'ok',
           FAKE_PLATFORM: HOST,
           FAKE_VERSION: '1.0.0',
+          FAKE_CLI_VERSION: '2.1.330',
           FAKE_MARKER: markerJson('1.0.0')
         }),
         spawnBuild: ((_f: string, _a: string[], opts: Parameters<typeof spawn>[2]) =>
