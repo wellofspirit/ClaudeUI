@@ -768,6 +768,9 @@ export class PiSession extends BaseSession {
       .catch(() => {})
   }
 
+  /** See {@link ISession.taintsOnRead}. */
+  readonly taintsOnRead = true
+
   get willQueue(): boolean {
     return this.isProcessing
   }
@@ -1849,6 +1852,9 @@ export class PiSession extends BaseSession {
       }
     }
     let result: 'woke' | 'appended' | 'refused' = 'refused'
+    // Pending until pi puts it in the conversation (its `agent_delivery`): that is when the
+    // model reads it, so that is when the ledger is tainted (`taintsOnRead`).
+    this.pendingNonUser.set(payload.deliveryId, item)
     const delivered = this.deliveryChain.then(async () => {
       result = await this.sendDelivery(payload)
     })
@@ -1859,7 +1865,10 @@ export class PiSession extends BaseSession {
       )
     })
     await this.deliveryChain
-    if (result === 'refused') return 'unavailable'
+    if (result === 'refused') {
+      this.pendingNonUser.delete(payload.deliveryId)
+      return 'unavailable'
+    }
     return result === 'woke' ? 'started' : 'queued'
   }
 
@@ -2049,8 +2058,9 @@ export class PiSession extends BaseSession {
         break
 
       case 'agent_delivery':
-        // The row itself came through `message`; nothing waits on this here.
+        // The row itself came through `message`. A session message is read from here on.
         logger.debug('PiSession', `delivery ${output.deliveryId} arrived`)
+        if (this.pendingNonUser.delete(output.deliveryId)) this.originLedger.nonUserDelivered()
         break
 
       case 'delivery_error':

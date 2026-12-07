@@ -11,7 +11,7 @@
  * suite aliases `better-sqlite3` to); sessions are doubles with one adapter
  * method, because the rule is engine-neutral.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { NonUserItem, NonUserOutcome } from '../../providers/ISession'
 import {
   TurnOriginLedger,
@@ -27,7 +27,10 @@ import {
   deliver,
   flushHeld,
   flushHeldDispatchResults,
+  forwardHandOffHold,
+  releaseHandOffHold,
   reholdNonUserItem,
+  setHandOffProbe,
   sessionOriginState
 } from '../session-delivery'
 
@@ -649,5 +652,197 @@ describe('X-Agent results: origin dispatch-result (ADR-105 §3)', () => {
     // The user's own prompt flush takes it, cap or not.
     expect(await flushHeld(managerOf({ [t]: s }), t)).toBe(true)
     expect(heldInboxCount(t)).toBe(0)
+  })
+})
+
+describe('the turn caps are settings, read at every delivery', () => {
+  const settings = (patch: Record<string, unknown>): void =>
+    syncCore.emit('config:settings-changed', [patch as never])
+  afterEach(() => settings({}))
+
+  it('a smaller agent-turn budget holds sooner, and 0 never holds', async () => {
+    settings({ sessionToolsAgentTurnBudget: 2 })
+    const t = target()
+    const s = fake(['started'])
+    s.originLedger.agentTurnStarted()
+    s.originLedger.agentTurnStarted()
+    expect(await deliver(managerOf({ [t]: s }), t, msg('third'))).toEqual({
+      result: 'held',
+      why: 'budget-exhausted'
+    })
+
+    settings({ sessionToolsAgentTurnBudget: 0 })
+    const u = target()
+    const free = fake(['started'])
+    for (let i = 0; i < AGENT_TURN_BUDGET * 5; i++) free.originLedger.agentTurnStarted()
+    expect(await deliver(managerOf({ [u]: free }), u, msg('the 51st'))).toEqual({
+      result: 'delivered'
+    })
+  })
+
+  it('a dispatch-wake cap of 0 never holds a result', async () => {
+    settings({ sessionToolsDispatchWakeCap: 0 })
+    const t = target()
+    const s = fake(['started'])
+    for (let i = 0; i < DISPATCH_WAKE_CAP * 2; i++) s.originLedger.dispatchWakeStarted()
+    expect(
+      await deliver(
+        managerOf({ [t]: s }),
+        t,
+        msg('done', { origin: 'dispatch-result', wake: true })
+      )
+    ).toEqual({ result: 'delivered' })
+  })
+
+  it('reports the effective budget', () => {
+    settings({ sessionToolsAgentTurnBudget: 0 })
+    const t = target()
+    expect(sessionOriginState(managerOf({ [t]: fake() }), t)?.agentTurnBudget).toBe(Infinity)
+  })
+})
+
+describe('taint follows the read, not the queue', () => {
+  it('a queued item leaves a session that taints on read clean; a session without that is tainted at once', async () => {
+    const t = target()
+    const reads = Object.assign(fake(['queued'], true), { taintsOnRead: true })
+    expect(await deliver(managerOf({ [t]: reads }), t, msg('later'))).toEqual({ result: 'queued' })
+    expect(reads.originLedger.userOriginClean).toBe(true)
+
+    const u = target()
+    const eager = fake(['queued'], true)
+    expect(await deliver(managerOf({ [u]: eager }), u, msg('later'))).toEqual({ result: 'queued' })
+    expect(eager.originLedger.userOriginClean).toBe(false)
+  })
+
+  it('an item that starts a turn taints at once either way: the turn reads it now', async () => {
+    const t = target()
+    const reads = Object.assign(fake(['started']), { taintsOnRead: true })
+    expect(await deliver(managerOf({ [t]: reads }), t, msg('now'))).toEqual({ result: 'delivered' })
+    expect(reads.originLedger.userOriginClean).toBe(false)
+  })
+
+  it('a flushed item queued behind the first follows the same rule', async () => {
+    const t = target()
+    const held = fake(['started'])
+    // Two items held for a closed session...
+    held.isEngineLive = () => false
+    await deliver(managerOf({ [t]: held }), t, msg('one'))
+    await deliver(managerOf({ [t]: held }), t, msg('two'))
+    // ...flushed into one that taints on read: the first starts the turn (tainted), the second queues.
+    const live = Object.assign(fake(['started', 'queued']), { taintsOnRead: true })
+    live.originLedger.userPrompt()
+    const ledger = live.originLedger
+    const spy = vi.spyOn(ledger, 'nonUserDelivered')
+    await flushHeld(managerOf({ [t]: live }), t)
+    expect(live.deliverNonUser).toHaveBeenCalledTimes(2)
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a context-pressure hand-off holds every message until it settles', () => {
+  let pending = new Set<string>()
+  beforeEach(() => {
+    pending = new Set()
+    setHandOffProbe((id) => pending.has(id))
+  })
+  afterEach(() => setHandOffProbe(null))
+
+  it('holds a message to a busy or idle session, and no flush runs while it is pending', async () => {
+    const t = target()
+    pending.add(t)
+    const s = fake(['queued'], true)
+    const m = managerOf({ [t]: s })
+    expect(await deliver(m, t, msg('mid-draft'))).toEqual({
+      result: 'held',
+      why: 'handoff-pending'
+    })
+    s.willQueue = false
+    expect(await deliver(m, t, msg('idle'))).toEqual({ result: 'held', why: 'handoff-pending' })
+    expect(await flushHeld(m, t)).toBe(false)
+    expect(s.deliverNonUser).not.toHaveBeenCalled()
+    expect(s.originLedger.userOriginClean).toBe(true)
+  })
+
+  it('a hand-off that did not happen releases only what the hold kept back, within the caps', async () => {
+    const t = target()
+    const s = fake(['started', 'queued'])
+    const m = managerOf({ [t]: s })
+    // An older note that waits for the user's next prompt (idle, no wake) is not the hold's.
+    expect(await deliver(m, t, note('fyi'))).toEqual({ result: 'held', why: 'idle-no-wake' })
+    pending.add(t)
+    await deliver(m, t, msg('one'))
+    await deliver(m, t, msg('two'))
+    pending.delete(t)
+    expect(await releaseHandOffHold(m, t)).toBe(true)
+    expect(s.deliverNonUser.mock.calls.map(([item]) => item.text)).toEqual(['one', 'two'])
+    expect(heldInboxItems(t).map((r) => r.body)).toEqual(['fyi'])
+    // Released once: a second release has nothing to do.
+    expect(await releaseHandOffHold(m, t)).toBe(false)
+  })
+
+  it('a release never brings back an engine that has gone: the rows wait for the user', async () => {
+    const t = target()
+    const s = fake(['started'])
+    const m = managerOf({ [t]: s })
+    pending.add(t)
+    await deliver(m, t, msg('held'))
+    pending.delete(t)
+    s.isEngineLive = () => false
+    expect(await releaseHandOffHold(m, t)).toBe(false)
+    expect(s.deliverNonUser).not.toHaveBeenCalled()
+    expect(heldInboxItems(t).map((r) => r.body)).toEqual(['held'])
+  })
+
+  it('the forward waits until the new session is busy with its brief (pi is still spawning when run returns)', async () => {
+    const from = target()
+    const to = target()
+    const old = fake(['started'])
+    const spawning = fake(['queued'], false)
+    const m = managerOf({ [from]: old, [to]: spawning })
+    pending.add(from)
+    await deliver(m, from, msg('for the work'))
+    const forwarded = forwardHandOffHold(m, from, to, Promise.resolve(), (row) => row.body)
+    pending.delete(from)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(spawning.deliverNonUser).not.toHaveBeenCalled()
+    spawning.willQueue = true // its brief's turn is running
+    expect(await forwarded).toBe(1)
+    expect(spawning.deliverNonUser).toHaveBeenCalledOnce()
+  })
+
+  it('a hand-off that happened forwards the held session messages to the new session after its brief; the X-Agent rows stay', async () => {
+    const from = target()
+    const to = target()
+    const old = fake(['started'])
+    const fresh = fake(['queued'], true)
+    const m = managerOf({ [from]: old, [to]: fresh })
+    pending.add(from)
+    await deliver(m, from, msg('for the work'))
+    await deliver(
+      m,
+      from,
+      msg('x-agent asks', { from: { key: 'x-agent-message:s-abc234', title: 'impl' } })
+    )
+    await deliver(m, from, msg('x-agent done', { origin: 'dispatch-result', wake: true }))
+    let briefSent!: () => void
+    const brief = new Promise<void>((resolve) => (briefSent = resolve))
+    const forwarded = forwardHandOffHold(m, from, to, brief, (row) => `[fwd] ${row.body}`)
+    pending.delete(from)
+    // Taken off the old inbox at once, but nothing reaches the new session before its brief.
+    await vi.waitFor(() =>
+      expect(heldInboxItems(from).map((r) => r.body)).not.toContain('for the work')
+    )
+    expect(fresh.deliverNonUser).not.toHaveBeenCalled()
+    briefSent()
+    expect(await forwarded).toBe(1)
+    expect(fresh.deliverNonUser).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: '[fwd] for the work', from: FROM })
+    )
+    // The X-Agent's message and result go back to the old session it belongs to.
+    await vi.waitFor(() => expect(old.deliverNonUser).toHaveBeenCalledTimes(2))
+    expect(old.deliverNonUser.mock.calls.map(([item]) => item.origin)).toEqual([
+      'session-message',
+      'dispatch-result'
+    ])
   })
 })

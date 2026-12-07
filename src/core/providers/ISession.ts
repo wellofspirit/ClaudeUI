@@ -164,6 +164,15 @@ export interface ISession {
   deliverNonUser?(item: NonUserItem): Promise<NonUserOutcome>
 
   /**
+   * The session taints its own ledger at the moment the model reads a delivered item
+   * (Claude: the `command_lifecycle started` frame; opencode: the row arriving; pi: its
+   * `agent_delivery`), so `session-delivery` does not taint on a `queued` outcome: an item
+   * still waiting for the next tool boundary has not been read. Absent: the delivery taints
+   * at once (fail closed).
+   */
+  readonly taintsOnRead?: boolean
+
+  /**
    * Stop holding peer messages from other Claude Code processes on this session
    * (Claude only; absent elsewhere).
    */

@@ -160,7 +160,7 @@ export interface Section {
  * get the same treatment in phase 2, where "modified" means "present in the
  * engine's own config file" rather than "differs from a constant".
  */
-function appDefault<K extends keyof AppSettings>(
+export function appDefault<K extends keyof AppSettings>(
   settings: AppSettings,
   update: (p: Partial<AppSettings>) => void,
   key: K

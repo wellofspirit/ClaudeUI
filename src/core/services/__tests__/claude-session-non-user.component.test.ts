@@ -549,6 +549,31 @@ describe('the model reading a frame taints the session (review N2)', () => {
   })
 })
 
+describe('a frame queued behind a running turn is not read yet (taint on read)', () => {
+  it('delivered through the delivery rule, the session stays clean until cli.js starts the frame', async () => {
+    const { session } = newSession()
+    const manager = { get: () => session, has: () => true } as never
+    expect(session.taintsOnRead).toBe(true)
+    // A turn is running (the session is busy)...
+    expect(await session.deliverNonUser(item())).toBe('started')
+    await firstFrame()
+    session.originLedger.userPrompt() // the user then spoke: the stretch starts clean
+    // ...and a second message arrives while the model drafts a tool call: queued, not read.
+    expect(await deliver(manager, session.routingId, item({ text: 'second' }))).toEqual({
+      result: 'queued'
+    })
+    await vi.waitFor(() => expect(handles[0].frames).toHaveLength(2))
+    expect(session.originLedger.userOriginClean).toBe(true)
+    // cli.js folds it in at the next tool boundary: read now.
+    inside(session).handleCommandLifecycle({
+      type: 'command_lifecycle',
+      command_uuid: handles[0].frames[1].uuid,
+      state: 'started'
+    })
+    expect(session.originLedger.userOriginClean).toBe(false)
+  })
+})
+
 describe('a message never respawns a stopped session (review M4)', () => {
   it('after a stop, delivering holds it: no new process, transcript untouched', async () => {
     const { session, sent } = newSession()

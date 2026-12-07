@@ -13,8 +13,10 @@ import { OPENCODE_DISPATCH_SESSION_TITLE } from '../../../shared/dispatch-sessio
 import { CommandRegistry, makeRemoteConnection } from '../../ipc/command-registry'
 import { RemoteDispatcher } from '../remote-dispatcher'
 import {
+  HAND_OFF_HOLD_MS,
   __watchCountForTests,
   configureContextPressure,
+  handOffPending,
   noteHandedOff,
   noteTurnStopped,
   resetContextPressureForTests,
@@ -704,5 +706,139 @@ describe('the respond command over the remote dispatcher', () => {
     )
     expect(viaDispatcher).toEqual({ success: true })
     expect(banner(sid)).toBeNull()
+  })
+})
+
+describe('the hold on incoming messages while a hand-off is pending', () => {
+  const settled: Array<[string, string]> = []
+  const flags: boolean[] = []
+  beforeEach(() => {
+    settled.length = 0
+    flags.length = 0
+    configureContextPressure({
+      manager: manager as unknown as SessionManager,
+      sendPrompt: async (routingId, prompt, options) => {
+        if (sendFails) throw sendFails
+        flags.push(options.keepInboxHeld === true)
+        sent.push({ routingId, prompt, origin: options.origin })
+        if (syncCore.getCanonicalState().sessions[routingId]?.status.state === 'running') {
+          if (silentQueue) return
+          emitEvent('session:queue-changed', [
+            routingId,
+            {
+              items: [
+                {
+                  itemId: `h-${sent.length}`,
+                  state: 'queued',
+                  text: prompt,
+                  origin: 'host-instruction'
+                }
+              ]
+            }
+          ])
+        } else {
+          emitEvent('session:user-message', [routingId, { prompt, origin: 'host-instruction' }])
+        }
+      },
+      settleHold: (routingId, outcome) => settled.push([routingId, outcome])
+    })
+  })
+
+  it('is pending from the instruction until a hand-off, which settles nothing here (the hand-off forwards)', async () => {
+    setMode('auto')
+    const sid = makeSession()
+    expect(handOffPending(sid)).toBe(false)
+    turnEndingAt(sid, 75)
+    await flush()
+    expect(handOffPending(sid)).toBe(true)
+    // The instruction keeps the inbox held instead of leading its turn with it.
+    expect(flags).toEqual([true])
+    run(sid)
+    noteHandedOff(sid)
+    expect(handOffPending(sid)).toBe(false)
+    idle(sid)
+    await flush()
+    expect(settled).toEqual([])
+  })
+
+  it('releases when the turn ends without a hand-off', async () => {
+    setMode('auto')
+    const sid = makeSession()
+    turnEndingAt(sid, 75)
+    await flush()
+    run(sid)
+    idle(sid)
+    await flush()
+    expect(handOffPending(sid)).toBe(false)
+    expect(settled).toEqual([[sid, 'released']])
+  })
+
+  it('releases when the instruction is recalled from the queue, or cannot be sent', async () => {
+    setMode('ask')
+    const sid = makeSession()
+    turnEndingAt(sid, 72)
+    run(sid)
+    respondContextPressure(sid, 'handoff')
+    await flush()
+    expect(handOffPending(sid)).toBe(true)
+    emitEvent('session:queue-changed', [sid, { items: [] }])
+    await flush()
+    expect(settled).toEqual([[sid, 'released']])
+
+    setMode('auto')
+    const other = makeSession()
+    sendFails = new Error('engine is gone')
+    turnEndingAt(other, 75)
+    await flush()
+    expect(handOffPending(other)).toBe(false)
+    expect(settled).toContainEqual([other, 'released'])
+  })
+
+  it('keeps the rows for the user when they stop the instruction turn', async () => {
+    setMode('auto')
+    const sid = makeSession()
+    turnEndingAt(sid, 75)
+    await flush()
+    run(sid)
+    noteTurnStopped(sid)
+    idle(sid)
+    await flush()
+    expect(settled).toEqual([[sid, 'stopped']])
+  })
+
+  it('a turn that dies (a crash, a cancel, a delete) keeps the rows for the user, like a stop', async () => {
+    setMode('auto')
+    const sid = makeSession()
+    turnEndingAt(sid, 75)
+    await flush()
+    run(sid)
+    emitEvent('session:status', [sid, status(sid, 'error')])
+    await flush()
+    expect(handOffPending(sid)).toBe(false)
+    expect(settled).toEqual([[sid, 'stopped']])
+  })
+
+  it('gives the hold up when the instruction is not taken in within the limit', async () => {
+    vi.useFakeTimers()
+    try {
+      setMode('ask')
+      silentQueue = true
+      const sid = makeSession()
+      turnEndingAt(sid, 72)
+      run(sid)
+      respondContextPressure(sid, 'handoff')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(handOffPending(sid)).toBe(true)
+      await vi.advanceTimersByTimeAsync(HAND_OFF_HOLD_MS)
+      expect(handOffPending(sid)).toBe(false)
+      expect(settled).toEqual([[sid, 'released']])
+      // The ask itself still settles later, without releasing twice.
+      idle(sid)
+      idle(sid)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(settled).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

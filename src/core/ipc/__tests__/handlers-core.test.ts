@@ -1570,6 +1570,24 @@ describe('sendPrompt — origin and the held inbox (slice 1a)', () => {
     expect(syncCore.getCanonicalState().sessions[rid].heldCount).toBe(0)
   })
 
+  it('keepInboxHeld (the hand-off instruction) does not lead its turn with the held inbox', async () => {
+    const rid = ridOf()
+    const session = liveSession(rid)
+    const manager = makeManager(session)
+    await deliver(manager, rid, {
+      origin: 'agent-note',
+      from: { key: 'k', title: 'T' },
+      wake: false,
+      text: 'held one'
+    })
+    await sendPrompt(manager, rid, 'hand off now', undefined, {
+      origin: 'host-instruction',
+      keepInboxHeld: true
+    })
+    expect(session.calls.some((c) => c.startsWith('deliver:'))).toBe(false)
+    expect(syncCore.getCanonicalState().sessions[rid].heldCount).toBe(1)
+  })
+
   it('a busy session keeps its inbox: nothing flushes into a turn that is not starting', async () => {
     const rid = ridOf()
     const session = liveSession(rid)

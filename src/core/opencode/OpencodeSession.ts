@@ -607,6 +607,9 @@ export class OpencodeSession extends BaseSession {
     }
   }
 
+  /** See {@link ISession.taintsOnRead}. */
+  readonly taintsOnRead = true
+
   get willQueue(): boolean {
     return this.isProcessing
   }
@@ -2267,6 +2270,11 @@ export class OpencodeSession extends BaseSession {
     if (o.change === 'cancelled' && this.pendingNonUser.has(o.inboxID)) {
       this.reholdNonUser(o.inboxID, 'opencode cancelled it')
       return
+    }
+    // Delivered to the model: tainted now, even if its row never reaches us (a failed reconnect
+    // catch-up). The row, when it comes, still finds it pending and paints it as a note.
+    if (o.change === 'delivered' && this.pendingNonUser.has(o.inboxID)) {
+      this.originLedger.nonUserDelivered()
     }
     const itemId = this.inboxToItem.get(o.inboxID)
     if (!itemId) return
