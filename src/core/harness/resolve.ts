@@ -1,17 +1,17 @@
 /**
  * Which executable runs for each harness (ADR-082). The one place that answers
- * it; `sdk/locate`, `pi/pi-locate` and
+ * it; `sdk/locate`, `pi/pi-locate`, `antigravity/agy-locate` and
  * `OpencodeServerManager` delegate here.
  *
- * Order, per harness:
+ * In order, per harness:
  *
- *   1. `CLAUDEUI_<ID>_CLI` (CLAUDE, OPENCODE, PI): a development
+ *   1. `CLAUDEUI_<ID>_CLI` (CLAUDE, OPENCODE, PI, ANTIGRAVITY): a development
  *      override. Resolved against the cwd, it must name a regular file; any
  *      other value warns once and falls through.
  *   2. The selection in `~/.claude/ui/harnesses.json` (`selection-store.ts`):
- *      - `managed` (opencode, pi): the selected version (`tested` = the
- *        manifest's, `latest` = the newest installed, or an exact one) from
- *        the store (`store.ts`).
+ *      - `managed` (opencode, pi, Antigravity): the selected version (`tested`
+ *        = the manifest's, `latest` = the newest installed, or an exact one)
+ *        from the store (`store.ts`).
  *      - `system`: the best install in the detection cache
  *        (`./system-source.ts`), used only while its files are unchanged and
  *        its cached launch matches them; a stale or missing cache asks the
@@ -24,9 +24,9 @@
  *        packaged                <Resources>/claude-cli/            (extraResources)
  *                                <app.asar.unpacked>/vendor/claude-cli/  (fallback)
  *
- * opencode and pi are not bundled (ADR-082 §8): a selection that cannot
- * be honoured (the version is not in the store, no usable System install)
- * resolves to `path: null` with the reason. A vendored or packaged copy is
+ * opencode, pi and Antigravity are not bundled (ADR-082 §8): a selection
+ * that cannot be honoured (the version is not in the store, no usable System
+ * install) resolves to `path: null` with the reason. A vendored or packaged copy is
  * never looked for, even when an old checkout still has one on disk.
  *
  * Nothing is ever looked up on PATH here. A harness found nowhere resolves to
@@ -34,7 +34,8 @@
  *
  * Each resolution carries its `launch` (`./launch.ts`): how to spawn it. A
  * native executable is `{ command: path, args: [] }`; a System pi from npm or
- * pi.dev is `<node> <cli.js>`, and its `path` is that script.
+ * pi.dev is `<node> <cli.js>`, and its `path` is that script. ClaudeUI's own
+ * copy may carry environment of its own (`MANAGED_LAUNCH_ENV`).
  *
  * Caching: one resolution per harness, reused until `invalidateHarness` (an
  * install, a selection change or a finished detection) or until that harness's env override changes
@@ -70,13 +71,32 @@ import { withinRange } from './version-gate'
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
+/**
+ * The executable in a payload directory (ClaudeUI's store, or the vendored
+ * Claude Code). Antigravity's release archive names it `antigravity`; a System
+ * install runs as `agy` (`detect/candidates.ts`).
+ */
 const EXECUTABLES: Record<HarnessId, string> = {
   claude: 'bun-claude',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'antigravity'
+}
+
+/**
+ * Environment ClaudeUI's own copy of a harness always runs with, at every
+ * spawn site (`withLaunch`). Antigravity: its self-updater off
+ * (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), so the verified,
+ * pinned copy in the store is never replaced behind ClaudeUI's back; updates
+ * go through the installer (ADR-082 §6). A System install is the user's and
+ * keeps its own update policy.
+ */
+const MANAGED_LAUNCH_ENV: Partial<Record<HarnessId, Readonly<Record<string, string>>>> = {
+  antigravity: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 }
 
 function exe(base: string): string {
@@ -285,11 +305,12 @@ function resolveManaged(id: HarnessId, choice: string | undefined): Resolution {
     return { reason: `${LABELS[id]} ${picked.version} in ClaudeUI's store has no executable` }
   // Retention (`install/gc.ts`): once per resolution, never per spawn.
   markVersionUsed(id, picked.version)
+  const env = MANAGED_LAUNCH_ENV[id]
   return {
     resolved: {
       id,
       path: bin,
-      launch: nativeLaunch(bin),
+      launch: { ...nativeLaunch(bin), ...(env ? { env } : {}) },
       dir: path.dirname(bin),
       source: 'managed',
       version: picked.version
@@ -384,9 +405,9 @@ function resolveUncached(id: HarnessId, rawEnv: string | undefined): ResolvedHar
   const selection = harnessSelection(id)
   if (id === 'claude') return resolveClaude(selection)
 
-  // opencode and pi are not bundled (ADR-082 §8): the selection or
-  // nothing. A `bundled` selection (never offered for them) reads as the
-  // default, Tested.
+  // opencode, pi and Antigravity are not bundled (ADR-082 §8): the
+  // selection or nothing. A `bundled` selection (never offered for them)
+  // reads as the default, Tested.
   const source = selection.source === 'system' ? 'system' : 'managed'
   const result =
     source === 'system'
@@ -470,10 +491,12 @@ export function harnessWritable(id: HarnessId): boolean {
   return harnessAvailable(id)
 }
 
+/** The development script that installs ClaudeUI's copy (Claude Code: vendors it). */
 const ENSURE_SCRIPTS: Record<HarnessId, string> = {
   claude: 'ensure-cli',
   opencode: 'ensure-opencode',
-  pi: 'ensure-pi'
+  pi: 'ensure-pi',
+  antigravity: 'ensure-antigravity'
 }
 
 /**
@@ -489,7 +512,9 @@ export function harnessUnavailableMessage(id: HarnessId): string {
   if (e.resolved.path === null) {
     const reason = e.resolved.reason ?? `${label} was not found`
     // The script installs ClaudeUI's own copy, which a System choice would not run.
-    if (hostIsPackaged() || e.resolved.source === 'system') return reason
+    if (hostIsPackaged() || e.resolved.source === 'system') {
+      return reason
+    }
     return `${reason} (development: run \`bun run ${ENSURE_SCRIPTS[id]}\` to ${
       id === 'claude' ? 'vendor' : 'install'
     } it)`

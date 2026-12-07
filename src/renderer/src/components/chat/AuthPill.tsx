@@ -6,7 +6,7 @@ import type { AuthSummary, AuthTone } from '../../stores/auth-issues'
 import { useAuthSummary } from '../../stores/use-auth-summary'
 import { isDrivableProvider, providerDisplayName } from '../../utils/sign-in-provider'
 import { useSidebarCollapsed } from '../SessionView'
-import { openProviderSettings } from '../SettingsDialog/settings-target'
+import { credentialSettingsName, openCredentialSettings } from '../SettingsDialog/settings-target'
 
 /** The green "Signed in" pill is good news, not a problem — it retires itself. */
 const RESOLVED_LINGER_MS = 15_000
@@ -96,7 +96,8 @@ function pillTitle(summary: AuthSummary): string {
     return parts.join(' · ')
   })
   const drivable = summary.issues.some((issue) => issue.drivable)
-  lines.push(drivable ? 'Click to sign in' : 'Click to open provider settings')
+  const only = summary.issues.length === 1 ? summary.issues[0].providerId : ''
+  lines.push(drivable ? 'Click to sign in' : `Click to open ${credentialSettingsName(only)}`)
   return lines.join('\n')
 }
 
@@ -174,7 +175,7 @@ export function AuthPill(): React.JSX.Element | null {
     }
     const target = summary.issues.find((issue) => issue.drivable) ?? summary.issues[0]
     if (!target) return
-    if (!isDrivableProvider(target.providerId)) return openProviderSettings()
+    if (!isDrivableProvider(target.providerId)) return openCredentialSettings(target.providerId)
     openSignIn({
       providerId: target.providerId,
       mode: 'reauth',

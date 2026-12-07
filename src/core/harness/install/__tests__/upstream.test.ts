@@ -7,6 +7,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { HarnessId, HarnessManifest } from '../../../../shared/harness-types'
+import { logger } from '../../../services/logger'
 import { harnessManifest } from '../../manifests'
 import { UPSTREAM_FAILURE_TTL_MS, UPSTREAM_TTL_MS, createUpstream } from '../upstream'
 import { fakeFetch, type Route } from './fixtures'
@@ -129,6 +130,92 @@ describe('pi', () => {
     })
     expect(await u.latestVersion('pi')).toBe('0.98.0')
     expect(await u.availableVersions('pi')).toEqual(['0.98.0', '0.87.1'])
+  })
+})
+
+describe('Antigravity', () => {
+  const AGY: HarnessManifest = {
+    id: 'antigravity',
+    tested: '1.5.22',
+    floor: '1.5.22',
+    ceiling: '2.0.0',
+    platforms: { 'linux-x64': { asset: 'agy_cli_linux_x64.tar.gz' } }
+  }
+  const AGY_RELEASES =
+    'https://api.github.com/repos/google-antigravity/antigravity-cli/releases?per_page=100'
+  const digest = `sha256:${'a'.repeat(64)}`
+  const agyRelease = (tag: string, extra: Record<string, unknown> = {}) => ({
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    assets: [{ name: 'agy_cli_linux_x64.tar.gz', digest }],
+    ...extra
+  })
+
+  function agyUpstream(routes: Record<string, Route>, platform = 'linux') {
+    const f = fakeFetch(routes)
+    const u = createUpstream({
+      fetch: async () => f.fetch,
+      manifest: (id: HarnessId) => (id === 'antigravity' ? AGY : harnessManifest(id)),
+      now: () => 0,
+      platform,
+      arch: 'x64'
+    })
+    return { u, f }
+  }
+
+  it("lists bare-tag releases whose record gives this host's asset a digest", async () => {
+    let agent: string | null = null
+    const { u } = agyUpstream({
+      [AGY_RELEASES]: (init) => {
+        agent = new Headers(init?.headers).get('user-agent')
+        return new Response(
+          JSON.stringify([
+            agyRelease('1.6.0-rc.1'),
+            agyRelease('1.5.30'),
+            agyRelease('1.5.29', { prerelease: true }),
+            agyRelease('1.5.28', { draft: true }),
+            // No digest: the installer could not check it.
+            agyRelease('1.5.27', { assets: [{ name: 'agy_cli_linux_x64.tar.gz', digest: null }] }),
+            // Only another build of this host.
+            agyRelease('1.5.26', {
+              assets: [{ name: 'agy_cli_linux_x64_musl.tar.gz', digest }]
+            }),
+            // A `v` tag would not be the download URL's version.
+            agyRelease('v1.5.25'),
+            agyRelease('1.5.22'),
+            agyRelease('1.5.21'),
+            agyRelease('2.0.0')
+          ])
+        )
+      }
+    })
+    expect(await u.latestVersion('antigravity')).toBe('1.5.30')
+    expect(await u.availableVersions('antigravity')).toEqual(['1.5.30', '1.5.22'])
+    expect(agent).toBe('ClaudeUI')
+  })
+
+  it('asks nothing, and warns of nothing, where ClaudeUI cannot install it (FreeBSD)', async () => {
+    const warn = vi.spyOn(logger, 'warn')
+    const { u, f } = agyUpstream({ [AGY_RELEASES]: { body: '[]' } }, 'freebsd')
+    expect(await u.latestVersion('antigravity')).toBeNull()
+    expect(await u.availableVersions('antigravity')).toEqual([])
+    expect(f.calls).toEqual([])
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it("says GitHub's API rate limit was reached, and answers null", async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+    const { u } = agyUpstream({
+      [AGY_RELEASES]: { status: 403, headers: { 'x-ratelimit-remaining': '0' }, body: '{}' }
+    })
+    expect(await u.latestVersion('antigravity')).toBeNull()
+    expect(warn).toHaveBeenCalledWith(
+      'harness',
+      "could not read antigravity's upstream versions: GitHub's API rate limit was reached; try again later"
+    )
+    warn.mockRestore()
   })
 })
 

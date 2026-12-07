@@ -11,7 +11,9 @@ import type { HarnessId, HarnessInstallRecord } from '../../shared/harness-types
 const EXECUTABLES: Record<HarnessId, string> = {
   claude: 'bun-claude',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  // The release archive's executable; a System install is `agy`.
+  antigravity: 'antigravity'
 }
 
 export function exeName(base: string): string {

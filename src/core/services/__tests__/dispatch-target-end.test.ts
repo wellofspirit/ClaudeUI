@@ -18,7 +18,12 @@ vi.mock('../opencode-session-list', () => ({
   deleteOpencodeSession: vi.fn(async () => {})
 }))
 
-import { removeHarnessState, sweepOrphanDispatchTargets } from '../dispatch-target-end'
+import {
+  prepareAgyDataDir,
+  removeHarnessState,
+  sweepAgyOrphanFolders,
+  sweepOrphanDispatchTargets
+} from '../dispatch-target-end'
 import type { DispatchTargetRow } from '../dispatch-target-ledger'
 import { ensurePiScratchpad, removePiScratchpad } from '../../pi/pi-scratchpad'
 
@@ -52,6 +57,92 @@ describe('removeHarnessState', () => {
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
 
   const piDir = (id: string): string => path.join(home, '.claude', 'ui', 'dispatch', 'pi', id)
+
+  it('agy cleanup only removes a real ref folder; links inside never delete their referent', async () => {
+    const dir = await prepareAgyDataDir('s-abc123', true, home)
+    const outside = path.join(home, 'outside')
+    fs.mkdirSync(outside)
+    fs.writeFileSync(path.join(outside, 'keep'), 'safe')
+    fs.symlinkSync(outside, path.join(dir, 'nested'), 'junction')
+    const end = (id: string) => removeHarnessState(row({ id, engine: 'antigravity' }), { home })
+    await end('s-abc123')
+    expect(fs.existsSync(dir)).toBe(false)
+    await end('s-abc123')
+    await end('../../outside')
+    fs.symlinkSync(outside, dir, 'junction')
+    await end('s-abc123')
+    expect(fs.lstatSync(dir).isSymbolicLink()).toBe(true)
+    expect(fs.readFileSync(path.join(outside, 'keep'), 'utf8')).toBe('safe')
+    const parent = path.dirname(dir)
+    fs.rmSync(parent, { recursive: true })
+    fs.symlinkSync(outside, parent, 'junction')
+    fs.mkdirSync(path.join(outside, 's-abc123'))
+    await end('s-abc123')
+    expect(fs.existsSync(path.join(outside, 's-abc123'))).toBe(true)
+  })
+
+  it('uses a linked Claude config root, but never follows links inside the pinned root', async () => {
+    const storage = path.join(home, 'dotfiles')
+    fs.mkdirSync(storage)
+    fs.symlinkSync(storage, path.join(home, '.claude'), 'junction')
+    const dir = await prepareAgyDataDir('s-111111', true, home)
+    expect(dir).toBe(
+      path.join(fs.realpathSync.native(storage), 'ui', 'dispatch', 'antigravity', 's-111111')
+    )
+    expect(await prepareAgyDataDir('s-111111', false, home)).toBe(dir)
+    await removeHarnessState(row({ id: 's-111111', engine: 'antigravity' }), { home })
+    expect(fs.existsSync(dir)).toBe(false)
+  })
+
+  it('removes an agy target of a proven-gone Claude parent, but not a live foreign owner’s folder', async () => {
+    const rows = ['s-000001', 's-000002'].map((id) => row({ id, engine: 'antigravity' }))
+    const dirs = await Promise.all(rows.map((r) => prepareAgyDataDir(r.id, true, home)))
+    const update = vi.fn()
+    expect(
+      sweepOrphanDispatchTargets({
+        home,
+        rows: () => rows,
+        goneParents: () => ['parent-1'],
+        ledger: {
+          get: (id) => rows.find((r) => r.id === id),
+          update,
+          ownedByOtherLiveInstance: (id) => id === rows[1].id
+        },
+        deferOpencodeDelete: vi.fn()
+      })
+    ).toBe(1)
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenCalledWith(rows[0].id, expect.objectContaining({ state: 'stopped' }))
+    await vi.waitFor(() => expect(fs.existsSync(dirs[0])).toBe(false))
+    expect(fs.existsSync(dirs[1])).toBe(true)
+  })
+
+  it('sweeps only an old real ref directory with no ledger row (even stopped rows are kept)', async () => {
+    const dir = await prepareAgyDataDir('s-000001', true, home),
+      parent = path.dirname(dir)
+    const old = (d: string) => fs.utimesSync(d, new Date(0), new Date(0))
+    old(dir)
+    const recorded = await prepareAgyDataDir('s-000002', true, home)
+    old(recorded)
+    await prepareAgyDataDir('s-000003', true, home)
+    const bad = path.join(parent, 'bad-id')
+    fs.mkdirSync(bad)
+    old(bad)
+    fs.symlinkSync(bad, path.join(parent, 's-000004'), 'junction')
+    const file = path.join(parent, 's-000005')
+    fs.writeFileSync(file, 'not a folder')
+    old(file)
+    await sweepAgyOrphanFolders(home, (id) =>
+      id === 's-000002' ? row({ id, state: 'stopped' }) : undefined
+    )
+    expect(fs.readdirSync(parent).sort()).toEqual([
+      'bad-id',
+      's-000002',
+      's-000003',
+      's-000004',
+      's-000005'
+    ])
+  })
 
   it('removes a pi X-Agent’s session directory — that one and nothing beside it', async () => {
     for (const id of ['s-abc123', 's-other1']) {
@@ -176,7 +267,8 @@ describe('sweepOrphanDispatchTargets', () => {
     const t = setup(
       [
         row({ id: 's-oc0001', parentSessionId: 'oc-parent', parentEngine: 'opencode' }),
-        row({ id: 's-pi0001', parentSessionId: 'pi-parent', parentEngine: 'pi' })
+        row({ id: 's-pi0001', parentSessionId: 'pi-parent', parentEngine: 'pi' }),
+        row({ id: 's-ag0001', parentSessionId: 'agy-parent', parentEngine: 'antigravity' })
       ],
       ['oc-parent', 'pi-parent']
     )

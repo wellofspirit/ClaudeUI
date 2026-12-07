@@ -11,12 +11,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { EngineModelGroup, ModelInfo } from '../../../shared/types'
 
-const { discoverOpencodeModels, discoverPiModels } = vi.hoisted(() => ({
-  discoverOpencodeModels: vi.fn(),
-  discoverPiModels: vi.fn()
-}))
+const { discoverOpencodeModels, discoverPiModels, discoverAgyModels, agyModelsWithoutWaiting } =
+  vi.hoisted(() => ({
+    discoverOpencodeModels: vi.fn(),
+    discoverPiModels: vi.fn(),
+    discoverAgyModels: vi.fn(),
+    agyModelsWithoutWaiting: vi.fn()
+  }))
 vi.mock('../../opencode/model-discovery', () => ({ discoverOpencodeModels }))
 vi.mock('../../pi/model-discovery', () => ({ discoverPiModels }))
+vi.mock('../../antigravity/model-discovery', () => ({
+  discoverAgyModels,
+  agyModelsWithoutWaiting
+}))
 
 import { listEngineModels } from '../engine-models'
 
@@ -46,6 +53,10 @@ const opus: ModelInfo = { value: 'opus', displayName: 'Opus', description: '' }
 beforeEach(() => {
   discoverOpencodeModels.mockReset()
   discoverPiModels.mockReset()
+  discoverAgyModels.mockReset()
+  discoverAgyModels.mockResolvedValue([])
+  agyModelsWithoutWaiting.mockReset()
+  agyModelsWithoutWaiting.mockReturnValue([])
 })
 
 describe('listEngineModels', () => {
@@ -145,6 +156,38 @@ describe('listEngineModels for one engine', () => {
         throw new Error('not logged in')
       }, 'claude')
     ).resolves.toEqual([expect.objectContaining({ engineId: 'claude', models: [] })])
+  })
+
+  it('antigravity: its own catalog (S6 Part E), and no other engine is probed for it', async () => {
+    const claudeModels = vi.fn(async () => [opus])
+    discoverAgyModels.mockResolvedValue([group('antigravity', 'google')])
+    const groups = await listEngineModels(claudeModels, 'antigravity')
+    expect(groups.map((g) => `${g.engineId}:${g.vendorId}`)).toEqual(['antigravity:google'])
+    expect(discoverAgyModels).toHaveBeenCalledTimes(1)
+    expect(claudeModels).not.toHaveBeenCalled()
+    expect(discoverOpencodeModels).not.toHaveBeenCalled()
+    expect(discoverPiModels).not.toHaveBeenCalled()
+  })
+
+  it('antigravity degrades to [] on its own', async () => {
+    discoverAgyModels.mockRejectedValue(new Error('aux job timed out'))
+    await expect(listEngineModels(async () => [], 'antigravity')).resolves.toEqual([])
+  })
+
+  it('the all-engines read never waits on an agy probe: it answers agy’s catalog as it stands (MINOR 6)', async () => {
+    // A probe that never answers would hold the whole reply.
+    discoverAgyModels.mockReturnValue(new Promise(() => {}))
+    agyModelsWithoutWaiting.mockReturnValue([group('antigravity', 'google')])
+    discoverOpencodeModels.mockResolvedValue([])
+    discoverPiModels.mockResolvedValue([group('pi', 'openrouter')])
+    const groups = await listEngineModels(async () => [opus])
+    expect(groups.map((g) => g.engineId)).toEqual(['claude', 'pi', 'antigravity'])
+    expect(discoverAgyModels).not.toHaveBeenCalled()
+    expect(agyModelsWithoutWaiting).toHaveBeenCalledTimes(1)
+    agyModelsWithoutWaiting.mockImplementation(() => {
+      throw new Error('unexpected')
+    })
+    await expect(listEngineModels(async () => [opus])).resolves.toHaveLength(2)
   })
 
   it.each([['gemini'], [''], [42], [{ engineId: 'pi' }]])(

@@ -183,6 +183,32 @@ describe('the two surviving entry points agree', () => {
       expect((call[0] as CustomEvent).detail).toEqual({ page: 'models', group: 'providers' })
     expect(useSessionStore.getState().signInDialog).toBeNull()
   })
+
+  it("both open Antigravity's own sign-in in the dialog (S7), never a Settings page", async () => {
+    seedSession()
+    patch({ authRequired: { providerId: 'antigravity:google' } })
+    const deepLink = vi.fn()
+    window.addEventListener('open-settings', deepLink)
+
+    const pill = renderPill()
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('AuthPill'))
+    })
+    const fromPill = useSessionStore.getState().signInDialog
+    pill.unmount()
+    useSessionStore.setState({ signInDialog: null })
+
+    renderRow()
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('AuthTranscriptRow.signIn'))
+    })
+    const fromRow = useSessionStore.getState().signInDialog
+    window.removeEventListener('open-settings', deepLink)
+
+    expect(fromPill).toEqual({ providerId: 'antigravity:google', mode: 'reauth' })
+    expect(fromRow).toEqual(fromPill)
+    expect(deepLink).not.toHaveBeenCalled()
+  })
 })
 
 describe('the deleted surfaces stay deleted', () => {

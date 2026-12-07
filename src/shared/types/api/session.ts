@@ -140,6 +140,15 @@ export interface SessionAPI {
    *  for painting history on sidebar click). Best-effort: returns no messages
    *  and a null status line on error. */
   loadPiHistory(sessionId: string): Promise<EngineHistoryLoad>
+  /** The global Antigravity (agy) conversation list (all cwds), from the cached listing at
+   *  once; a stale one is refreshed in the background. [] when agy is not installed. */
+  listAntigravitySessionsGlobal(): Promise<SessionInfo[]>
+  /** Load an agy conversation's transcript and status line (read-only: `session/load` in
+   *  ClaudeUI's auxiliary agy process, a recent read reused, canonical's copy for one a live
+   *  session holds). Empty only when agy no longer has it or it is being deleted; any other
+   *  failure rejects with the reason (a sign-in agy needs, a gate that cannot start), which the
+   *  failed view shows under Retry. */
+  loadAntigravityHistory(sessionId: string): Promise<EngineHistoryLoad>
   loadSessionHistory(
     sessionId: string,
     projectKey: string,

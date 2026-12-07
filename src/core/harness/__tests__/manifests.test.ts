@@ -8,7 +8,12 @@ import { HARNESS_IDS } from '../../../shared/harness-types'
 import { harnessManifest } from '../manifests'
 import { HARNESS_VERSION_RE } from '../selection-store'
 import { compareVersions } from '../store'
-import { opencodePlatformKey, piPlatformKey } from '../install/sources'
+import {
+  ANTIGRAVITY_ASSET,
+  antigravityPlatformKey,
+  opencodePlatformKey,
+  piPlatformKey
+} from '../install/sources'
 import pkg from '../../../../package.json'
 
 describe('harness manifests', () => {
@@ -86,6 +91,40 @@ describe('harness manifests', () => {
       expect(entry.archiveSha256).toMatch(/^[0-9a-f]{64}$/)
       expect(piPlatformKey(os, arch)).toBe(key)
     }
+  })
+
+  it('pins Antigravity to the 1.x line: floor = tested, ceiling 2.0.0', () => {
+    const { tested, floor, ceiling } = harnessManifest('antigravity')
+    expect(tested).toMatch(/^1\.\d+\.\d+$/)
+    expect(floor).toBe(tested)
+    expect(ceiling).toBe('2.0.0')
+  })
+
+  it('names a reviewed Antigravity archive for macOS, Linux and Windows (no musl)', () => {
+    const platforms = harnessManifest('antigravity').platforms
+    expect(Object.keys(platforms).sort()).toEqual(
+      ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64'].sort()
+    )
+    for (const [key, entry] of Object.entries(platforms)) {
+      const [os, arch] = key.split('-')
+      const name = os === 'darwin' ? 'mac' : os === 'win32' ? 'windows' : 'linux'
+      expect(entry).toStrictEqual({
+        asset: `agy_cli_${name}_${arch}.${os === 'win32' ? 'zip' : 'tar.gz'}`,
+        archiveSha256: expect.stringMatching(/^[0-9a-f]{64}$/)
+      })
+      expect(entry.asset).toMatch(ANTIGRAVITY_ASSET)
+      expect(antigravityPlatformKey(os, arch)).toBe(key)
+    }
+    // The reviewed digests are distinct: one asset's digest copied to another is a slip.
+    const digests = Object.values(platforms).map((entry) => entry.archiveSha256)
+    expect(new Set(digests).size).toBe(digests.length)
+    expect(antigravityPlatformKey('win32', 'ia32')).toBeNull()
+    expect(antigravityPlatformKey('linux', 'ia32')).toBeNull()
+    expect(antigravityPlatformKey('freebsd', 'x64')).toBeNull()
+    // The musl builds and mismatched archive kinds are not Antigravity assets.
+    expect('agy_cli_linux_x64_musl.tar.gz').not.toMatch(ANTIGRAVITY_ASSET)
+    expect('agy_cli_windows_x64.tar.gz').not.toMatch(ANTIGRAVITY_ASSET)
+    expect('agy_cli_mac_x64.zip').not.toMatch(ANTIGRAVITY_ASSET)
   })
 })
 

@@ -6,7 +6,12 @@
  *
  * - `tested` is the manifest's version and is checked against the digests
  *   reviewed into this repo (`verified: 'reviewed'`). Any other version is
- *   checked only against the publisher's hash (`publisher`). A version outside [floor, ceiling) is refused.
+ *   checked only against the publisher's hash (`publisher`); on macOS an
+ *   Antigravity one must also be signed by Google (`macos-codesign.ts`). A
+ *   version outside [floor, ceiling) is refused.
+ * - A harness ClaudeUI cannot install on this host (`harnessInstallable`:
+ *   Claude Code, a platform with no reviewed release)
+ *   is refused before anything is resolved, staged or downloaded.
  * - An already valid install satisfies the request without a download.
  * - One install per (harness, version) at a time: concurrent requests share
  *   it. At most two installs run at once; others wait (`resolving`).
@@ -30,12 +35,14 @@ import type {
 import { logger } from '../../services/logger'
 import { pickNetFetch } from '../../services/net-fetch'
 import { probeVersion, type ProbeResult } from '../detect/probe'
+import { harnessInstallable, notInstallableReason } from '../installable'
 import { nativeLaunch } from '../launch'
 import { harnessManifest } from '../manifests'
 import { invalidateHarness } from '../resolve'
 import { HARNESS_VERSION_RE } from '../selection-store'
 import { compareVersions, readInstallRecord } from '../store'
-import { VerifyError, acquire, isInstallFailure } from './sources'
+import { verifyCodeSignature } from './macos-codesign'
+import { VerifyError, acquire, isInstallFailure, type AcquireContext } from './sources'
 import {
   beginStaging,
   cleanStaleEntries,
@@ -70,6 +77,10 @@ export interface InstallerDeps {
   maxConcurrent?: number
   progressIntervalMs?: number
   now?: () => number
+  /** Can ClaudeUI install `id` on this host (default: `harnessInstallable`)? */
+  installable?: (id: HarnessId) => boolean
+  /** The macOS code-signature check (default: `/usr/bin/codesign`, `macos-codesign.ts`). */
+  verifyCodeSignature?: AcquireContext['verifyCodeSignature']
 }
 
 export interface Installer {
@@ -85,7 +96,8 @@ export interface Installer {
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 interface Job {
@@ -114,6 +126,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
   const maxConcurrent = deps.maxConcurrent ?? MAX_CONCURRENT
   const interval = deps.progressIntervalMs ?? PROGRESS_INTERVAL_MS
   const now = deps.now ?? Date.now
+  const installable = deps.installable ?? ((id: HarnessId) => harnessInstallable(id))
+  const codesign = deps.verifyCodeSignature ?? verifyCodeSignature
 
   const jobs = new Map<string, Job>()
   const progress = new Map<string, InstallProgress>()
@@ -160,6 +174,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
   ): Promise<{ version: string } | { reason: string }> {
     const label = LABELS[id]
     if (id === 'claude') return { reason: 'Claude Code has no ClaudeUI-managed copy' }
+    if (!installable(id)) return { reason: notInstallableReason(label) }
     const manifest = manifestOf(id)
     let version = requested
     if (requested === 'tested') version = manifest.tested
@@ -221,7 +236,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
           received = r
           total = t
           emit(key, { id, version, phase: 'downloading', receivedBytes: r, totalBytes: t }, false)
-        }
+        },
+        verifyCodeSignature: codesign
       })
       signal.throwIfAborted()
 

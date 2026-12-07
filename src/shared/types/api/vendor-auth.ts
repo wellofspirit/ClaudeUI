@@ -1,5 +1,6 @@
 import type { EngineId } from '../engine'
 import type {
+  AuthFlowState,
   VendorAuthMap,
   VendorAuthOption,
   VendorDeviceCodeStart,
@@ -8,6 +9,21 @@ import type {
 
 /** Engine-routed per-vendor auth API (opencode's multi-vendor auth model). */
 export interface VendorAuthAPI {
+  /**
+   * Start an engine's own driven sign-in (S7: Antigravity's `agy acp --login`). `manualUrl` on the
+   * answer is the link the CLIENT opens; `error` status says why it could not start.
+   */
+  engineAuthSignIn(engineId: EngineId): Promise<AuthFlowState>
+  /**
+   * Relay the code the sign-in page showed (or the page's address), once, to flow `flowId` (the
+   * `flowId` the start answered). Answers the outcome, or
+   * `authorizing` while the engine is still finishing: then poll {@link engineAuthSignInStatus}.
+   */
+  engineAuthSubmitCode(engineId: EngineId, code: string, flowId: string): Promise<AuthFlowState>
+  /** Where flow `flowId` is now (one that is not the current flow has ended). Never carries a token. */
+  engineAuthSignInStatus(engineId: EngineId, flowId?: string): Promise<AuthFlowState>
+  /** Abandon flow `flowId`. Another flow's id, or none running, does nothing. */
+  engineAuthCancel(engineId: EngineId, flowId: string): Promise<void>
   /** Probe all vendors for a given engine. */
   vendorAuthProbe(engineId: EngineId): Promise<VendorAuthMap>
   /** List per-vendor auth options (GET /provider/auth). */

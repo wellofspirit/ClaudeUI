@@ -11,7 +11,13 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { listTreeFiles, measureTree, removeTreeLinkSafe, type TreeFs } from '../worktree-fs'
+import {
+  listTreeFiles,
+  measureTree,
+  removeTreeLinkSafe,
+  scanTreeLinkSafe,
+  type TreeFs
+} from '../worktree-fs'
 
 let base: string
 let tree: string
@@ -590,4 +596,87 @@ describe('listTreeFiles', () => {
       expect(await listTreeFiles(tree, 1, { stopAfter: 1 })).toEqual({ count: 0, sample: [] })
     })
   })
+})
+
+/** `lstat` that reports `onDevice` as living on another device (a mount), for the `device` option. */
+const foreignDevice = (onDevice: string): Partial<TreeFs> => ({
+  lstat: async (p) => {
+    const st = await fs.promises.lstat(p)
+    return p === onDevice
+      ? Object.assign(Object.create(Object.getPrototypeOf(st)), st, { dev: st.dev + 1 })
+      : st
+  }
+})
+
+describe('the device check (Antigravity brain removal; off by default)', () => {
+  it('by default a directory on another device is entered and removed: worktree removal is unchanged', async () => {
+    write(path.join(tree, 'mnt', 'remote.txt'))
+    write(path.join(tree, 'a.txt'))
+    const res = await removeTreeLinkSafe(tree, { fs: foreignDevice(path.join(tree, 'mnt')) })
+    expect(res).toEqual({ removed: true, failures: [] })
+    expect(fs.existsSync(tree)).toBe(false)
+  })
+
+  it('with `device` such a directory is kept, never entered, and reported; the rest goes', async () => {
+    const mnt = path.join(tree, 'mnt')
+    write(path.join(mnt, 'remote.txt'))
+    write(path.join(tree, 'a.txt'))
+    const res = await removeTreeLinkSafe(tree, {
+      fs: foreignDevice(mnt),
+      device: fs.lstatSync(tree).dev
+    })
+    expect(res).toEqual({ removed: false, failures: [{ path: mnt, code: 'EXDEV' }] })
+    expect(fs.existsSync(path.join(mnt, 'remote.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(tree, 'a.txt'))).toBe(false)
+  })
+})
+
+describe('scanTreeLinkSafe', () => {
+  it('visits every entry once, a link itself but never what it points at, and changes nothing', async () => {
+    write(path.join(tree, 'a.txt'))
+    write(path.join(tree, 'src', 'b.txt'))
+    link(sentinel, path.join(tree, 'to-sentinel'))
+    const seen: string[] = []
+    const failures = await scanTreeLinkSafe(tree, (p) => seen.push(path.relative(tree, p) || '.'))
+    expect(failures).toEqual([])
+    expect(seen.sort()).toEqual(['.', 'a.txt', 'src', path.join('src', 'b.txt'), 'to-sentinel'])
+    expect(fs.existsSync(path.join(tree, 'src', 'b.txt'))).toBe(true)
+    expect(sentinelIntact()).toBe(true)
+  })
+
+  it('reports what it could not read, and a directory on another device, without entering it', async () => {
+    write(path.join(tree, 'mnt', 'remote.txt'))
+    write(path.join(tree, 'locked', 'x.txt'))
+    const locked = path.join(tree, 'locked')
+    const failures = await scanTreeLinkSafe(tree, () => {}, {
+      device: fs.lstatSync(tree).dev,
+      fs: {
+        ...foreignDevice(path.join(tree, 'mnt')),
+        readdir: async (p) => {
+          if (p === locked) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+          return fs.promises.readdir(p)
+        }
+      }
+    })
+    expect(failures.sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+      { path: locked, code: 'EIO' },
+      { path: path.join(tree, 'mnt'), code: 'EXDEV' }
+    ])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'never chmods: an unreadable directory is a failure and keeps its mode (removal still widens it)',
+    async () => {
+      const locked = path.join(tree, 'locked')
+      write(path.join(locked, 'x.txt'))
+      fs.chmodSync(locked, 0o000)
+      try {
+        const failures = await scanTreeLinkSafe(tree, () => {})
+        expect(failures).toEqual([{ path: locked, code: 'EACCES' }])
+        expect(fs.statSync(locked).mode & 0o777).toBe(0o000)
+      } finally {
+        fs.chmodSync(locked, 0o755)
+      }
+    }
+  )
 })

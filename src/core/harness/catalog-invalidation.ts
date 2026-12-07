@@ -1,8 +1,9 @@
 /**
  * Model catalogs follow the harness that answers them (ADR-082).
  *
- * pi and opencode discovery cache what the binary they spawned reported, until
- * something invalidates it. An install, an uninstall, a selection change or an
+ * pi, opencode and Antigravity discovery cache what the binary they asked
+ * reported, until something invalidates it (Antigravity's catalog is persisted:
+ * an invalidation makes its next read ask agy again). An install, an uninstall, a selection change or an
  * update replaces that binary, so its catalog is a different one: pi 0.99.1
  * bundles models 0.87.1 never listed. This drops an engine's model, catalog,
  * capability and negative caches the moment the binary ClaudeUI runs for it
@@ -19,7 +20,7 @@
  *
  * Claude Code's models do not come from a harness probe.
  *
- * The invalidators are injected (boot passes the two discovery modules'), so
+ * The invalidators are injected (boot passes the discovery modules'), so
  * the harness layer never imports an engine module.
  */
 import type { HarnessId } from '../../shared/harness-types'
@@ -27,7 +28,7 @@ import { logger } from '../services/logger'
 import { harnessRevision, onHarnessChanged } from './resolve'
 
 /** The harnesses whose model catalogs come from probing their binary. */
-export type CatalogHarnessId = 'pi' | 'opencode'
+export type CatalogHarnessId = 'pi' | 'opencode' | 'antigravity'
 
 export interface CatalogInvalidationDeps {
   /** What `id` resolves to now; two equal values mean the same binary. */

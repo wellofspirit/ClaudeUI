@@ -41,12 +41,14 @@ export const DEFAULT_DISPATCH_TILE_COLOR: AgentColorId = 'orange'
  * telling apart.
  *
  * Claude Code: `general-purpose`. pi: ClaudeUI's own `general-purpose`
- * (`core/pi/pi-agent-registry.ts`). opencode: `general`.
+ * (`core/pi/pi-agent-registry.ts`). opencode: `general`. Antigravity: `self`
+ * (`invoke_subagent`'s `TypeName` for a copy of the calling agent).
  */
 export const DEFAULT_SUBAGENT_TYPE: Record<EngineId, string> = {
   claude: 'general-purpose',
   opencode: 'general',
-  pi: 'general-purpose'
+  pi: 'general-purpose',
+  antigravity: 'self'
 }
 
 /**

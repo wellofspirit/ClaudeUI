@@ -201,6 +201,10 @@ async function finish(r: InstallResolution, ctx: Context): Promise<DetectedInsta
   return { ...base, ...withNode, launch, version, verdict, ...(reason ? { reason } : {}) }
 }
 
+function detectionTime(ctx: Context): string {
+  return (ctx.deps.now?.() ?? new Date()).toISOString()
+}
+
 async function detectWith(id: HarnessId, ctx: Context): Promise<HarnessDetection> {
   const candidates = harnessCandidates(id, {
     env: ctx.env,
@@ -237,7 +241,7 @@ async function detectWith(id: HarnessId, ctx: Context): Promise<HarnessDetection
       )
     )
   )
-  return { id, detectedAt: (ctx.deps.now?.() ?? new Date()).toISOString(), installs }
+  return { id, detectedAt: detectionTime(ctx), installs }
 }
 
 /** Every install of `id` on this machine, labelled. Never rejects. */

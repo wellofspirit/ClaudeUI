@@ -10,13 +10,16 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import {
+  DownloadError,
   GITHUB_RELEASES,
   HUGGING_FACE,
+  HttpStatusError,
   NPM_REGISTRY,
   checkUrl,
   downloadToFile,
   fetchJson,
-  fetchText
+  fetchText,
+  isGithubRateLimit
 } from '../download'
 import { fakeFetch, hangingBody, sha256, sha512b64 } from './fixtures'
 
@@ -317,6 +320,25 @@ describe('downloadToFile', () => {
       downloadToFile(ASSET, dest, { fetch: f.fetch, policy: GITHUB_RELEASES, maxBytes: 100 })
     ).rejects.toThrow(/EEXIST/)
     expect(fs.readFileSync(dest, 'utf8')).toBe('keep')
+  })
+})
+
+describe('isGithubRateLimit', () => {
+  const refusal = (status: number, headers: Record<string, string> = {}) =>
+    new HttpStatusError(`answered HTTP ${status}`, status, new Headers(headers))
+
+  it('is a 429, or a 403 with no requests left or a retry-after (the secondary limit)', () => {
+    expect(isGithubRateLimit(refusal(429))).toBe(true)
+    expect(isGithubRateLimit(refusal(403, { 'x-ratelimit-remaining': '0' }))).toBe(true)
+    expect(isGithubRateLimit(refusal(403, { 'retry-after': '60' }))).toBe(true)
+  })
+
+  it('is not any other refusal or error', () => {
+    expect(isGithubRateLimit(refusal(403))).toBe(false)
+    expect(isGithubRateLimit(refusal(403, { 'x-ratelimit-remaining': '12' }))).toBe(false)
+    expect(isGithubRateLimit(refusal(404, { 'x-ratelimit-remaining': '0' }))).toBe(false)
+    expect(isGithubRateLimit(new DownloadError('HTTP 429'))).toBe(false)
+    expect(isGithubRateLimit(null)).toBe(false)
   })
 })
 

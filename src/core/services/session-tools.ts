@@ -1422,6 +1422,7 @@ export type SessionHandOffInput = {
   effort?: string
 }
 
+/** All registered engines can be started by a session tool (as in session-tool-specs). */
 const ENGINES: readonly EngineId[] = ENGINE_IDS
 
 interface NewSessionPlan {

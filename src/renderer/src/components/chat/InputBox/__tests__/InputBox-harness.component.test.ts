@@ -77,7 +77,12 @@ function entry(id: HarnessId, available: boolean): HarnessStateEntry {
 function snapshot(missing: HarnessId[] = []): HarnessStateSnapshot {
   const of = (id: HarnessId): HarnessStateEntry => entry(id, !missing.includes(id))
   return {
-    harnesses: { claude: of('claude'), opencode: of('opencode'), pi: of('pi') },
+    harnesses: {
+      claude: of('claude'),
+      opencode: of('opencode'),
+      pi: of('pi'),
+      antigravity: entry('antigravity', false)
+    },
     detection: { running: false },
     installs: [],
     updates: { mode: 'ask', available: [], status: { running: false, results: [] } },

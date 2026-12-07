@@ -132,6 +132,40 @@ describe('harnessCandidates', () => {
     expect(candidates('pi', { ...deps, pathEntries: [v2Dir] })).toEqual([])
   })
 
+  it("finds Antigravity's agy on PATH and at ~/.local/bin/agy, where its installer puts it", () => {
+    // `darwin` names: the bare `agy`, whatever the host.
+    const binDir = path.join(tmp, 'bin')
+    const onPath = writeNative(path.join(binDir, 'agy'))
+    const local = writeNative(path.join(home, '.local', 'bin', 'agy'))
+    const mac = { ...deps, platform: 'darwin' as const }
+    // A GUI-launched app's PATH often lacks ~/.local/bin: found there anyway.
+    expect(candidates('antigravity', mac)).toEqual([
+      { id: 'antigravity', kind: 'file', path: local }
+    ])
+    expect(candidates('antigravity', { ...mac, pathEntries: [binDir] })).toEqual([
+      { id: 'antigravity', kind: 'file', path: onPath },
+      { id: 'antigravity', kind: 'file', path: local }
+    ])
+    // Not another harness's command, and no npm package to look for.
+    expect(candidates('pi', { ...mac, pathEntries: [binDir] })).toEqual([])
+  })
+
+  it("finds Antigravity's agy.exe on PATH and at %LOCALAPPDATA%\\agy\\bin, where its Windows installer puts it", () => {
+    const binDir = path.join(tmp, 'bin')
+    const onPath = writeNative(path.join(binDir, 'agy.exe'))
+    const installed = writeNative(path.join(home, 'AppData', 'Local', 'agy', 'bin', 'agy.exe'))
+    // The POSIX location is not searched on Windows.
+    writeNative(path.join(home, '.local', 'bin', 'agy'))
+    const win = { ...deps, platform: 'win32' as const }
+    expect(candidates('antigravity', win)).toEqual([
+      { id: 'antigravity', kind: 'file', path: installed }
+    ])
+    expect(candidates('antigravity', { ...win, pathEntries: [binDir] })).toEqual([
+      { id: 'antigravity', kind: 'file', path: onPath },
+      { id: 'antigravity', kind: 'file', path: installed }
+    ])
+  })
+
   it('finds opencode 1.x too (so it can be labelled too old)', () => {
     writeNative(path.join(deps.env.BUN_INSTALL as string, 'install', 'global', 'node_modules', 'x'))
     const root = path.join(deps.env.BUN_INSTALL as string, 'install', 'global', 'node_modules')

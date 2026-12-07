@@ -185,4 +185,10 @@ export interface AuthFlowState {
    * path, which opens the host browser directly (byte-identical to before).
    */
   manualUrl?: string
+  /**
+   * Which flow this state describes, for a host flow several clients could reach (Antigravity's
+   * background `agy acp --login`, S7): submit, cancel and status name it, so one client neither
+   * answers nor ends another's flow. Not a secret: an id ClaudeUI mints. Absent on Claude's flow.
+   */
+  flowId?: string
 }

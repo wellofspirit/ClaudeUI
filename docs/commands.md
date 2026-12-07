@@ -18,12 +18,12 @@ source file, incremental typecheck) is in the root `CLAUDE.md`, "Fast loop".
 
 ## Engines and native modules
 
-- `bun run ensure` — the Claude Code binary and the tested opencode and pi, together; `postinstall` runs it after the native rebuild
+- `bun run ensure` — the Claude Code binary and the tested opencode, pi and Antigravity, together; `postinstall` runs it after the native rebuild
 - `bun run ensure-cli` / `update-cli` — (re)build the patched `bun-claude` binary and boot-probe it; version pinned by `package.json#claudeCliVersion`, which must equal `src/shared/harness-manifests/claude.json#tested`
-- `bun run ensure-opencode` / `ensure-pi` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it
+- `bun run ensure-opencode` / `ensure-pi` / `ensure-antigravity` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it. Antigravity installs on macOS, Linux and Windows hosts (x64 and arm64)
 - `bun run rebuild:native` — rebuild native modules (node-pty) for the Electron ABI; `postinstall` already does this
 
-Only Claude Code is vendored (`vendor/claude-cli`). opencode and pi install into ClaudeUI's managed store
+Only Claude Code is vendored (`vendor/claude-cli`). opencode, pi and Antigravity install into ClaudeUI's managed store
 `~/.claude/ui/harnesses` (ADR-082 §8). No engine is forked: opencode is the upstream npm release, digest-checked by
 the harness installer (ADR-081, ADR-082 §4). The upstream source checkouts in `vendor/<engine>-src/` are gitignored
 and excluded from ESLint and electron-builder; the rules for reading them are in the root `CLAUDE.md`,
@@ -34,7 +34,8 @@ and excluded from ESLint and electron-builder; the rules for reading them are in
 - `bun run test` — default local run: the unit, unit-node, unit-forks, component, e2e and browser projects (about 35 s on a fast Windows box; the unit, unit-node, component and e2e projects share worker processes, see `docs/testing-strategy.md`, "Test pools and process isolation"). The browser project needs Playwright's Chromium (`bunx playwright install --only-shell chromium`)
 - `bun run test:ci` — adds the slow git project. The pull-request workflow (`.github/workflows/ci.yml`, pull requests only) runs the same projects as `test:ci:no-browser` shards plus a separate `bun run test:browser` job; pushes to `pre-release`/`main` run the release builds, which test with `test:ci:no-browser`
 - `bun run test:git:changed` — after touching git-service/worktree code
-- `bun run test:integration` — real engine binaries (Claude Code from `vendor/`, the others from the managed store). Each suite is opt-in and skips without its flag: `CLAUDE_INTEGRATION_TESTS=1`, `OPENCODE_V2_INTEGRATION=1`, `PI_INTEGRATION_TESTS=1`; it also skips when its engine is not installed. A run that only skipped has not passed
+- `bun run test:integration` — real engine binaries (Claude Code from `vendor/`, opencode and pi from the managed store; Antigravity from `CLAUDEUI_ANTIGRAVITY_CLI` or `~/.local/bin/agy`). Each suite is opt-in and skips without its flag: `CLAUDE_INTEGRATION_TESTS=1`, `OPENCODE_V2_INTEGRATION=1`, `PI_INTEGRATION_TESTS=1`, `AGY_INTEGRATION_TESTS=1`; it also skips when its engine is not installed. A run that only skipped has not passed
+- `AGY_INTEGRATION_TESTS=1 bun run test:integration src/integration/antigravity` — one isolated ACP `session/new` warm-up attempt (no model call), then one test file at a time. This may reduce the [shared sign-in race](protocol-agy/README.md#sign-in-loss-upstream-1959). Avoid starting another agy run alongside it
 - `OPENCODE_V2_INTEGRATION=1 bun run test:integration src/integration/opencode` — the opencode 2.x contract suite (managed-store binary, isolated homes, a refusing proxy for outbound traffic); run on every opencode pin bump with `bun run check-opencode-protocol`
 - `bun run test:patch` — the Claude Code patches' live behavioural suites against the rebuilt `bun-claude` (`patch-test-harness` skill)
 

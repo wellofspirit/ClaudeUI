@@ -122,6 +122,19 @@ describe('resolveEngineDefaultModel — claude', () => {
   })
 })
 
+describe('resolveEngineDefaultModel — antigravity', () => {
+  it('starts on its own built-in default, never another engine’s (configured or not)', () => {
+    const all = defaults({
+      opencodeDefaultModelConfigured: true,
+      piDefaultModelConfigured: true,
+      claudeDefaultModel: 'opus',
+      claudeDefaultModelConfigured: true
+    })
+    expect(resolveEngineDefaultModel('antigravity', CATALOG, all)).toBe('google/gemini-4-neon')
+    expect(resolveEngineDefaultModel('antigravity', [], defaults())).toBe('google/gemini-4-neon')
+  })
+})
+
 describe('createNewSession — claude default model', () => {
   it("unset seeds 'default' and raises nothing", () => {
     store().createNewSession('c-1', '/tmp/proj')

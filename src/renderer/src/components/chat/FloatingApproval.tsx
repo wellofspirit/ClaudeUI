@@ -7,7 +7,8 @@ import type {
   EngineId,
   PendingApproval
 } from '../../../../shared/types'
-import type { ToolView } from '../../../../shared/tool-kinds'
+import { withAskDiffs, type ToolView } from '../../../../shared/tool-kinds'
+import { approvalToolMap } from './tool-registry/AntigravityEngineToolMap'
 import { engineToolMap } from './tool-registry/engine-tool-maps'
 import { approvalActionName, approvalEngine, wireAction } from './tool-registry/approval-action'
 import { AlwaysAllowSection } from './PermissionSuggestions'
@@ -324,9 +325,11 @@ export function approvalToolView(
   const engine = approvalEngine(approval, sessionEngine)
   const toolName = wireAction(approval)
   try {
-    const map = engineToolMap(engine)
+    const map = approvalToolMap(engineToolMap(engine), approval)
     const kind = map.kindOf(toolName)
-    return kind === 'unknown' ? undefined : map.normalize(kind, approval.input, undefined, toolName)
+    return kind === 'unknown'
+      ? undefined
+      : withAskDiffs(map.normalize(kind, approval.input, undefined, toolName), approval.fileDiffs)
   } catch {
     return undefined
   }

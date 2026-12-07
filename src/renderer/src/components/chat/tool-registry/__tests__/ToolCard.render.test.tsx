@@ -181,6 +181,38 @@ describe('ToolCard — command kind', () => {
     expect(screen.getByText('boom')).toBeInTheDocument()
   })
 
+  it('draws the view’s output, not the raw result (agy’s result carries a header)', () => {
+    const raw = 'Created At: x\nCommand exited with code 0.\n\nCommand output:\nhi\r\n'
+    const view: ToolView = { kind: 'command', command: 'echo hi', output: 'hi\n', exitCode: 0 }
+    render(
+      <ToolCard
+        {...baseProps({
+          kind: 'command',
+          view,
+          block: block('run_command', { CommandLine: 'echo hi' }),
+          result: result(raw)
+        })}
+      />
+    )
+    expect(screen.getByTestId('TerminalView')).toHaveAttribute('data-text', 'hi\n')
+  })
+
+  it('a command that printed nothing draws no result section, though the result has text', () => {
+    const view: ToolView = { kind: 'command', command: 'true', output: '', exitCode: 0 }
+    render(
+      <ToolCard
+        {...baseProps({
+          kind: 'command',
+          view,
+          block: block('run_command', { CommandLine: 'true' }),
+          result: result('Command exited with code 0.\n\nNo output from the command.')
+        })}
+      />
+    )
+    expect(screen.queryByTestId('TerminalView')).not.toBeInTheDocument()
+    expect(screen.queryByText(/No output from the command/)).not.toBeInTheDocument()
+  })
+
   it('shows the command name header + summarizeTool summary', () => {
     render(
       <ToolCard
@@ -319,6 +351,21 @@ describe('ToolCard — fileRead kind', () => {
       />
     )
     expect(screen.getByTestId('CodeView')).toHaveAttribute('data-code', 'file body')
+  })
+
+  it('draws the view’s content, not the raw result (agy’s read carries a header)', () => {
+    const view: ToolView = { kind: 'fileRead', path: '/a.ts', content: '1→hi', truncated: true }
+    render(
+      <ToolCard
+        {...baseProps({
+          kind: 'fileRead',
+          view,
+          block: block('read_file', { Path: '/a.ts' }),
+          result: result('Showing lines 1-1 of 9\n1: hi')
+        })}
+      />
+    )
+    expect(screen.getByTestId('CodeView')).toHaveAttribute('data-code', '1→hi')
   })
 
   // Regression: ToolCard must render the body as <Body /> (own fiber), not call

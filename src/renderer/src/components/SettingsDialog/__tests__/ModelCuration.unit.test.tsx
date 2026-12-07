@@ -428,7 +428,12 @@ describe('ModelCuration — an open block follows a model reload', () => {
         harnesses: {
           claude: of('claude'),
           opencode: of('opencode'),
-          pi: of('pi')
+          pi: of('pi'),
+          antigravity: {
+            ...of('antigravity'),
+            resolved: { source: 'system', version: null, path: null, available: false },
+            installable: false
+          }
         },
         detection: { running: false },
         installs: [],

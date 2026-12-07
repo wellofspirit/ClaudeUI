@@ -48,7 +48,8 @@ describe('dispatchAgentDescription', () => {
     expect(OWN_SUBAGENT_TOOL).toEqual({
       claude: 'Agent',
       pi: 'agent',
-      opencode: 'subagent'
+      opencode: 'subagent',
+      antigravity: 'invoke_subagent'
     })
     for (const [engine, tool] of Object.entries(OWN_SUBAGENT_TOOL)) {
       const text = dispatchAgentDescription({

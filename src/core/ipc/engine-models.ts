@@ -12,8 +12,10 @@
  * held every engine's models back until the slowest probe — a pi probe running
  * to its timeout hid Claude's models with it.
  *
- * Asked for no engine, all three run CONCURRENTLY into one reply (claude,
- * opencode, pi), which waits for the slowest. Kept for callers that want
+ * Asked for no engine, all of them run CONCURRENTLY into one reply (claude,
+ * opencode, pi, antigravity), which waits for the slowest, except Antigravity's
+ * probe: that engine answers its catalog as it stands (S6 fix round, review
+ * minor 6) and fills in the background. Kept for callers that want
  * every engine at once and can afford that wait (Settings' curation blocks).
  *
  * Each engine degrades to [] on its own: every engine but Claude is optional,
@@ -23,6 +25,7 @@ import { HARNESS_IDS, isHarnessId } from '../../shared/harness-types'
 import type { EngineId, EngineModelGroup, ModelInfo } from '../../shared/types'
 import { discoverOpencodeModels } from '../opencode/model-discovery'
 import { discoverPiModels } from '../pi/model-discovery'
+import { agyModelsWithoutWaiting, discoverAgyModels } from '../antigravity/model-discovery'
 
 /**
  * `engineId` is UNTRUSTED (a remote client's argument): absent (`undefined`,
@@ -36,7 +39,9 @@ export async function listEngineModels(
   engineId?: unknown
 ): Promise<EngineModelGroup[]> {
   if (engineId === undefined || engineId === null) {
-    const all = await Promise.all(HARNESS_IDS.map((id) => engineGroups(id, claudeModels)))
+    const all = await Promise.all(
+      HARNESS_IDS.map((id) => engineGroups(id, claudeModels, { waitForAgy: false }))
+    )
     return all.flat()
   }
   if (!isHarnessId(engineId)) {
@@ -47,11 +52,12 @@ export async function listEngineModels(
 
 function engineGroups(
   engineId: EngineId,
-  claudeModels: () => Promise<ModelInfo[]>
+  claudeModels: () => Promise<ModelInfo[]>,
+  { waitForAgy = true }: { waitForAgy?: boolean } = {}
 ): Promise<EngineModelGroup[]> {
-  // opencode and pi already answer [] when the binary is missing, no auth is
-  // configured or discovery fails; the catches only keep an unexpected throw
-  // from failing the whole catalog.
+  // opencode, pi and antigravity already answer [] when the binary is missing,
+  // no auth is configured or discovery fails; the catches only keep an
+  // unexpected throw from failing the whole catalog.
   const none = (): EngineModelGroup[] => []
   switch (engineId) {
     case 'claude':
@@ -62,6 +68,18 @@ function engineGroups(
       return discoverOpencodeModels().catch(none)
     case 'pi':
       return discoverPiModels().catch(none)
+    case 'antigravity':
+      // The persisted catalog every agy answer refreshes; a probe only when there is none. The
+      // all-engines read never waits on that probe: it answers the catalog as it is, and a
+      // background read reaches clients through `engine:models-changed`.
+      if (!waitForAgy) {
+        try {
+          return Promise.resolve(agyModelsWithoutWaiting())
+        } catch {
+          return Promise.resolve(none())
+        }
+      }
+      return discoverAgyModels().catch(none)
   }
 }
 

@@ -8,7 +8,7 @@
  * renderer.
  */
 
-export const HARNESS_IDS = ['claude', 'opencode', 'pi'] as const
+export const HARNESS_IDS = ['claude', 'opencode', 'pi', 'antigravity'] as const
 
 export type HarnessId = (typeof HARNESS_IDS)[number]
 

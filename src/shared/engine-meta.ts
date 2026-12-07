@@ -9,12 +9,14 @@
  * renderer near their consumers (they must not pull React into shared/).
  */
 import type { EngineId, VendorId, ModelRef, ModelInfo } from './types'
-import { claudeModel, opencodeModel, piModel } from './types'
+import { antigravityModel, claudeModel, opencodeModel, piModel } from './types'
 import type { EngineCapabilities, ResolvedCapabilities } from './model-capabilities'
 import {
+  ANTIGRAVITY_ENGINE_CAPABILITIES,
   CLAUDE_ENGINE_CAPABILITIES,
   OPENCODE_ENGINE_CAPABILITIES,
   PI_ENGINE_CAPABILITIES,
+  resolveAntigravityCapabilitiesFromModel,
   resolveClaudeCapabilities,
   resolveOpencodeCapabilitiesFromModel,
   resolvePiCapabilitiesFromModel
@@ -38,6 +40,12 @@ export const OPENCODE_DEFAULT_MODEL = 'opencode/mimo-v2.5-free'
  * constant remains the fallback when that's unset/empty.
  */
 export const PI_DEFAULT_MODEL = 'openai-codex/gpt-5.6-luna'
+
+/**
+ * The hard-coded Antigravity fallback model VALUE (`"<vendor>/<model>"`; `agy`'s
+ * own model ids carry no effort, which is its separate `thought_level` option).
+ */
+export const ANTIGRAVITY_DEFAULT_MODEL = 'google/gemini-4-neon'
 
 /** Free/bundled opencode vendors (OpenCode Zen) that never require auth credentials. */
 export const FREE_OPENCODE_VENDOR_IDS: ReadonlySet<string> = new Set(['opencode', 'zen'])
@@ -138,13 +146,38 @@ const PI_META: EngineMeta = {
 }
 
 /**
+ * Antigravity (`agy acp`, ADR-124) serves Gemini models (vendor `google`) and
+ * Claude models (vendor `anthropic`). Its picker value follows pi's convention:
+ * `"<vendor>/<modelId>"`, split on the FIRST '/', `google` when there is no
+ * slash. A discovered model seeds its own thinking levels (its ModelInfo's
+ * `supportsEffort`/`supportedEffortLevels`, `src/core/antigravity/model-discovery.ts`);
+ * without one the seed is the engine-wide set.
+ */
+const ANTIGRAVITY_META: EngineMeta = {
+  id: 'antigravity',
+  label: 'Antigravity',
+  capabilities: ANTIGRAVITY_ENGINE_CAPABILITIES,
+  defaultVendorId: 'google',
+  defaultModelValue: (perEngineDefault) => perEngineDefault || ANTIGRAVITY_DEFAULT_MODEL,
+  encodeModelValue: (ref) => `${ref.vendorId}/${ref.modelId}`,
+  decodeModelValue: (value) => {
+    const slash = value.indexOf('/')
+    return slash >= 0
+      ? antigravityModel(value.slice(0, slash), value.slice(slash + 1))
+      : antigravityModel('google', value)
+  },
+  seedCapabilities: (_modelValue, modelInfo) => resolveAntigravityCapabilitiesFromModel(modelInfo)
+}
+
+/**
  * The engine descriptor table. `satisfies Record<EngineId, EngineMeta>` makes a
  * new EngineId a compile error until its meta is added.
  */
 export const ENGINE_META = {
   claude: CLAUDE_META,
   opencode: OPENCODE_META,
-  pi: PI_META
+  pi: PI_META,
+  antigravity: ANTIGRAVITY_META
 } satisfies Record<EngineId, EngineMeta>
 
 /** Look up an engine's meta. Throws on an unregistered id (mirrors EngineRegistry). */

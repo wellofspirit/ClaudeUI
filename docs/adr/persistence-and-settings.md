@@ -111,6 +111,40 @@ engine's delete removes, exactly:
   `rmdir` of its folder (anything else in the folder stays, never a recursive remove), except a child another pi
   session file still references (a fork or clone copies the links): those are confirmed by parsing and kept. When the file is gone, the session's scratchpad
   (`removePiScratchpad`, ADR-110) is removed with it, and only then. A file already absent counts as deleted.
+- **Antigravity** (`deleteAntigravitySession`, `antigravity-session-delete.ts`): agy has no ACP delete, so agy's own
+  `agy conversations clean --yes <id>` removes `conversations/<id>.db`, its subagents' `.db`s and
+  `annotations/<id>.pbtxt`; then ClaudeUI removes `brain/<id>/` and each named subagent's `brain/<child>/` under
+  `<gemini-dir>/antigravity-cli/`, which `clean` leaves (the plaintext transcript, the agent's scratch). Nothing else
+  of agy's is touched. The id must be an exact lowercase uuid (`clean` accepts unique prefixes). `clean` runs only on
+  an id agy itself lists (one refresh on a miss): the meta row is client-writable and never admits an id to it. An id
+  ClaudeUI opened (meta row) that a listing made now lacks is a ghost when its `.db` is absent (its orphan brain goes
+  once agy's own `clean --dry-run` answers its exact "not found", `true`; anything else keeps it, `false`) and refused
+  (throw, nothing touched) when the `.db` exists (a conversation agy hides, or a subagent); one neither listed nor
+  opened is refused. When no listing can be made now (agy not installed, signed out, the list backing off, a gate
+  that cannot start) the delete answers `false` with that reason instead of refusing. Deletes run one at a time. The id and every subagent the dry run names are
+  delete-locked (a cold load or a live start of them is refused, and a start that reserved before the lock lands
+  into the quiesce); ClaudeUI's own agy processes holding any of them are ended (stdin EOF, then SIGKILL) and waited
+  for to a real exit. The dry run must name the id as its one main conversation and no subagent that is a listed,
+  opened or live conversation. Another process with the root's or a named subagent's `.db` open (`lsof`; with no
+  `lsof`, `/proc` on Linux) refuses the delete, and so does a check that ran and gave no answer (an `lsof` error or
+  timeout); only with no check possible at all does it go on, logged. Under ClaudeUI's data-folder override `clean`
+  (which takes no `--gemini-dir`) runs with a per-call private `HOME` whose `.gemini` links to that folder (`XDG_*`
+  data folders unset); the link is unlinked before its folder is removed, and a crash's leftovers older than 30
+  minutes are swept at boot and before each delete (the link unlinked, never followed; a plain `rmdir`). It resolves
+  `true` iff the root's `.db` existed before and is gone after (or agy says "not found" and it is absent), whatever
+  the exit code; otherwise `false`. A brain is removed only while `conversations/` is a real directory and that id's
+  `.db` is absent (`lstat`); `antigravity-cli/` and `brain/` must be real directories (the gemini dir may be a link),
+  and the resolved `brain/` and `brain/<id>` must be the very directories checked (device and inode); the walk unlinks
+  links without following them and keeps directories on another device, and a `.git` that is not a directory, an
+  entry in `.system_generated/worktrees/`, a mount or an unreadable entry refuses that brain (the pre-walk never
+  `chmod`s). A brain left behind is logged, not returned. Subagents' brains go only when agy's table names them
+  exactly (the ID column, bound to its counts, equal in the dry run and the real run). Residuals: a process that opens
+  the conversation after the holder check, or any holder where neither `lsof` nor `/proc` exists (the TUI, a second
+  ClaudeUI host, a dev build), can recreate pieces; a TUI `/fork` that points at the original's files loses them (agy's
+  semantics); `antigravity-cli/worktrees/` is agy's; subagents the table does not name exactly keep their brains; the
+  `lstat`-to-unlink race of ADR-112, and a bind mount (same device) inside a brain is walked; one `clean` that never
+  exits after its kill makes every later delete answer `false` (after a 10 s wait each) until it does; HOME isolation
+  is probed on macOS only; a private `HOME` survives a crash until the next sweep.
 - **After the engine accepts** (`deleted !== false`), `deleteSession` also deletes the session's engine/model row (`deleteSessionMeta`)
   and ends the session's X-Agents (ADR-105 §5). A survivor keeps its row, which it needs to reopen on the right
   engine, and keeps its X-Agents. The call first unwatches, cancels the live session and removes it from the

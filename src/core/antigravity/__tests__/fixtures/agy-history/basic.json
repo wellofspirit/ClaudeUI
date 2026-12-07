@@ -1,0 +1,448 @@
+{
+  "scenario": "basic",
+  "source": "agy 1.5.22 (paths and user name scrubbed; command and config lists cut short): live turn = capture 02 (write, a failed read, ls; no thought); replay = capture 07 (session/load of the same conversation)",
+  "sessionId": "00000000-0000-4000-8000-0000000000b1",
+  "live": [
+    {
+      "prompt": "Create a file named hello.txt containing the single word hi. Then read the file README.md if it exists. Then run the shell command `ls -la` and report its output in one line. Do nothing else.",
+      "updates": [
+        {
+          "sessionUpdate": "config_option_update",
+          "configOptions": []
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 0,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "available_commands_update",
+          "availableCommands": [
+            {
+              "name": "goal",
+              "description": "Run until the specified goal is completely finished."
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "session_info_update",
+          "title": "Create And Read Files"
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 10190,
+          "size": 1048576
+        },
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_12182171191267740897",
+          "name": "write_file",
+          "args": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          },
+          "status": "in_progress",
+          "kind": "edit",
+          "title": "File hello.txt",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267740897",
+          "name": "write_file",
+          "args": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          },
+          "status": "pending",
+          "kind": "edit",
+          "title": "File hello.txt",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267740897",
+          "name": "write_file",
+          "args": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          },
+          "status": "in_progress",
+          "kind": "edit",
+          "title": "File hello.txt",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267740897",
+          "name": "write_file",
+          "args": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          },
+          "status": "completed",
+          "kind": "edit",
+          "title": "File hello.txt",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+            }
+          ],
+          "rawInput": {
+            "Content": "hi",
+            "Overwrite": true,
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+          },
+          "rawOutput": {},
+          "content": [
+            {
+              "type": "diff",
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt",
+              "newText": "hi"
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_12182171191267737978",
+          "name": "read_file",
+          "args": {
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+          },
+          "status": "in_progress",
+          "kind": "read",
+          "title": "File README.md",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+            }
+          ],
+          "rawInput": {
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267737978",
+          "name": "read_file",
+          "args": {
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+          },
+          "status": "failed",
+          "kind": "read",
+          "title": "File README.md",
+          "locations": [
+            {
+              "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+            }
+          ],
+          "rawInput": {
+            "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+          },
+          "rawOutput": "file does not exist",
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "file does not exist"
+              }
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "tool_call",
+          "toolCallId": "call_12182171191267739155",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          },
+          "status": "in_progress",
+          "kind": "execute",
+          "title": "ls -la",
+          "rawInput": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267739155",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          },
+          "status": "pending",
+          "kind": "execute",
+          "title": "ls -la",
+          "rawInput": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267739155",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          },
+          "status": "in_progress",
+          "kind": "execute",
+          "title": "ls -la",
+          "rawInput": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          }
+        },
+        {
+          "sessionUpdate": "tool_call_update",
+          "toolCallId": "call_12182171191267739155",
+          "name": "run_command",
+          "args": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          },
+          "status": "completed",
+          "kind": "execute",
+          "title": "ls -la",
+          "rawInput": {
+            "CommandLine": "ls -la",
+            "WaitMsBeforeAsync": 5000,
+            "toolSummary": "List directory contents"
+          },
+          "rawOutput": {
+            "output": "Created At: 2026-12-02T22:45:06+11:00\nCompleted At: 2026-12-02T22:45:07+11:00\nCommand exited with code 0.\n\nCommand output:\ntotal 8\r\ndrwxr-xr-x  3 user  staff   96  2 Dec 22:45 .\r\ndrwxr-xr-x  6 user  staff  192  2 Dec 22:44 ..\r\n-rw-r--r--  1 user  staff    2  2 Dec 22:45 hello.txt\r\n",
+            "exit_code": 0
+          },
+          "content": [
+            {
+              "type": "content",
+              "content": {
+                "type": "text",
+                "text": "Created At: 2026-12-02T22:45:06+11:00\nCompleted At: 2026-12-02T22:45:07+11:00\nCommand exited with code 0.\n\nCommand output:\ntotal 8\r\ndrwxr-xr-x  3 user  staff   96  2 Dec 22:45 .\r\ndrwxr-xr-x  6 user  staff  192  2 Dec 22:44 ..\r\n-rw-r--r--  1 user  staff    2  2 Dec 22:45 hello.txt\r\n"
+              }
+            }
+          ]
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "`total 8; drwxr-xr-x 3 user"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": " staff 96 2 Dec 22:45 .; drwxr-xr-x 6 user"
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": " staff 192 2 Dec 22:44 ..; -rw-r--r-- "
+          }
+        },
+        {
+          "sessionUpdate": "agent_message_chunk",
+          "content": {
+            "type": "text",
+            "text": "1 user staff 2 2 Dec 22:45 hello.txt`"
+          }
+        },
+        {
+          "sessionUpdate": "usage_update",
+          "used": 10584,
+          "size": 1048576
+        }
+      ]
+    }
+  ],
+  "replay": [
+    {
+      "sessionUpdate": "user_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "Create a file named hello.txt containing the single word hi. Then read the file README.md if it exists. Then run the shell command `ls -la` and report its output in one line. Do nothing else."
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_12182171191267740897",
+      "name": "write_file",
+      "args": {
+        "Content": "hi",
+        "Overwrite": true,
+        "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+      },
+      "status": "completed",
+      "kind": "edit",
+      "title": "File hello.txt",
+      "locations": [
+        {
+          "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+        }
+      ],
+      "rawInput": {
+        "Content": "hi",
+        "Overwrite": true,
+        "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt"
+      },
+      "rawOutput": {},
+      "content": [
+        {
+          "type": "diff",
+          "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/hello.txt",
+          "newText": "hi"
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_12182171191267737978",
+      "name": "read_file",
+      "args": {
+        "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+      },
+      "status": "failed",
+      "kind": "read",
+      "title": "File README.md",
+      "locations": [
+        {
+          "path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+        }
+      ],
+      "rawInput": {
+        "Path": "/home/user/work/ClaudeUI/.claude/worktrees/antigravity/.work/antigravity/probe-ws/README.md"
+      },
+      "rawOutput": "file does not exist",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "file does not exist"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call_12182171191267739155",
+      "name": "run_command",
+      "args": {
+        "CommandLine": "ls -la",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "List directory contents"
+      },
+      "status": "completed",
+      "kind": "execute",
+      "title": "ls -la",
+      "rawInput": {
+        "CommandLine": "ls -la",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "List directory contents"
+      },
+      "rawOutput": {
+        "output": "Created At: 2026-12-02T22:45:06+11:00\nCompleted At: 2026-12-02T22:45:07+11:00\nCommand exited with code 0.\n\nCommand output:\ntotal 8\r\ndrwxr-xr-x  3 user  staff   96  2 Dec 22:45 .\r\ndrwxr-xr-x  6 user  staff  192  2 Dec 22:44 ..\r\n-rw-r--r--  1 user  staff    2  2 Dec 22:45 hello.txt\r\n",
+        "exit_code": 0
+      },
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "Created At: 2026-12-02T22:45:06+11:00\nCompleted At: 2026-12-02T22:45:07+11:00\nCommand exited with code 0.\n\nCommand output:\ntotal 8\r\ndrwxr-xr-x  3 user  staff   96  2 Dec 22:45 .\r\ndrwxr-xr-x  6 user  staff  192  2 Dec 22:44 ..\r\n-rw-r--r--  1 user  staff    2  2 Dec 22:45 hello.txt\r\n"
+          }
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {
+        "type": "text",
+        "text": "`total 8; drwxr-xr-x 3 user staff 96 2 Dec 22:45 .; drwxr-xr-x 6 user staff 192 2 Dec 22:44 ..; -rw-r--r-- 1 user staff 2 2 Dec 22:45 hello.txt`"
+      }
+    },
+    {
+      "sessionUpdate": "available_commands_update",
+      "availableCommands": [
+        {
+          "name": "goal",
+          "description": "Run until the specified goal is completely finished."
+        }
+      ]
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 10584,
+      "size": 1048576
+    },
+    {
+      "sessionUpdate": "session_info_update",
+      "title": "Create And Read Files"
+    }
+  ]
+}

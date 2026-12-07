@@ -13,6 +13,28 @@ ADR-111 (`opencode.md`), pi subagents ADR-089 (`pi.md`), judge usage rows ADR-07
 harness is `scripts/judge-eval/`; the prompt text Claude Code ships is extracted by
 `scripts/extract-automode-prompts.mjs`.
 
+## A harness's own auto mode decides; ClaudeUI's judge serves only engines without one (ADR-125)
+
+When an engine's harness ships its own auto mode, ClaudeUI's `full` autonomy (ADR-050) maps to that mode and the
+ClaudeUI judge is not consulted for the engine's calls. Claude Code works this way already (its classifier in cli.js,
+the verdict on the wire ADR-076). Antigravity (`agy`) does too: its auto mode runs its own monitor chain
+(a rule-based safety check, then a Flash-Lite model, escalating to a larger one) and ClaudeUI selects it per session
+with `session/set_mode` (ADR-124). The judge this record describes exists because opencode and pi ship none; it
+stays theirs and their dispatch targets'.
+
+- **Why.** The harness's reviewer sees the harness's own context, tools and sandbox and improves with the harness;
+  judging the same call twice adds latency and cost and two reviewers that can disagree. ClaudeUI built a judge to
+  fill a gap, not to replace one.
+- **What still holds on every engine.** ADR-085 is unchanged: the user's deny and ask rules hold in every mode and
+  plan mode wins. Where a harness's auto mode does not enforce them, ClaudeUI does, in front of it (for `agy`,
+  ADR-126). Human-only asks stay human-only.
+- **When the harness cannot offer auto** (for `agy`: business and enterprise accounts, a platform without its
+  terminal sandbox), the session starts in Ask, as a Claude session does under ADR-050's auto gate. The ClaudeUI judge does
+  not stand in for a missing harness mode.
+- **Consequences.** A harness reviewer's verdicts reach ClaudeUI only as far as the harness reports them (`agy`
+  reports none over ACP), so the judge's usage rows (ADR-071), block holds (ADR-091) and verdict cards do not exist
+  for such an engine. Judge settings (model, fallback judge, guidance) apply to opencode and pi only.
+
 ## The judge is an independent two-stage security monitor (ADR-023)
 
 In auto mode (`auto`/`full` autonomy, unless the engine's `autoMode.enabled` is `false`) every would-be-`ask` tool

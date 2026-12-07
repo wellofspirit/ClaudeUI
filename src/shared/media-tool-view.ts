@@ -3,6 +3,7 @@
  * engine (their arguments match, `media-generation.ts`). Kept apart from `hosted-tools.ts`,
  * whose rows are a permission input; `hostedToolView` there calls this for the `media` kind.
  */
+import { AGY_HOSTED_TOOL_PREFIX } from './session-tools-description'
 import { MEDIA_TOOL_NAMES, type MediaKind } from './media-generation'
 import type { ToolView } from './tool-kinds'
 
@@ -17,7 +18,7 @@ export function mediaKindOfTool(bareName: string): MediaKind | null {
 
 /**
  * Whether a tool name, in any engine's spelling (`mcp__claude-ui-media__generate_image`,
- * `claudeui_generate_image`, bare `generate_image`), is one of the two media tools.
+ * `claudeui_generate_image`, `mcp_claudeui_generate_image`, bare `generate_image`), is one of the two media tools.
  */
 export function isMediaToolName(toolName: string): boolean {
   return mediaKindOfAnyName(toolName) !== null
@@ -25,6 +26,8 @@ export function isMediaToolName(toolName: string): boolean {
 
 /** The media kind of a tool name in any engine's spelling (see {@link isMediaToolName}). */
 export function mediaKindOfAnyName(toolName: string): MediaKind | null {
+  if (toolName.startsWith(AGY_HOSTED_TOOL_PREFIX))
+    return mediaKindOfTool(toolName.slice(AGY_HOSTED_TOOL_PREFIX.length))
   return mediaKindOfTool(toolName.replace(/^mcp__claude-ui-media__/, '').replace(/^claudeui_/, ''))
 }
 

@@ -429,9 +429,11 @@ function resultSection(
   o: EstimateOptions,
   hasInputAbove: boolean,
   /** The text goes through OutputView (command / detail), which boxes a detected shape at 260. */
-  command?: string
+  command?: string,
+  /** The text the body draws when it is not the result's own (agy's command output). */
+  shown: string = result.toolResult
 ): number {
-  const text = result.toolResult
+  const text = shown
   const structured = command !== undefined && detectOutputFormat(text, command).kind !== 'plain'
   const content = result.isError
     ? monoBoxHeight(truncated(text, 2000), columnPx, undefined)
@@ -463,12 +465,18 @@ function bodyHeight(
         { label: !o.hideToolInput }
       )
       const bg = !!block.toolInput?.run_in_background
-      return input + (hasText && !bg ? resultSection(result!, columnPx, o, true, view.command) : 0)
+      // CommandBody draws the view's output (the result's text on every engine but agy).
+      const output = view.output ?? result?.toolResult ?? ''
+      return (
+        input +
+        (output && !bg ? resultSection(result!, columnPx, o, true, view.command, output) : 0)
+      )
     }
     case 'fileRead': {
       const input = o.hideToolInput ? 0 : section(SHOW_MORE - 4, o, {})
-      if (!hasText) return input
-      const text = result!.toolResult
+      // FileReadBody draws the view's content (the result's text on every engine but agy).
+      const text = result ? view.content : ''
+      if (!text) return input
       const long = !result!.isError && text.length > o.toolOutputMaxChars
       const content = result!.isError
         ? monoBoxHeight(truncated(text, 2000), columnPx, undefined)

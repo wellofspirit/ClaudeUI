@@ -60,14 +60,26 @@ let resolved: Record<string, string>
 let stop: () => void = () => {}
 
 beforeEach(() => {
-  resolved = { pi: 'pi 0.87.1', opencode: 'opencode 1.18.32', claude: 'claude' }
+  resolved = {
+    pi: 'pi 0.87.1',
+    opencode: 'opencode 1.18.32',
+    antigravity: 'agy 1.5.22',
+    claude: 'claude'
+  }
   mockRequest.mockReset()
   invalidatePiModelCache()
 })
 afterEach(() => stop())
 
-function start(invalidate: { pi: () => void; opencode: () => void }): void {
-  stop = startCatalogInvalidation(invalidate, { identity: (id) => resolved[id] })
+function start(invalidate: {
+  pi: () => void
+  opencode: () => void
+  antigravity?: () => void
+}): void {
+  stop = startCatalogInvalidation(
+    { antigravity: vi.fn(), ...invalidate },
+    { identity: (id) => resolved[id] }
+  )
 }
 
 describe('startCatalogInvalidation', () => {
@@ -117,6 +129,20 @@ describe('startCatalogInvalidation', () => {
     resolved.pi = 'pi 0.87.1'
     invalidateHarness('pi')
     expect(pi).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidates Antigravity’s catalog when the agy that runs changes (S6 Part E)', () => {
+    const pi = vi.fn()
+    const antigravity = vi.fn()
+    start({ pi, opencode: vi.fn(), antigravity })
+
+    invalidateHarness('antigravity')
+    expect(antigravity).not.toHaveBeenCalled()
+    resolved.antigravity = 'agy 1.5.23'
+    invalidateHarness('antigravity')
+    invalidateHarness()
+    expect(antigravity).toHaveBeenCalledTimes(1)
+    expect(pi).not.toHaveBeenCalled()
   })
 
   it('ignores harnesses whose catalogs it does not own', () => {

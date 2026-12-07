@@ -3,6 +3,8 @@
 {"channel":"account:get","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"account:set-enabled","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"account:switch","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"antigravity:recheck","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"antigravity:status","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"app-update:apply","capability":"admin","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"app-update:cancel-rebuild","capability":"admin","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"app-update:check","capability":"admin","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
@@ -73,6 +75,10 @@
 {"channel":"config:save-vendor-config","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"config:set-opencode-tool-disabled","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"config:write-pi-native-text","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"engine-auth:cancel","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"engine-auth:sign-in","capability":"config","kind":"command","sessionIdArg":null,"withConnection":true,"withProgress":false}
+{"channel":"engine-auth:sign-in-status","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"engine-auth:submit-code","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"engine:is-installed","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"file:list-dir","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"file:list-places","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
@@ -169,9 +175,11 @@
 {"channel":"session:get-session-log-path","capability":"chat","kind":"query","sessionIdArg":0,"withConnection":false,"withProgress":false}
 {"channel":"session:interrupt","capability":"chat","kind":"command","sessionIdArg":0,"withConnection":false,"withProgress":false}
 {"channel":"session:link:set-grouped","capability":"chat","kind":"command","sessionIdArg":0,"withConnection":false,"withProgress":false}
+{"channel":"session:list-antigravity","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-directories","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-opencode","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:list-pi","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"session:load-antigravity-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:load-background-output","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"session:load-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":true}
 {"channel":"session:load-opencode-history","capability":"fs-read","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}

@@ -1,17 +1,25 @@
 /**
  * A `harness:state` snapshot for renderer tests (ADR-082): every harness
  * installed at a tested version and running, except the ones named missing
- * (ClaudeUI's copy selected, not installed, installable here).
+ * (ClaudeUI's copy selected, not installed, installable here). It models a
+ * host where ClaudeUI installs every harness like opencode and pi;
+ * `harnessEntry(id, running, { installable: false })` models a host it cannot
+ * (a platform with no reviewed release).
  */
 import type { HarnessId, HarnessStateEntry, HarnessStateSnapshot } from '../../shared/harness-types'
 
 export const TEST_TESTED: Record<HarnessId, string> = {
   claude: '2.1.280',
   opencode: '1.18.32',
-  pi: '0.87.4'
+  pi: '0.87.4',
+  antigravity: '1.5.25'
 }
 
-export function harnessEntry(id: HarnessId, running = true): HarnessStateEntry {
+export function harnessEntry(
+  id: HarnessId,
+  running = true,
+  { installable = id !== 'claude' }: { installable?: boolean } = {}
+): HarnessStateEntry {
   const tested = TEST_TESTED[id]
   return {
     id,
@@ -28,7 +36,7 @@ export function harnessEntry(id: HarnessId, running = true): HarnessStateEntry {
     managed: running
       ? [{ version: tested, verified: 'reviewed', installedAt: '2026-09-29T00:00:00.000Z' }]
       : [],
-    installable: id !== 'claude'
+    installable
   }
 }
 
@@ -38,7 +46,12 @@ export function harnessSnapshot(
 ): HarnessStateSnapshot {
   const of = (id: HarnessId): HarnessStateEntry => harnessEntry(id, !missing.includes(id))
   return {
-    harnesses: { claude: of('claude'), opencode: of('opencode'), pi: of('pi') },
+    harnesses: {
+      claude: of('claude'),
+      opencode: of('opencode'),
+      pi: of('pi'),
+      antigravity: of('antigravity')
+    },
     detection: { running: false },
     installs: [],
     updates: { mode: 'ask', available: [], status: { running: false, results: [] } },

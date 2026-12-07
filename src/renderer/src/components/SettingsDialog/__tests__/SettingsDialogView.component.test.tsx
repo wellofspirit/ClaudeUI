@@ -117,7 +117,8 @@ describe('the rail', () => {
       ['harnesses', 'Installed'],
       ['claude', 'Claude Code'],
       ['opencode', 'opencode'],
-      ['pi', 'pi']
+      ['pi', 'pi'],
+      ['antigravity', 'Antigravity']
     ])
     expect(screen.getByTestId('SettingsDialog.pageTitle')).toHaveTextContent('Installed')
     // The page's own actions sit in the header, beside the title.
@@ -645,7 +646,7 @@ describe('engine segments', () => {
     renderView({ activePage: 'dispatch', engineByGroup: { 'dispatch/into': 'pi' as EngineId } })
     expect(
       screen.getAllByTestId('SettingsGroup.engineSegment.option').map((el) => el.dataset.id)
-    ).toEqual(['claude', 'opencode', 'pi'])
+    ).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     // The app-level Concurrency row leads the page: its cap bounds every
     // direction, so it is read before any per-target rule (ADR-033, 2026-09-18).
     expect(screen.getAllByTestId('SettingsItem').map((el) => el.dataset.id)).toEqual([
@@ -674,7 +675,7 @@ describe('engine segments', () => {
     expect(limits.queryByTestId('SettingsGroup.storage')).not.toBeInTheDocument()
     expect(limits.queryByTestId('SettingsGroup.note.badge')).not.toBeInTheDocument()
     expect(limits.getByTestId('SettingsGroup.note')).toHaveTextContent(
-      'Governs dispatch_agent calls into opencode from a Claude or pi session'
+      'Governs dispatch_agent calls into opencode from a Claude, pi or Antigravity session'
     )
     expect(
       within(byId('SettingsGroup', 'into')).getByTestId('SettingsGroup.storage')
@@ -985,6 +986,26 @@ describe('a harness that does not run (ADR-082 §8)', () => {
     expect(props.onSelectPage).toHaveBeenCalledWith('pi')
   })
 
+  it('the Antigravity page opens only while agy runs (S7)', async () => {
+    harnesses(['antigravity'])
+    const { props } = renderView({ activePage: 'claude' })
+    await settle()
+    expect(railItem('antigravity')).toHaveAttribute('aria-disabled', 'true')
+    expect(railItem('antigravity')).toHaveAttribute(
+      'title',
+      'Antigravity is not installed · install it from Harnesses › Installed'
+    )
+    fireEvent.click(railItem('antigravity'))
+    expect(props.onSelectPage).not.toHaveBeenCalled()
+    harnesses([])
+    await act(async () => {
+      await harnessStore.refresh()
+    })
+    expect(railItem('antigravity')).not.toHaveAttribute('aria-disabled')
+    fireEvent.click(railItem('antigravity'))
+    expect(props.onSelectPage).toHaveBeenCalledWith('antigravity')
+  })
+
   it('an unknown readiness (no snapshot yet) is normal', async () => {
     harnesses(null)
     renderView({ activePage: 'claude' })
@@ -1085,7 +1106,7 @@ describe('a harness that does not run (ADR-082 §8)', () => {
       engineByGroup: { 'dispatch/into': 'pi' as EngineId }
     })
     await settle()
-    expect(segment()).toEqual(['claude', 'opencode', 'pi'])
+    expect(segment()).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     const pi = byId('SettingsGroup.engineSegment.option', 'pi')
     expect(pi).toHaveAttribute('aria-disabled', 'true')
     expect(pi).toHaveAttribute('tabindex', '-1')
@@ -1118,7 +1139,7 @@ describe('a harness that does not run (ADR-082 §8)', () => {
 
     cleanup()
     harnessStore.resetForTests()
-    harnesses(['opencode', 'pi'])
+    harnesses(['opencode', 'pi', 'antigravity'])
     renderView({ activePage: 'dispatch' })
     await settle()
     // No caller for Claude, no other target: nothing to configure but the slots

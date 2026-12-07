@@ -53,7 +53,7 @@ function assistant(id: string, content: ChatMessage['content']): ChatMessage {
 }
 
 describe('reducer — session registry', () => {
-  it.each(['opencode', 'pi'] as const)(
+  it.each(['opencode', 'pi', 'antigravity'] as const)(
     '%s status reconciles a stale selected/default model with the live backend',
     (engineId) => {
       const model = { engineId, vendorId: 'local', modelId: 'old-model' }

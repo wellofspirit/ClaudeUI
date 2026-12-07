@@ -297,12 +297,14 @@ export function SessionView(): React.JSX.Element {
         // box). The negative gates are Claude's own: its settings turn auto mode
         // off (ADR-050; cli.js would refuse the pick, so the cycle skips it rather
         // than step in and be bounced), or the launch-time model info reports that
-        // no available model supports it. Non-Claude engines' 'auto' is ClaudeUI's
+        // no available model supports it. opencode's and pi's 'auto' is ClaudeUI's
         // own judged mode with neither gate, so it is always offered there.
+        // Antigravity's is agy's own: offered only once the session reports it (ADR-125).
         const autoAvailable = autoModeAvailableForEngine(
           session?.selectedEngineId,
           state.availableModels,
-          state.autoModeDisabledBySettings
+          state.autoModeDisabledBySettings,
+          session?.status.capabilities.autonomyModes
         )
         const next = nextPermissionMode(permissionMode, { canPlan, autoAvailable })
         state.changePermissionMode(activeSessionId, next)

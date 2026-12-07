@@ -21,6 +21,7 @@ import { cmdShim, writeNative, writePackage, writeText } from './layout'
 const CLAUDE_TESTED = harnessManifest('claude').tested
 const OPENCODE_TESTED = harnessManifest('opencode').tested
 const PI_TESTED = harnessManifest('pi').tested
+const AGY_TESTED = harnessManifest('antigravity').tested
 
 const WIN = process.platform === 'win32'
 const EXE = WIN ? '.exe' : ''
@@ -135,6 +136,37 @@ describe('classification', () => {
       verdict: 'failed',
       reason: '--version exited with code 1'
     })
+  })
+})
+
+describe('Antigravity', () => {
+  it.each([
+    [AGY_TESTED, 'tested'],
+    ['1.9.3', 'untested'],
+    ['1.4.0', 'too-old'],
+    ['2.0.0', 'incompatible']
+  ])('labels the native-installer agy %s as %s, probed isolated', async (version, verdict) => {
+    // The official installer's location on this host.
+    const bin = writeNative(
+      WIN
+        ? path.join(home, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')
+        : path.join(home, '.local', 'bin', 'agy')
+    )
+    const deps = depsFor({ [bin]: `${version}\n` })
+    const [install] = mine(await detectHarness('antigravity', deps))
+    expect(install).toMatchObject({
+      id: 'antigravity',
+      displayPath: bin,
+      realPath: bin,
+      installKind: 'native-installer',
+      launch: { command: bin, args: [] },
+      version,
+      verdict
+    })
+    const [, args, options] = vi.mocked(deps.probeRun!).mock.calls[0]
+    expect(args).toEqual(['--version'])
+    expect(options.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
+    expect(options.env?.HOME?.startsWith(tmp)).toBe(true)
   })
 })
 
@@ -292,21 +324,24 @@ describe('detectHarnesses', () => {
   it('detects every harness, one probe at a time when asked', async () => {
     const claude = writeNative(path.join(tmp, 'bin', `claude${EXE}`))
     const opencode = writeNative(path.join(tmp, 'bin', `opencode${EXE}`))
+    const agy = writeNative(path.join(tmp, 'bin', `agy${EXE}`))
     let active = 0
     let peak = 0
     const probeRun = vi.fn<RunFn>(async (command) => {
       peak = Math.max(peak, ++active)
       await new Promise((r) => setTimeout(r, 5))
       active--
+      if (command === agy) return ok(`${AGY_TESTED}\n`)
       return ok(
         command === claude ? `${CLAUDE_TESTED} (Claude Code)` : `opencode v${OPENCODE_TESTED}`
       )
     })
     const deps = depsFor({}, { probeRun, pathEntries: [path.join(tmp, 'bin')], concurrency: 1 })
     const detections = await detectHarnesses(undefined, deps)
-    expect(detections.map((d) => d.id)).toEqual(['claude', 'opencode', 'pi'])
+    expect(detections.map((d) => d.id)).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     expect(mine(detections[0])[0]).toMatchObject({ realPath: claude, verdict: 'tested' })
     expect(mine(detections[1])[0]).toMatchObject({ realPath: opencode, verdict: 'tested' })
+    expect(mine(detections[3])[0]).toMatchObject({ realPath: agy, verdict: 'tested' })
     expect(peak).toBe(1)
   })
 })

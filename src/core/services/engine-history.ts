@@ -17,6 +17,8 @@ import {
   loadOpencodeSessionHistory,
   deleteOpencodeSession
 } from './opencode-session-list'
+import { listAgySessionsGlobal, loadAntigravitySessionHistory } from './antigravity-session-list'
+import { deleteAntigravitySession } from './antigravity-session-delete'
 import { deleteSessionFiles } from './delete-session-files'
 import type { ForkAnchorResult } from '../../shared/types'
 
@@ -82,6 +84,18 @@ const readers: Record<EngineId, EngineHistory> = {
     delete: (id) => deleteOpencodeSession(id),
     forkAnchor: async () => {
       throw new Error('opencode fork is not implemented')
+    }
+  },
+  // Antigravity: the list and the cold load are agy's own answers (`session/list`,
+  // `session/load`) through ClaudeUI's auxiliary agy process (`antigravity-session-list.ts`).
+  // Delete is `agy conversations clean` plus the link-safe removal of the brain folders it
+  // leaves (`antigravity-session-delete.ts`, ADR-025). No fork over ACP.
+  antigravity: {
+    read: async (id) => bare(await loadAntigravitySessionHistory(id)),
+    list: () => listAgySessionsGlobal(),
+    delete: (id) => deleteAntigravitySession(id),
+    forkAnchor: async () => {
+      throw new Error('Antigravity fork is not implemented')
     }
   }
 }

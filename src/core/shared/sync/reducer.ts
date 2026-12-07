@@ -54,6 +54,15 @@ import { parseGoalState } from '../../../shared/goal'
 import { engineMeta } from '../../../shared/engine-meta'
 import { emptySession, type CanonicalSessionState, type CanonicalState } from './state'
 
+/**
+ * Engines whose reported `status.model` becomes the session's picked model and
+ * engine record: the `"<vendor>/<model>"` engines (opencode, pi, Antigravity).
+ * Claude's picker value stays the user's pick.
+ */
+function adoptsStatusModel(engineId: unknown): boolean {
+  return engineId === 'opencode' || engineId === 'pi' || engineId === 'antigravity'
+}
+
 /** One event as the ring holds it (the frame envelope, minus transport bits). */
 export interface ReducerEvent {
   channel: string
@@ -1065,8 +1074,7 @@ const FOLDS: FoldHandlers = {
       // schedule (ADR-068 §4). `disconnected` returns above and must not
       // clear it: the reason the process died may be exactly this.
       ...(status.state === 'running' ? { authRequired: null } : {}),
-      ...((status.engineId === 'opencode' || status.engineId === 'pi') &&
-      status.model?.engineId === status.engineId
+      ...(adoptsStatusModel(status.engineId) && status.model?.engineId === status.engineId
         ? {
             selectedModel: engineMeta(status.engineId).encodeModelValue(status.model),
             selectedEngineId: status.engineId
@@ -1077,7 +1085,7 @@ const FOLDS: FoldHandlers = {
 
     if (
       status.model &&
-      (status.engineId === 'opencode' || status.engineId === 'pi') &&
+      adoptsStatusModel(status.engineId) &&
       status.model.engineId === status.engineId
     )
       next = {

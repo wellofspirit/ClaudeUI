@@ -69,7 +69,7 @@ describe('sessionToolJsonSchema', () => {
       Record<string, unknown>
     >
     expect(start.mode).toMatchObject({ type: 'string', enum: ['start', 'propose'] })
-    expect(start.engine).toMatchObject({ enum: ['claude', 'opencode', 'pi'] })
+    expect(start.engine).toMatchObject({ enum: ['claude', 'opencode', 'pi', 'antigravity'] })
     expect(start.permission_mode).toMatchObject({
       enum: ['plan', 'default', 'acceptEdits', 'auto', 'bypassPermissions']
     })

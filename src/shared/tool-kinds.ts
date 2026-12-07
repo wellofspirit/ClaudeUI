@@ -191,6 +191,17 @@ export interface EngineToolMap {
   hidden: ReadonlySet<string>
 }
 
+/**
+ * A pending edit's view with the file changes its ask carried (`PendingApproval.fileDiffs`):
+ * before the call runs there is no result to draw a multi-hunk edit from. A view that already
+ * has a before/after pair or files is left as it is, as is every other kind.
+ */
+export function withAskDiffs(view: ToolView, fileDiffs: FileDiff[] | undefined): ToolView {
+  if (view.kind !== 'fileEdit' || !fileDiffs || fileDiffs.length === 0) return view
+  if (view.before || view.after || (view.files && view.files.length > 0)) return view
+  return { ...view, files: fileDiffs }
+}
+
 // ---------------------------------------------------------------------------
 // dispatchTaskView — the one 'task' view of a cross-engine dispatch
 // ---------------------------------------------------------------------------

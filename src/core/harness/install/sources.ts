@@ -15,6 +15,18 @@
  *             and the SHA256SUMS entry must match. Otherwise SHA256SUMS only
  *             (`publisher`). The whole archive is kept (pi resolves its
  *             assets relative to itself).
+ *   Antigravity  GitHub release `google-antigravity/antigravity-cli`
+ *             `<version>` (no `v`): the host's `agy_cli_<os>_<arch>.tar.gz`
+ *             (macOS, Linux) or `.zip` (Windows).
+ *             There is no SHA256SUMS: the publisher's hash is the asset's
+ *             `digest` in the release's API record (`api.github.com`).
+ *             Tested: the reviewed `archiveSha256` only (no API request).
+ *             Otherwise the API digest (`publisher`), and on macOS the
+ *             extracted executable must also carry a valid Developer ID
+ *             signature from Google's team (`ANTIGRAVITY_TEAM_ID`,
+ *             `macos-codesign.ts`) before it runs. The archive holds one
+ *             file, the executable `antigravity[.exe]`, kept flat. There is
+ *             no Authenticode check on Windows: the digest is the proof.
  *
  * Every check fails closed with the reason; there is no override.
  */
@@ -22,13 +34,18 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { HarnessId, HarnessManifest } from '../../../shared/harness-types'
 import { ArchiveError, extractTarGz, extractZip, type ExtractedFile } from './archive'
+import type { CodesignOptions, CodesignResult } from './macos-codesign'
 import {
   DownloadError,
+  GITHUB_API,
+  GITHUB_API_HEADERS,
+  GITHUB_RATE_LIMIT_REASON,
   GITHUB_RELEASES,
   NPM_REGISTRY,
   downloadToFile,
   fetchJson,
   fetchText,
+  isGithubRateLimit,
   type DownloadedFile,
   type HostPolicy
 } from './download'
@@ -61,6 +78,11 @@ export interface AcquireContext {
   phase(phase: AcquirePhase): void
   /** Bytes received across the install's downloads, and the current total when known. */
   progress(receivedBytes: number, totalBytes: number | undefined): void
+  /**
+   * Who signed a macOS executable (`macos-codesign.ts`; `skipped` elsewhere).
+   * Antigravity versions other than the reviewed pin must be Google's.
+   */
+  verifyCodeSignature(file: string, opts: CodesignOptions): Promise<CodesignResult>
 }
 
 export interface Acquired {
@@ -296,11 +318,168 @@ async function acquirePi(ctx: AcquireContext): Promise<Acquired> {
   return { executable, verified: ctx.tested ? 'reviewed' : 'publisher' }
 }
 
+// ── Antigravity ───────────────────────────────────────────────────────────────
+
+export const ANTIGRAVITY_REPO = 'google-antigravity/antigravity-cli'
+
+/**
+ * An Antigravity release asset ClaudeUI may install: macOS or glibc Linux as a
+ * tarball, Windows as a zip, arm64 or x64. The `_musl` builds are not used.
+ */
+export const ANTIGRAVITY_ASSET =
+  /^agy_cli_(?:(?:mac|linux)_(?:arm64|x64)\.tar\.gz|windows_(?:arm64|x64)\.zip)$/
+
+/** The executable in an Antigravity release archive (the official installer names its copy `agy`). */
+export function antigravityExecutable(platform: string): string {
+  return platform === 'win32' ? 'antigravity.exe' : 'antigravity'
+}
+
+/** The release asset built for this host: `agy_cli_<os>_<arch>.<ext>`. */
+function antigravityHostAsset(platform: string, arch: string): string {
+  const os = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'windows' : 'linux'
+  return `agy_cli_${os}_${arch}.${platform === 'win32' ? 'zip' : 'tar.gz'}`
+}
+
+/** Google LLC's Apple Developer Team ID, which signs every macOS `agy` release. */
+export const ANTIGRAVITY_TEAM_ID = 'EQHXZ8M8AV'
+
+/** A release's API record is small (~20 KB for 1.5.22, most of it release notes). */
+const RELEASE_RECORD_MAX_BYTES = 256 * 1024
+
+/**
+ * The manifest platform whose release runs on this host: macOS, Linux and
+ * Windows on arm64 or x64; null elsewhere.
+ */
+export function antigravityPlatformKey(platform: string, arch: string): string | null {
+  if (
+    (platform === 'darwin' || platform === 'linux' || platform === 'win32') &&
+    (arch === 'arm64' || arch === 'x64')
+  ) {
+    return `${platform}-${arch}`
+  }
+  return null
+}
+
+/**
+ * The SHA-256 (lowercase hex) GitHub's release API records for exactly one
+ * asset named `asset` (`assets[].digest`, `sha256:<hex>`), or null.
+ */
+export function releaseAssetDigest(release: unknown, asset: string): string | null {
+  const assets = (release as { assets?: unknown } | null)?.assets
+  if (!Array.isArray(assets)) return null
+  const named = assets.filter((a) => (a as { name?: unknown } | null)?.name === asset)
+  if (named.length !== 1) return null
+  const digest = (named[0] as { digest?: unknown }).digest
+  const m = typeof digest === 'string' ? /^sha256:([0-9a-fA-F]{64})$/.exec(digest) : null
+  return m ? m[1].toLowerCase() : null
+}
+
+async function acquireAntigravity(ctx: AcquireContext): Promise<Acquired> {
+  ctx.phase('resolving')
+  const key = antigravityPlatformKey(ctx.platform, ctx.arch)
+  const entry = key ? platformEntry(ctx.manifest, key) : null
+  const asset = entry?.asset
+  // The asset must be this host's build, not merely a well-formed name.
+  if (
+    !entry ||
+    typeof asset !== 'string' ||
+    !ANTIGRAVITY_ASSET.test(asset) ||
+    asset !== antigravityHostAsset(ctx.platform, ctx.arch)
+  ) {
+    throw new VerifyError(`Antigravity has no release asset for ${ctx.platform}-${ctx.arch}`)
+  }
+  const name = asset as string
+  const reviewed = entry.archiveSha256
+  if (ctx.tested && !isHex64(reviewed)) {
+    throw new VerifyError(`the Antigravity manifest has no reviewed digest for ${key}`)
+  }
+
+  // The reviewed pin needs no API quota. Only an unreviewed version asks GitHub for its hash.
+  const digest = ctx.tested ? reviewed : await publishedAgyDigest(ctx, name)
+  const archive = await download(
+    ctx,
+    `https://github.com/${ANTIGRAVITY_REPO}/releases/download/${ctx.version}/${name}`,
+    name,
+    GITHUB_RELEASES
+  )
+  ctx.phase('verifying')
+  if (archive.sha256 !== digest) {
+    const expected = ctx.tested ? `the reviewed ${digest}` : `GitHub's release digest (${digest})`
+    throw new VerifyError(`${name} SHA-256 ${archive.sha256} does not match ${expected}`)
+  }
+
+  return installAgyArchive(ctx, name, archive.file)
+}
+
+async function publishedAgyDigest(ctx: AcquireContext, name: string): Promise<string> {
+  let release: unknown
+  try {
+    release = await fetchJson(
+      `https://api.github.com/repos/${ANTIGRAVITY_REPO}/releases/tags/${ctx.version}`,
+      {
+        fetch: ctx.fetch,
+        policy: GITHUB_API,
+        headers: { ...GITHUB_API_HEADERS },
+        signal: ctx.signal,
+        maxBytes: RELEASE_RECORD_MAX_BYTES
+      }
+    )
+  } catch (err) {
+    if (isGithubRateLimit(err)) {
+      throw new DownloadError(
+        `Antigravity ${ctx.version} could not be checked: ${GITHUB_RATE_LIMIT_REASON}`,
+        { cause: err }
+      )
+    }
+    throw err
+  }
+  if ((release as { tag_name?: unknown } | null)?.tag_name !== ctx.version) {
+    throw new VerifyError(`GitHub's record for Antigravity ${ctx.version} is not that release`)
+  }
+  const published = releaseAssetDigest(release, name)
+  if (!published) {
+    throw new VerifyError(`GitHub lists no SHA-256 digest for Antigravity ${ctx.version}'s ${name}`)
+  }
+
+  return published
+}
+
+async function installAgyArchive(
+  ctx: AcquireContext,
+  name: string,
+  file: string
+): Promise<Acquired> {
+  const files = await extract(ctx, file, name.endsWith('.zip') ? 'zip' : 'tar.gz')
+  const exe = antigravityExecutable(ctx.platform)
+  const bin = files.find((f) => f.entryPath === exe && f.dest !== null)
+  if (!bin || bin.dest === null || !fs.statSync(bin.dest).isFile()) {
+    throw new VerifyError(`${name} has no ${exe}`)
+  }
+  if (!ctx.tested) {
+    // Nobody reviewed this version's digest, and GitHub's proves integrity
+    // only: on macOS, Google must have signed it. Before it ever runs.
+    ctx.phase('verifying')
+    const signed = await ctx.verifyCodeSignature(bin.dest, {
+      platform: ctx.platform,
+      teamId: ANTIGRAVITY_TEAM_ID,
+      signal: ctx.signal
+    })
+    if (signed.status === 'refused') {
+      throw new VerifyError(
+        `Antigravity ${ctx.version} could not be confirmed as Google's build (Developer ID, Team ID ${ANTIGRAVITY_TEAM_ID}): ${signed.reason}`
+      )
+    }
+  }
+  if (ctx.platform !== 'win32') fs.chmodSync(bin.dest, 0o755)
+  return { executable: bin.dest, verified: ctx.tested ? 'reviewed' : 'publisher' }
+}
+
 // ── Dispatch ──────────────────────────────────────────────────────────────────
 
 const ACQUIRERS: Partial<Record<HarnessId, (ctx: AcquireContext) => Promise<Acquired>>> = {
   opencode: acquireOpencode,
-  pi: acquirePi
+  pi: acquirePi,
+  antigravity: acquireAntigravity
 }
 
 /** Download, verify and unpack `ctx.id` into `ctx.payloadDir`. */

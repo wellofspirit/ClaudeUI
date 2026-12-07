@@ -48,7 +48,8 @@ function fire(channel: string, ...args: unknown[]): void {
 const TESTED: Record<HarnessId, string> = {
   claude: '2.1.280',
   opencode: '1.18.32',
-  pi: '0.87.4'
+  pi: '0.87.4',
+  antigravity: '1.5.25'
 }
 
 function ready(id: HarnessId): HarnessStateEntry {
@@ -98,6 +99,7 @@ function snapshot(
       claude: ready('claude'),
       opencode: ready('opencode'),
       pi: ready('pi'),
+      antigravity: missing('antigravity', { installable: false }),
       ...harnesses
     },
     detection: { running: false },
@@ -439,10 +441,14 @@ describe('EnginePicker marks (ADR-082 §8)', () => {
     expect(screen.getAllByTestId('EnginePicker.option').map((el) => el.dataset.engine)).toEqual([
       'claude',
       'opencode',
-      'pi'
+      'pi',
+      'antigravity'
     ])
     const chips = screen.getAllByTestId('EnginePicker.notInstalled').map((el) => el.dataset.engine)
     expect(chips).toEqual(['opencode', 'pi'])
+    // Antigravity cannot be installed in this build: listed, disabled, never picked.
+    expect(option('antigravity')).toBeDisabled()
+    expect(option('antigravity')).toHaveAttribute('title', 'Not available on this computer')
     expect(option('pi')).toBeEnabled()
     fireEvent.click(option('pi'))
     expect(onSelectEngine).toHaveBeenCalledWith('pi')
@@ -467,7 +473,7 @@ describe('EnginePicker marks (ADR-082 §8)', () => {
     api.harnessState.mockImplementation(() => new Promise(() => {}))
     render(<EnginePicker selectedEngineId="claude" locked={false} onSelectEngine={() => {}} />)
     fireEvent.click(screen.getByTestId('EnginePicker.trigger'))
-    expect(screen.getAllByTestId('EnginePicker.option')).toHaveLength(3)
+    expect(screen.getAllByTestId('EnginePicker.option')).toHaveLength(4)
     expect(screen.queryByTestId('EnginePicker.notInstalled')).toBeNull()
   })
 })

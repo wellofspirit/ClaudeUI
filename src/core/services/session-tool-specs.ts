@@ -21,7 +21,7 @@ import {
  * schemas as JSON ({@link sessionToolJsonSpecs}), so the three carriers cannot
  * describe different tools.
  */
-const engine = z.enum(['claude', 'opencode', 'pi'])
+const engine = z.enum(['claude', 'opencode', 'pi', 'antigravity'])
 
 export const SESSION_TOOL_SHAPES: Record<SessionToolName, Record<string, z.ZodType>> = {
   session_list: {

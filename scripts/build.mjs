@@ -21,12 +21,12 @@
  * with a summary of every failed stage (quiet and -v alike).
  *
  * Targets mirror the package.json scripts: build, build:mac, build:win,
- * build:linux, build:unpack, ensure (the CLI and the two harnesses together),
+ * build:linux, build:unpack, ensure (the CLI and three managed harnesses together),
  * postinstall, ensure-cli, update-cli, ensure-opencode, update-opencode,
- * ensure-pi, update-pi; plus build:stage, the desktop app's local rebuild
- * (needs CLAUDEUI_BUILD_OUT; no ensure-cli of its own, but with --install,
- * accepted by build:stage only, it starts with `bun install --frozen-lockfile`,
- * whose postinstall runs ensure-cli, ensure-opencode and ensure-pi). The stage lists live in
+ * ensure-pi, update-pi, ensure-antigravity, update-antigravity; plus build:stage, the desktop app's
+ * local rebuild (needs CLAUDEUI_BUILD_OUT; no ensure-cli of its own, but with --install,
+ * accepted by build:stage only, it starts with `bun install --frozen-lockfile`, whose
+ * postinstall runs ensure-cli, ensure-opencode, ensure-pi and ensure-antigravity). The stage lists live in
  * `scripts/lib/build-targets.mjs`; `-h` prints them.
  */
 

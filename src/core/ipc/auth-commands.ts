@@ -171,6 +171,77 @@ export function authCommands(deps: AuthCommandDeps): Array<Omit<CommandRegistrat
     },
 
     // -----------------------------------------------------------------------
+    // Engine-routed driven sign-in (S7): the provider's own `signIn` /
+    // `submitCode` / `signInStatus` / `cancelSignIn`, for an engine whose
+    // sign-in is not a vendor credential (Antigravity: agy's `agy acp --login`
+    // in the background, the pasted code relayed to its stdin once). `config`
+    // like the rest of this family, served on both transports like ChatGPT's
+    // paste-back: the host never opens a browser for these (the CLIENT opens
+    // `manualUrl`), so a remote caller is no different. The code is an
+    // argument, never logged: the audit row records the channel only, and no
+    // error a provider throws here quotes it.
+    // -----------------------------------------------------------------------
+    {
+      channel: 'engine-auth:sign-in',
+      capability: 'config',
+      kind: 'command',
+      withConnection: true,
+      handler: safeHandler(
+        async (connection: CommandConnection, engineId: EngineId): Promise<AuthFlowState> => {
+          const provider = deps.requireEngineAuth(engineId)
+          if (!provider.signIn) throw new Error(`Engine "${engineId}" does not support signIn`)
+          return provider.signIn({ remote: isRemote(connection) })
+        }
+      )
+    },
+    {
+      channel: 'engine-auth:submit-code',
+      capability: 'config',
+      kind: 'command',
+      // `flowId` names the flow the code answers (`AuthFlowState.flowId`); the provider refuses
+      // a code for any other flow, so a stale paste or another client's flow is never answered.
+      handler: safeHandler(
+        async (
+          engineId: EngineId,
+          code: string,
+          flowId?: string | null
+        ): Promise<AuthFlowState> => {
+          const provider = deps.requireEngineAuth(engineId)
+          if (!provider.submitCode) {
+            throw new Error(`Engine "${engineId}" does not support submitCode`)
+          }
+          return provider.submitCode(code, opt(flowId))
+        }
+      )
+    },
+    {
+      // Polled while `submit-code` answered `authorizing` (agy still finishing;
+      // the web transport refuses an invoke past thirty seconds).
+      channel: 'engine-auth:sign-in-status',
+      capability: 'config',
+      kind: 'query',
+      handler: safeHandler(
+        async (engineId: EngineId, flowId?: string | null): Promise<AuthFlowState> => {
+          const provider = deps.requireEngineAuth(engineId)
+          if (!provider.signInStatus) {
+            throw new Error(`Engine "${engineId}" does not support signInStatus`)
+          }
+          return provider.signInStatus(opt(flowId))
+        }
+      )
+    },
+    {
+      channel: 'engine-auth:cancel',
+      capability: 'config',
+      kind: 'command',
+      handler: safeHandler(async (engineId: EngineId, flowId?: string | null): Promise<void> => {
+        // No-op for an engine with no driven sign-in, like `vendor-auth:oauth-cancel`. Ends only
+        // the flow named: another client's flow is never ended by this one's close.
+        await deps.requireEngineAuth(engineId).cancelSignIn?.(opt(flowId))
+      })
+    },
+
+    // -----------------------------------------------------------------------
     // Multi-account (ADR-015). `account:get` (query) stays in the transport
     // registrars; the MUTATIONS land here. `account:add` is remote-aware for
     // the same reason `auth:sign-in` is (it kicks off a login).

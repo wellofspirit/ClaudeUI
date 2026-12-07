@@ -69,7 +69,7 @@ runs:
           ${{ runner.os }}-electron-
 
     # Full install (runs postinstall: install-app-deps + ensure-cli, and
-    # ensure-opencode/pi into the runner's managed store), mirroring the
+    # opencode, pi and Antigravity into the managed store where supported), mirroring the
     # release workflows. postinstall's ensure-cli also proves the
     # cli.js patches still APPLY against the pinned claudeCliVersion — a patch
     # that no longer applies fails the install and turns CI red. (Behavioural

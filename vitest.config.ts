@@ -378,6 +378,21 @@ export default defineConfig({
             ...(piAgentDir ? { PI_CODING_AGENT_DIR: piAgentDir } : {})
           },
           include: ['src/integration/**/*.integration.test.ts'],
+          exclude: ['src/integration/antigravity/**'],
+          testTimeout: 60000
+        }
+      },
+      {
+        resolve: { alias: sharedAlias },
+        test: {
+          name: 'integration-agy',
+          environment: 'node',
+          globals: true,
+          setupFiles: ['./src/test/setup/node.setup.ts'],
+          include: ['src/integration/antigravity/**/*.integration.test.ts'],
+          // #1959: one backend warm-up attempt, then serial agy files. Other engines stay parallel.
+          globalSetup: ['./src/integration/antigravity/agy-warmup.ts'],
+          fileParallelism: false,
           testTimeout: 60000
         }
       }

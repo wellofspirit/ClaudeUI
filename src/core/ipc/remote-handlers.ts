@@ -36,6 +36,7 @@ import { harnessCommands } from './harness-commands'
 import { voicePackCommands } from './voice-pack-commands'
 import { appUpdateCommands } from './app-update-commands'
 import { mediaCommands } from './media-commands'
+import { antigravityCommands } from './antigravity-commands'
 import { remoteViewCommands, type RemoteStatusHost } from './remote-view-commands'
 import { appRelaunchCommands, defaultAppRelaunchDeps } from './app-relaunch-commands'
 import { authCommands, type AuthCommandDeps } from './auth-commands'
@@ -493,6 +494,11 @@ export function registerRemoteHandlers(
 
   // Media generation catalog: a `config` query, in the base remote grant set.
   for (const cmd of mediaCommands()) {
+    handleRemote(cmd)
+  }
+
+  // Settings › Antigravity: the status and Check again, both `config` (base remote grant set).
+  for (const cmd of antigravityCommands()) {
     handleRemote(cmd)
   }
 

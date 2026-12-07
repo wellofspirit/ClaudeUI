@@ -20,11 +20,12 @@ import type { EngineId } from '../types'
 const ENGINES: EngineId[] = ['claude', 'opencode', 'pi']
 
 describe('the default type has no tile', () => {
-  it('is general-purpose / general / general-purpose per engine', () => {
+  it('is general-purpose / general / general-purpose / self per engine', () => {
     expect(DEFAULT_SUBAGENT_TYPE).toEqual({
       claude: 'general-purpose',
       opencode: 'general',
-      pi: 'general-purpose'
+      pi: 'general-purpose',
+      antigravity: 'self'
     })
   })
 

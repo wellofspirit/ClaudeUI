@@ -47,7 +47,7 @@ vi.mock('../../../../hooks/useFileMention', () => ({
 vi.mock('../../../../hooks/useIsMobile', () => ({ useIsMobile: () => false }))
 
 const ROUTE = 'engine-models-route'
-const ENGINES: EngineId[] = ['claude', 'opencode', 'pi']
+const ENGINES: EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -124,7 +124,11 @@ describe('InputBox model catalog, per engine', () => {
 
   it("a pi probe that never answers holds back no other engine's models", async () => {
     answer = async (id) =>
-      id === 'pi' ? never() : [group(id, { claude: 'opus', opencode: 'oc/a' }[id] as string)]
+      id === 'pi'
+        ? never()
+        : id === 'antigravity'
+          ? []
+          : [group(id, { claude: 'opus', opencode: 'oc/a' }[id] as string)]
 
     await mount()
 

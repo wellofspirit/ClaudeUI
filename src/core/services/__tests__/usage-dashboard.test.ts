@@ -250,6 +250,32 @@ describe('buildUsageDashboard — the provider tree', () => {
     })
   })
 
+  it('groups Antigravity turns on Claude and Gemini under one plan, outside Anthropic spend', async () => {
+    const { db, dashboard } = await fresh()
+    const hourUtc = DAY_D + HOUR
+    const agy = { hourUtc, accountKey: 'antigravity:google:native', engineId: 'antigravity' }
+    db.upsertUsageBuckets([
+      bucket({ hourUtc, apiCostUsd: 1 }),
+      bucket({ ...agy, apiCostUsd: 2 }),
+      bucket({ ...agy, vendorId: 'google', modelId: 'gemini-2.5-pro', apiCostUsd: 3 })
+    ])
+
+    const { providers } = await dashboard.buildUsageDashboard({ range: '7d', now: NOW })
+    expect(providers).toMatchObject([
+      {
+        providerId: 'antigravity',
+        label: 'Google (Antigravity)',
+        accounts: [{ accountKey: agy.accountKey }],
+        totals: { displayCostUsd: 5 }
+      },
+      {
+        providerId: 'anthropic',
+        accounts: [{ accountKey: ACCOUNT_A }],
+        totals: { displayCostUsd: 1 }
+      }
+    ])
+  })
+
   it('dispatched spend is inside totals AND reported as a sub-total', async () => {
     const { db, dashboard } = await fresh()
     seedTree(db)

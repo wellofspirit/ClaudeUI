@@ -31,8 +31,12 @@ const CHATGPT_ENTRY_ID = 'chatgpt'
  */
 export const SIGN_IN_PROVIDER_LABEL: Record<SignInProviderId, string> = {
   anthropic: 'Claude',
-  chatgpt: 'ChatGPT'
+  chatgpt: 'ChatGPT',
+  'antigravity:google': 'Antigravity'
 }
+
+/** Antigravity's own Google sign-in (`AGY_AUTH_PROVIDER_ID` host-side). */
+export const AGY_PROVIDER_ID = 'antigravity:google'
 
 /**
  * The renderer's one view of "who is signed in", as the entry points need it.
@@ -135,9 +139,14 @@ export function signInProviderFor(
  * `opencode:<vendorId>` / `pi:<vendorId>` credential lives in that ENGINE's own
  * store and has no flow here, so its entry point opens Settings › Models &
  * providers rather than a dialog with nothing to run (ADR-030).
+ *
+ * Antigravity's `antigravity:google` can (S7, owner ruling 2026-12-04): its
+ * dialog body runs agy's own `agy acp --login` on the host in the background and
+ * relays the code the user pastes (`AgySignIn`). It is engine-namespaced like a
+ * native credential, but it is the engine's own sign-in, which this drives.
  */
 export function isDrivableProvider(providerId: string): providerId is SignInProviderId {
-  return providerId === 'anthropic' || providerId === 'chatgpt'
+  return providerId === 'anthropic' || providerId === 'chatgpt' || providerId === AGY_PROVIDER_ID
 }
 
 /**
@@ -149,11 +158,15 @@ export function isDrivableProvider(providerId: string): providerId is SignInProv
  * mints `pi:anthropic`, `opencode:openrouter`) and the namespace is noise to the
  * reader, who is looking at that engine's session: strip it. This replaces the
  * copy that lived inside the deleted `AuthRequiredRow`.
+ *
+ * Antigravity's (`antigravity:google`) is the engine's own sign-in, not a
+ * vendor credential ClaudeUI holds: it is named after the engine, "Antigravity"
+ * (bare "google" would read like `pi:google`/`opencode:google`).
  */
 export function providerDisplayName(providerId: string): string {
-  return isDrivableProvider(providerId)
-    ? SIGN_IN_PROVIDER_LABEL[providerId]
-    : providerId.replace(/^(?:opencode|pi):/, '')
+  if (isDrivableProvider(providerId)) return SIGN_IN_PROVIDER_LABEL[providerId]
+  if (providerId.startsWith('antigravity:')) return engineMeta('antigravity').label
+  return providerId.replace(/^(?:opencode|pi):/, '')
 }
 
 /**

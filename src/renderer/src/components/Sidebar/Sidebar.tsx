@@ -270,8 +270,9 @@ export function Sidebar({
     [handleRename]
   )
 
-  // opencode's sessions are listed from its server (ADR-097 §6, S9), refreshed
-  // in main in the background. The sidebar opening and the app coming to the
+  // opencode's sessions are listed from its server (ADR-097 §6, S9), and
+  // Antigravity's from ClaudeUI's auxiliary agy process (S6), each refreshed in
+  // main in the background. The sidebar opening and the app coming to the
   // front are the moments a stale listing may be refreshed: this nudge is
   // answered from main's cache at once and never awaited — the list renders
   // from `directories`, and a refresh that changed it arrives as ONE
@@ -279,6 +280,7 @@ export function Sidebar({
   useEffect(() => {
     const nudge = (): void => {
       void window.api.listOpencodeSessionsGlobal?.().catch(() => {})
+      void window.api.listAntigravitySessionsGlobal?.().catch(() => {})
     }
     nudge()
     window.addEventListener('focus', nudge)

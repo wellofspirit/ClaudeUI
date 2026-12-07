@@ -1,6 +1,8 @@
 /**
  * Types and constants shared by the dispatcher core and the per-engine dispatch target modules.
  */
+import type { AgyRunner, AgyRunnerOptions } from '../antigravity/agy-runner'
+import type { AgyFactsSnapshot } from '../antigravity/agy-gate-verdict'
 import type { ClaudeStderrTail } from './claude-stderr-tail'
 import type { EmitSessionEvent } from '../shared/sync/events'
 import type { ServerConnection } from '../opencode/OpencodeServerManager'
@@ -338,6 +340,9 @@ export interface DispatcherDeps {
   makeJudgeTransport?: (opts: SessionJudgeOptions) => JudgeTransport
   /** Defaults to the real PiRpcClient + PiBridgeHost construction (ADR-033 M4c). */
   spawnPiTarget?: SpawnPiTargetFn
+  makeAgyRunner?: (options: AgyRunnerOptions) => AgyTargetRunner
+  /** Override only for isolated tests. */
+  agyTargetHome?: string
   /**
    * The app-wide concurrent-dispatch cap, as a THUNK: it is called at the gate
    * on every dispatch, not read once in the constructor, because the setting
@@ -930,7 +935,43 @@ export interface PiTargetEntry extends TargetLedgerFields {
   lastPrompt: string
 }
 
-export type TargetEntry = OpencodeTargetEntry | ClaudeTargetEntry | PiTargetEntry
+export type AgyTargetRunner = Pick<
+  AgyRunner,
+  | 'isDisposed'
+  | 'start'
+  | 'prompt'
+  | 'dispose'
+  | 'exited'
+  | 'sessionId'
+  | 'sessionGate'
+  | 'currentMode'
+  | 'lastReportedModel'
+  | 'setMode'
+  | 'interrupt'
+  | 'processing'
+>
+
+export interface AgyTargetEntry extends TargetLedgerFields {
+  kind: 'antigravity'
+  runner: AgyTargetRunner
+  sessionId: string
+  fromRoutingId: string
+  cwd: string
+  model: string
+  ctx: RunContext
+  busy: boolean
+  failure: string | null
+  settled: ((failure: string | null) => void) | null
+  lastActivityAt: number
+  lastText: string
+  toolIds: Set<string>
+  totalTokens: number
+  missingUsage: boolean
+  cumulativeCostUsd: number
+  unpricedTurns: number
+}
+
+export type TargetEntry = OpencodeTargetEntry | ClaudeTargetEntry | PiTargetEntry | AgyTargetEntry
 
 /**
  * One opencode SERVER's event feed, shared by every dispatch target on it
@@ -1004,8 +1045,14 @@ export interface ForwardedBlockHold {
   cancel: () => void
 }
 
+export interface AgyPendingApproval extends Omit<PiPendingApproval, 'kind'> {
+  kind: 'antigravity'
+  toolCallId: string
+  facts: AgyFactsSnapshot
+}
+
 export type PendingForwardedApproval = (
-  OpencodePendingApproval | ClaudePendingApproval | PiPendingApproval
+  OpencodePendingApproval | ClaudePendingApproval | PiPendingApproval | AgyPendingApproval
 ) & {
   hold?: ForwardedBlockHold
   /**

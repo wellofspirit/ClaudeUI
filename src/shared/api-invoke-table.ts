@@ -90,6 +90,8 @@ export const API_INVOKES = {
   getAccounts: { channel: 'account:get', arity: 0, mode: 'invoke' },
   setMultiAccountEnabled: { channel: 'account:set-enabled', arity: 1, mode: 'invoke' },
   switchAccount: { channel: 'account:switch', arity: 1, mode: 'invoke' },
+  antigravityStatus: { channel: 'antigravity:status', arity: 0, mode: 'invoke' },
+  antigravityRecheck: { channel: 'antigravity:recheck', arity: 0, mode: 'invoke' },
   getVersionInfo: { channel: 'app:version-info', arity: 0, mode: 'invoke' },
   applyAppUpdate: { channel: 'app-update:apply', arity: 1, mode: 'invoke' },
   appUpdateTrees: { channel: 'app-update:trees', arity: 0, mode: 'invoke' },
@@ -173,6 +175,10 @@ export const API_INVOKES = {
     mode: 'unwrap'
   },
   writePiNativeText: { channel: 'config:write-pi-native-text', arity: 1, mode: 'unwrap' },
+  engineAuthCancel: { channel: 'engine-auth:cancel', arity: 2, mode: 'unwrap' },
+  engineAuthSignIn: { channel: 'engine-auth:sign-in', arity: 1, mode: 'unwrap' },
+  engineAuthSignInStatus: { channel: 'engine-auth:sign-in-status', arity: 2, mode: 'unwrap' },
+  engineAuthSubmitCode: { channel: 'engine-auth:submit-code', arity: 3, mode: 'unwrap' },
   engineIsInstalled: { channel: 'engine:is-installed', arity: 1, mode: 'invoke' },
   listDir: { channel: 'file:list-dir', arity: 1, mode: 'invoke' },
   listPlaces: { channel: 'file:list-places', arity: 0, mode: 'invoke' },
@@ -320,6 +326,11 @@ export const API_INVOKES = {
   listDirectories: { channel: 'session:list-directories', arity: 0, mode: 'invoke' },
   listOpencodeSessionsGlobal: { channel: 'session:list-opencode', arity: 0, mode: 'invoke' },
   listPiSessionsGlobal: { channel: 'session:list-pi', arity: 0, mode: 'invoke' },
+  listAntigravitySessionsGlobal: {
+    channel: 'session:list-antigravity',
+    arity: 0,
+    mode: 'invoke'
+  },
   loadBackgroundOutput: { channel: 'session:load-background-output', arity: 3, mode: 'invoke' },
   loadSessionHistory: {
     channel: 'session:load-history',
@@ -330,6 +341,11 @@ export const API_INVOKES = {
   },
   loadOpencodeHistory: { channel: 'session:load-opencode-history', arity: 1, mode: 'invoke' },
   loadPiHistory: { channel: 'session:load-pi-history', arity: 1, mode: 'invoke' },
+  loadAntigravityHistory: {
+    channel: 'session:load-antigravity-history',
+    arity: 1,
+    mode: 'invoke'
+  },
   loadSessionStatusLine: {
     channel: 'session:load-status-line',
     arity: 3,

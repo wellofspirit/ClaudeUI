@@ -20,7 +20,8 @@ import { compareVersions } from '../../../../shared/version-compare'
 export const HARNESS_LABEL: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 /** The row's left segment: Claude Code ships bundled, the rest come from ClaudeUI's store. */
@@ -124,13 +125,15 @@ export function exactVersions(
  * The selected ClaudeUI version is missing: the row's one actionable state
  * ("1.18.33 is not installed · Install"). opencode and pi are not
  * bundled (ADR-082 §8), so nothing runs in its place; an environment override
- * runs instead and says so, and offers no install.
+ * runs instead and says so, and offers no install. Neither does a harness
+ * ClaudeUI cannot install on this host (`installable`: Antigravity on
+ * Windows): its install could only fail.
  */
 export function installNeeded(
   entry: HarnessStateEntry,
   versions?: HarnessVersionsResult
 ): { request: string; version: string | null } | null {
-  if (entry.resolved.source === 'env') return null
+  if (entry.resolved.source === 'env' || !entry.installable) return null
   return missingManagedVersion(entry, versions)
 }
 

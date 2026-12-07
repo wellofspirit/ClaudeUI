@@ -181,6 +181,22 @@ describe('the row line (one line, the active side only)', () => {
     })
   })
 
+  it('a harness ClaudeUI cannot install here offers no install: the line says why it does not run', () => {
+    const entry = pi({
+      id: 'antigravity',
+      manifest: { tested: '1.5.25', floor: '1.5.25', ceiling: '2.0.0' },
+      managed: [],
+      resolved: nothing('managed', 'Antigravity 1.5.25 is not installed'),
+      installable: false
+    })
+    expect(installNeeded(entry)).toBeNull()
+    expect(rowLine(entry)).toMatchObject({
+      state: 'unavailable',
+      text: 'Antigravity 1.5.25 is not installed',
+      tone: 'danger'
+    })
+  })
+
   it('an environment override runs instead and offers no install', () => {
     const entry = pi({
       managed: [],

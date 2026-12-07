@@ -40,6 +40,7 @@ import { ENGINE_META, engineMeta } from '../../shared/engine-meta'
 import { isEngineId } from '../../shared/engine-label'
 import { logger } from './logger'
 import { capReport } from '../../shared/handback-frame'
+import type { AgyTokenTotals } from '../antigravity/agy-status-line'
 
 // ---------------------------------------------------------------------------
 // Metering types (Phase 7 — Pass 1)
@@ -146,6 +147,12 @@ export type Db = SqliteDatabase
 export interface SessionMeta {
   engineId: EngineId
   model?: ModelRef
+  /**
+   * The reasoning level the session last ran on, as ClaudeUI applied it (v43): for an engine
+   * that cannot say on a reopen (agy answers its own default, P-M3). Written only by
+   * {@link setSessionEffort}; {@link setSessionMeta} leaves it alone.
+   */
+  effort?: string
 }
 
 // ---------------------------------------------------------------------------
@@ -1739,6 +1746,46 @@ export const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_media_job_status ON media_job (status);
       `)
     }
+  },
+  {
+    // The reasoning level a session last ran on, as ClaudeUI applied it, so a reopened session
+    // gets it back: Antigravity cannot say (a load answers agy's default level, and agy keeps no
+    // selection between runs). Engine-neutral and nullable: a row no engine wrote a level for has
+    // none. Written by `setSessionEffort` alone, never by a client's registry save.
+    version: 43,
+    up(db) {
+      const columns = db.prepare('PRAGMA table_info(session_meta)').all() as Array<{
+        name: string
+      }>
+      if (!columns.some((column) => column.name === 'effort')) {
+        db.exec('ALTER TABLE session_meta ADD COLUMN effort TEXT')
+      }
+    }
+  },
+  {
+    // agy keys its stored MCP servers and history by conversation, not by ClaudeUI routing id.
+    version: 44,
+    up(db) {
+      db.exec(`CREATE TABLE IF NOT EXISTS agy_conversation_meta (
+        conversation_id TEXT PRIMARY KEY NOT NULL,
+        mcp_names TEXT NOT NULL DEFAULT '[]' CHECK (json_type(mcp_names) = 'array'),
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        thought_tokens INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )`)
+    }
+  },
+  {
+    // Names only, fixed at the first session/new: agy resurrects stored servers on resume.
+    version: 45,
+    up(db) {
+      const columns = db.prepare('PRAGMA table_info(dispatch_target)').all() as { name: string }[]
+      if (columns.length && !columns.some((c) => c.name === 'agy_mcp_names'))
+        db.exec('ALTER TABLE dispatch_target ADD COLUMN agy_mcp_names TEXT')
+    }
   }
 ]
 
@@ -1889,6 +1936,8 @@ interface SessionMetaRow {
   engine_id: string
   vendor_id: string | null
   model_id: string | null
+  /** v43; absent only on a row read before the migration ran. */
+  effort?: string | null
   updated_at: number
 }
 
@@ -1900,6 +1949,7 @@ interface SessionMetaRow {
 function rowToMeta(row: SessionMetaRow): SessionMeta | undefined {
   if (!isEngineId(row.engine_id)) return undefined
   const engineId = row.engine_id
+  const effort = row.effort ? { effort: row.effort } : {}
   if (row.model_id != null) {
     return {
       engineId,
@@ -1909,10 +1959,11 @@ function rowToMeta(row: SessionMetaRow): SessionMeta | undefined {
         // have no persisted vendor, so fall back to the engine's historical default.
         vendorId: row.vendor_id ?? engineMeta(engineId).defaultVendorId,
         modelId: row.model_id
-      }
+      },
+      ...effort
     }
   }
-  return { engineId }
+  return { engineId, ...effort }
 }
 
 // ---------------------------------------------------------------------------
@@ -1959,6 +2010,27 @@ export function setSessionMeta(sessionId: string, meta: SessionMeta): void {
 }
 
 /**
+ * Record the reasoning level a session runs on (null: its model takes none), under its routing
+ * id. Only the level changes on an existing row; a session with no row yet gets one naming
+ * `engineId` and no model (the registry save that follows fills the model in, and leaves the
+ * level alone).
+ */
+export function setSessionEffort(
+  sessionId: string,
+  engineId: EngineId,
+  effort: string | null
+): void {
+  const db = getDb()
+  db.prepare(
+    `INSERT INTO session_meta (session_id, engine_id, effort, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(session_id) DO UPDATE SET
+       effort     = excluded.effort,
+       updated_at = excluded.updated_at`
+  ).run(sessionId, engineId, effort, Date.now())
+}
+
+/**
  * Delete session metadata for a session ID (no-op if absent).
  */
 export function deleteSessionMeta(sessionId: string): void {
@@ -1966,6 +2038,69 @@ export function deleteSessionMeta(sessionId: string): void {
   db.prepare('DELETE FROM session_meta WHERE session_id = ?').run(sessionId)
   // A held inbox belongs to the session as much as its engine row does.
   deleteSessionInbox(sessionId, db)
+}
+
+// ---------------------------------------------------------------------------
+// Antigravity conversation metadata (v44). Only interactive sessions write these rows.
+// ---------------------------------------------------------------------------
+
+export interface AgyConversationMeta {
+  mcpNames: string[]
+  totals: AgyTokenTotals
+}
+
+/** Older and TUI conversations have no row; we cannot know which servers agy stored for them. */
+export function getAgyConversationMeta(
+  id: string,
+  db: Db = getDb()
+): AgyConversationMeta | undefined {
+  const row = db
+    .prepare(
+      `SELECT mcp_names, input_tokens AS input, output_tokens AS output,
+    cache_read_tokens AS cacheRead, cache_write_tokens AS cacheWrite, thought_tokens AS thought
+    FROM agy_conversation_meta WHERE conversation_id = ?`
+    )
+    .get(id) as (AgyTokenTotals & { mcp_names: string }) | undefined
+  if (!row) return undefined
+  const { mcp_names, ...totals } = row
+  const mcpNames: unknown = JSON.parse(mcp_names)
+  // Malformed is not absent: dropping stored names could make an ambiguous MCP allow resolve.
+  if (!Array.isArray(mcpNames) || !mcpNames.every((n) => typeof n === 'string')) {
+    throw new Error('Invalid stored Antigravity MCP names')
+  }
+  return { mcpNames, totals }
+}
+
+/** Atomic union: two hosts resuming one conversation never overwrite each other's names. */
+export function unionAgyMcpNames(id: string, names: readonly string[], db: Db = getDb()): void {
+  db.prepare(
+    `INSERT INTO agy_conversation_meta (conversation_id, mcp_names, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET mcp_names = (
+      SELECT json_group_array(value) FROM (
+        SELECT value FROM json_each(agy_conversation_meta.mcp_names)
+        UNION SELECT value FROM json_each(excluded.mcp_names)
+      )
+    ), updated_at = excluded.updated_at`
+  ).run(id, JSON.stringify([...new Set(names)]), Date.now())
+}
+
+/** One prompt answer's usage (excluding children), not the live session's running sum. */
+export function incrementAgyTokenTotals(id: string, delta: AgyTokenTotals, db: Db = getDb()): void {
+  db.prepare(
+    `INSERT INTO agy_conversation_meta (conversation_id, input_tokens, output_tokens,
+    cache_read_tokens, cache_write_tokens, thought_tokens, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET
+      input_tokens = input_tokens + excluded.input_tokens,
+      output_tokens = output_tokens + excluded.output_tokens,
+      cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+      cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+      thought_tokens = thought_tokens + excluded.thought_tokens,
+      updated_at = excluded.updated_at`
+  ).run(id, delta.input, delta.output, delta.cacheRead, delta.cacheWrite, delta.thought, Date.now())
+}
+
+export function deleteAgyConversationMeta(id: string, db: Db = getDb()): void {
+  db.prepare('DELETE FROM agy_conversation_meta WHERE conversation_id = ?').run(id)
 }
 
 // ---------------------------------------------------------------------------
@@ -2548,6 +2683,8 @@ export type DispatchTargetState = 'running' | 'idle' | 'interrupted' | 'stopped'
 
 /** One dispatch target: a harness session the dispatcher can resume from this row. */
 export interface DispatchTargetRow {
+  /** Absent for other engines or an unreadable agy record; an agy continuation must refuse the latter. */
+  agyMcpNames?: string[]
   /** Its ClaudeUI ref (`s-xxxxxx`). */
   id: string
   engine: EngineId
@@ -2589,6 +2726,7 @@ export interface DispatchTargetOwner {
 }
 
 interface DispatchTargetDbRow {
+  agy_mcp_names: string | null
   id: string
   engine: string
   harness_ref: string
@@ -2620,7 +2758,17 @@ const DISPATCH_TARGET_STATES: readonly string[] = [
 ]
 
 function dispatchTargetRow(row: DispatchTargetDbRow): DispatchTargetRow {
+  let names: unknown
+  try {
+    if (row.agy_mcp_names != null) names = JSON.parse(row.agy_mcp_names)
+  } catch {
+    /* malformed is unknown, never an empty known set */
+  }
   return {
+    ...(Array.isArray(names) &&
+    names.every((n) => typeof n === 'string' && /^[A-Za-z0-9_.-]+$/.test(n))
+      ? { agyMcpNames: names }
+      : {}),
     id: row.id,
     engine: row.engine as EngineId,
     harnessRef: row.harness_ref,
@@ -2665,8 +2813,8 @@ export function insertDispatchTarget(
       `INSERT OR IGNORE INTO dispatch_target
          (id, engine, harness_ref, parent_session_id, parent_engine, parent_tool_use_id, cwd,
           parent_cwd, model, launch_mode, account_key, caller_restriction, name,
-          description, hand_back, state, created_at, last_active_at, owner_pid, owner_boot)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          description, hand_back, state, created_at, last_active_at, owner_pid, owner_boot, agy_mcp_names)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       row.id,
@@ -2688,7 +2836,8 @@ export function insertDispatchTarget(
       row.createdAt,
       row.lastActiveAt,
       owner?.pid ?? null,
-      owner?.boot ?? null
+      owner?.boot ?? null,
+      row.agyMcpNames ? JSON.stringify(row.agyMcpNames) : null
     )
   return Number(info.changes) > 0
 }
@@ -3339,14 +3488,22 @@ export function renameSessionMeta(oldId: string, newId: string, fallback?: Sessi
   if (existing) {
     db.prepare(
       `INSERT INTO session_meta
-         (session_id, engine_id, vendor_id, model_id, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+         (session_id, engine_id, vendor_id, model_id, effort, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(session_id) DO UPDATE SET
          engine_id  = excluded.engine_id,
          vendor_id  = excluded.vendor_id,
          model_id   = excluded.model_id,
+         effort     = excluded.effort,
          updated_at = excluded.updated_at`
-    ).run(newId, existing.engine_id, existing.vendor_id, existing.model_id, Date.now())
+    ).run(
+      newId,
+      existing.engine_id,
+      existing.vendor_id,
+      existing.model_id,
+      existing.effort ?? null,
+      Date.now()
+    )
     db.prepare('DELETE FROM session_meta WHERE session_id = ?').run(oldId)
   } else if (fallback) {
     setSessionMeta(newId, fallback)
@@ -3361,7 +3518,8 @@ export function renameSessionMeta(oldId: string, newId: string, fallback?: Sessi
  * never mints a default row, and it never overwrites one that already exists at
  * `newId`: a row there was written by the engine under its stable id (an engine may,
  * with the model it actually runs) and is the more specific of the two, so the
- * old row is just dropped. A no-op when `oldId` has no row.
+ * old row is just dropped, its reasoning level kept when the new row has none.
+ * A no-op when `oldId` has no row.
  */
 export function moveSessionMeta(oldId: string, newId: string): void {
   if (oldId === newId) return
@@ -3369,8 +3527,15 @@ export function moveSessionMeta(oldId: string, newId: string): void {
   const hasOld = db.prepare('SELECT 1 FROM session_meta WHERE session_id = ?').get(oldId)
   if (!hasOld) return
   const hasNew = db.prepare('SELECT 1 FROM session_meta WHERE session_id = ?').get(newId)
-  if (hasNew) deleteSessionMeta(oldId)
-  else renameSessionMeta(oldId, newId)
+  if (hasNew) {
+    // The level rides along when the row there has none: it was the old id's session that ran it.
+    db.prepare(
+      `UPDATE session_meta
+          SET effort = (SELECT effort FROM session_meta WHERE session_id = ?)
+        WHERE session_id = ? AND effort IS NULL`
+    ).run(oldId, newId)
+    deleteSessionMeta(oldId)
+  } else renameSessionMeta(oldId, newId)
 }
 
 // ---------------------------------------------------------------------------

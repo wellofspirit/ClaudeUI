@@ -40,6 +40,8 @@ export interface UISessionConfig {
     {
       engineId: import('../../shared/types').EngineId
       model?: import('../../shared/types').ModelRef
+      /** Read from the DB only (`session_meta.effort`); a save never writes it. */
+      effort?: string
     }
   >
   hiddenSessions?: string[]

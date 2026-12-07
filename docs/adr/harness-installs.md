@@ -3,15 +3,15 @@
 Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `electron-builder.yml`
 
 How ClaudeUI finds, downloads, verifies, updates and selects the programs it drives (a **harness**: Claude Code,
-opencode, pi), what ships in the installer, how a harness that is not installed is treated everywhere else, and the
-policy for customizing engines. The Claude Code build pipeline and patch gating are ADR-006 and ADR-079
+opencode, pi, Antigravity), what ships in the installer, how a harness that is not installed is treated everywhere
+else, and the policy for customizing engines. The Claude Code build pipeline and patch gating are ADR-006 and ADR-079
 (claude-engine.md). The release artifact matrix is ADR-061 (development-workflow.md). opencode 2.x specifics (its
 credential rows, manifest coordinates) are ADR-097 (opencode.md), and the judge transport is ADR-081
 (auto-mode-judge.md). The step-by-step bump procedure is the `bump-harness` skill (`.claude/skills/bump-harness/`).
 
 ## Harnesses run from a managed copy or the system install; ClaudeUI downloads and updates its copies (ADR-082)
 
-Claude Code is the one harness that ships in the installer (the patched `bun-claude`). opencode and pi are
+Claude Code is the one harness that ships in the installer (the patched `bun-claude`). opencode, pi and Antigravity are
 downloaded by ClaudeUI into a managed store, `~/.claude/ui/harnesses`, shared by the desktop app and
 `claudeui-server` and by every ClaudeUI build on the machine. Each harness can instead run from a **System**
 install ClaudeUI detects. One resolver (`src/core/harness/resolve.ts`) decides the executable for every harness.
@@ -25,8 +25,8 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
 
 ### §2 Two sources per harness
 
-- **Claude Code**: Bundled (the shipped, patched build, version locked) or System. **opencode, pi**: ClaudeUI (a
-  managed download: Latest, Tested or one exact version) or System.
+- **Claude Code**: Bundled (the shipped, patched build, version locked) or System. **opencode, pi, Antigravity**:
+  ClaudeUI (a managed download: Latest, Tested or one exact version) or System.
 - **System** is the newest compatible install detection finds, shown read-only (version, path). ClaudeUI never
   modifies, updates or deletes a system install. **Latest** follows upstream's newest release and is labelled
   untested; **Tested** follows the version this release pins and moves when ClaudeUI updates. Switching to System
@@ -36,10 +36,10 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
   only by the main process, never in `engines/<harness>.json` (that file is replaced whole by renderer saves, so
   an unrelated save could revert a choice). Unknown keys survive a save. A new or respawned session reads it at
   spawn; a running session keeps its binary. Default is Bundled for Claude Code and managed Tested for the rest;
-  a saved `bundled` for opencode or pi reads as that default.
-- **Resolution order**: the per-harness environment override (`CLAUDEUI_CLAUDE_CLI`, `CLAUDEUI_OPENCODE_CLI`,
-  `CLAUDEUI_PI_CLI`; no UI; must name a file or it is ignored with one warning), then the selection, then (Claude
-  Code only) the bundled copy. For opencode and pi a selection that cannot be honoured resolves to nothing with
+  a saved `bundled` for any unbundled harness reads as that default.
+- **Resolution order**: on a supported host, the per-harness environment override (`CLAUDEUI_CLAUDE_CLI`,
+  `CLAUDEUI_OPENCODE_CLI`, `CLAUDEUI_PI_CLI`, `CLAUDEUI_ANTIGRAVITY_CLI`; no UI; must name a file or it is ignored
+  with one warning), then the selection, then (Claude Code only) the bundled copy. For the unbundled engines a selection that cannot be honoured resolves to nothing with
   the reason ("<Label> <version> is not installed", "No version of <Label> is installed", or the System reason):
   there is no fallback to a vendored copy and an unusable System choice does not fall back to ClaudeUI's copy.
   The answer is cached per harness and recomputed on an install, a selection change or a finished detection, so
@@ -66,7 +66,8 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
 ### §3 Detection classifies, it does not just list
 
 Resolver and detection together (§2-3) mean spawns never wait on a probe. Detection searches PATH, the npm global
-prefix and each harness's own install directories (on macOS and Linux also the login shell's PATH, read once). A
+prefix and each harness's own install directories (Antigravity's native installers: `~/.local/bin/agy` and, on Windows,
+`%LOCALAPPDATA%\agy\bin\agy.exe`; on macOS and Linux also the login shell's PATH, read once). A
 Windows npm `.cmd` shim resolves to the real executable (for pi, its `cli.js`). Each candidate runs `--version` in an
 isolated environment and gets one label:
 
@@ -78,8 +79,8 @@ isolated environment and gets one label:
   and again when the resolver finds a cache missing or stale. One run at a time, requests merged. A run writes the
   cache and invalidates the resolver. `CLAUDEUI_DISABLE_HARNESS_DETECTION=1` turns background detection off.
 - **The ceiling is exclusive and is the next major**, so a new major is never "untested but selectable" (opencode
-  2.x and 1.x configurations are incompatible). Today: Claude Code 3.0.0, opencode 3.0.0, pi 2.0.0. pi has shipped
-  breaking changes in minors, so its ceiling is a judgement call; the untested label is what warns.
+  2.x and 1.x configurations are incompatible). Today: Claude Code 3.0.0, opencode 3.0.0, pi 2.0.0, Antigravity 2.0.0.
+  pi has shipped breaking changes in minors, so its ceiling is a judgement call; the untested label is what warns.
 - **Every floor equals its tested version** unless a lower one is measured and worth keeping: a bump moves the
   floor with the pin. The floor exists so a release relies on what its pin does without a second code path, and
   ClaudeUI's own copy is always the pin.
@@ -95,16 +96,25 @@ no override.
 
 - **Sources are official only**: opencode from `registry.npmjs.org` (`@opencode/cli-<os>-<arch>@<version>`
   metadata names the tarball, which must itself be on `https://registry.npmjs.org/`; only
-  `package/bin/opencode[.exe]` is kept); pi from `github.com/<owner>/<repo>/releases/download/...`, whose redirect
-  may go only to `release-assets.githubusercontent.com`; pi's version list from `api.github.com`. HTTPS only,
+  `package/bin/opencode[.exe]` is kept); pi and Antigravity from GitHub release assets, whose redirects may go only to
+  `release-assets.githubusercontent.com`. Antigravity's asset comes from `google-antigravity/antigravity-cli`,
+  tag `<version>` (no `v`): `agy_cli_<mac|linux|windows>_<arm64|x64>`, a `.tar.gz` on macOS and Linux (glibc) and a
+  `.zip` on Windows, whose executable is `antigravity.exe` (`antigravity` elsewhere), kept flat. Both version lists and **untested** Antigravity asset digests come from `api.github.com`. HTTPS only,
   redirects followed by hand and checked hop by hop, any other host fails the install. Requests use the proxy-aware
   `fetch` of the judge (`services/net-fetch.ts`).
 - **Verification**: a tested version is checked against SHA-256 digests reviewed into this repo (the manifest,
   §5); `install.json`'s `verified` is `reviewed` only when every digest matched (opencode: tarball `integrity` and
-  `binarySha256`; pi: `archiveSha256` and its `SHA256SUMS` entry). Any other version can only be checked against the
-  publisher's own hash (npm `integrity`, pi `SHA256SUMS`): that catches corruption, not a compromised release, is
-  recorded `publisher` and the UI labels it untested. A version outside [floor, ceiling) is refused before any
-  download. After the hash, the staged executable's isolated `--version` must print the version being installed.
+  `binarySha256`; pi: `archiveSha256` and its `SHA256SUMS` entry; Antigravity: the archive SHA-256 must match
+  the reviewed `archiveSha256`, with no API request). For an untested version
+  the publisher hash (npm `integrity`, pi `SHA256SUMS`, Antigravity's API asset digest) checks for corruption, not a
+  compromised release. For Antigravity on macOS the signature check below also applies; on Windows an untested
+  version is verified by that digest alone (no Authenticode check). An untested install is
+  recorded `publisher` and labelled untested. A version outside [floor, ceiling) is refused before any download.
+  After verification the staged executable's isolated `--version` must print the version being installed.
+- **Antigravity on macOS**: a version other than the tested pin must also carry a valid Developer ID signature from
+  Google's team `EQHXZ8M8AV` (`codesign --verify --strict` against Apple's Developer ID requirement for that team,
+  `src/core/harness/install/macos-codesign.ts`), checked on the staged executable before its `--version` runs; a
+  refusal fails the install like a digest mismatch. GitHub's release digest proves integrity, not the publisher.
 - **Limits**: 400 MB per install, 30 s for a response and 30 s without data; streamed to disk and hashed as it
   arrives. One dependency-free reader unpacks tar.gz and zip (`archive.ts`); an absolute path, drive letter, `..`
   segment, symlink, hardlink or duplicate entry anywhere fails the archive.
@@ -140,6 +150,8 @@ coordinates per platform and the reviewed digests. It is the source of truth for
   System selection (even with a kept ClaudeUI version) and Claude Code never count; an empty store is not an
   update (a first install is not). Bundled Claude Code moves only with ClaudeUI releases; System installs update
   themselves.
+- **Managed Antigravity** runs with `AGY_CLI_DISABLE_AUTO_UPDATE=true` at every spawn (`withLaunch`), so only the
+  installer updates that copy. A System install keeps its own update policy.
 - **Checks** run after the boot detection and every six hours; Latest asks upstream, Tested needs no network.
   `harness:check-updates` accepts an answer at most a minute old; a failed answer keeps the last good one. The
   update set is recomputed from memory on every `harness:state` read, with no network in the snapshot.
@@ -171,22 +183,25 @@ would treat it as its own envelope). See remote-access.md for the capability mod
 
 ### §8 Unbundling
 
-The installer, release zips and Linux server tarball carry no `vendor/opencode-cli` or `vendor/pi-cli`;
+The installer, release zips and Linux server tarball carry no vendored opencode, pi or Antigravity;
 `electron-builder.yml` ships `vendor/claude-cli` (the Bun binary and `version.json`) only, and
 `src/core/harness/__tests__/packaging.test.ts` fails if a package or workflow carries an unbundled engine. Voice
 needs no loose native addon (voice-capture is in the renderer, ADR-098).
 
-- **Dev and CI use the same path.** `scripts/ensure-{opencode,pi}.mjs` wrap `scripts/ensure-harness.mjs`, which
-  calls `installHarness(id, <tested>)` under bun into the managed store (`CLAUDEUI_HARNESS_STORE` moves it); a valid
-  install is kept. `update-*` (`--force`) moves the installed tested version into `.trash/` and installs again,
+- **Dev and CI use the same path.** `scripts/ensure-{opencode,pi,antigravity}.mjs` wrap
+  `scripts/ensure-harness.mjs`, which calls `installHarness(id, <tested>)` under bun into the managed store
+  (`CLAUDEUI_HARNESS_STORE` moves it); a valid install is kept. `update-*` (`--force`) moves the installed tested
+  version into `.trash/` and installs again,
   failing, changing nothing, only when the move is refused; close sessions first (a running pi loads assets relative
   to its executable). `ensure-*` skips a harness `harnessInstallable` says no to (no release for this platform).
-  Only `postinstall` runs them. The integration project names the real store; each real-binary suite skips when its
-  engine is not installed. pi's version-exact docs are read from the upstream checkout `vendor/pi-src/`.
-- **`claudeui-server` gets no special path**: a fresh server has no opencode or pi until an admin installs them
-  from Settings › Harnesses › Installed in its web UI.
+  `postinstall` runs the same four-member group as `bun run ensure`: Claude Code plus the tested opencode, pi and
+  Antigravity (added 2026-12-05; on Windows since 2026-12-07). No packaging target runs the three managed installs. The opencode and
+  pi integration suites use the real store; Antigravity's uses `CLAUDEUI_ANTIGRAVITY_CLI` or `~/.local/bin/agy`.
+  Each skips when its executable is missing. pi's version-exact docs are read from `vendor/pi-src/`.
+- **`claudeui-server` gets no special path**: a fresh server has no managed opencode, pi or Antigravity until an
+  admin installs them from Settings › Harnesses › Installed in its web UI.
 - **Installable** (`harnessInstallable`): opencode and pi when the manifest has a release for the host's platform
-  key; Claude Code never.
+  key; Antigravity on macOS, Linux or Windows, x64 or arm64, when the manifest has that asset; Claude Code never.
 - **Upgrade from a bundled release**: on the first launch without bundled engines one sheet lists the harnesses
   this profile has used, with one Install for their Tested versions. "Used" means a `session_meta` row for that
   engine (past sessions only; a sign-in or config file does not count). A harness is offered only when nothing
@@ -312,3 +327,38 @@ providers-and-models.md.
   npm release, digest-checked by the installer (ADR-082 §4); its judge transport is ADR-081, so nothing depends on
   engine internals.
 - Claude Code is the exception that is patched, at the minified cli.js level: ADR-006 and ADR-079 (claude-engine.md).
+
+## Antigravity runs as the unmodified `agy acp`; ClaudeUI never touches its credentials (ADR-124)
+
+Antigravity CLI (`agy`, Google, closed source, a signed Go binary) is driven only as the unmodified binary through
+its Agent Client Protocol server, `agy acp` (ACP v1, JSON-RPC over stdio). This is the boundary the Antigravity
+Additional Terms §6 draw, as read on 2026-12-02 (the page carries no date; a dated copy is kept with the arc that
+builds the engine): running the unmodified harness through its supported interfaces is permitted (a third-party UI
+over ACP, calling it as a tool or subagent from another harness, headless mode, its own customization mechanisms);
+(a) using entitlements or credentials directly outside the Antigravity runtime, (b) modifying or bypassing the
+runtime or using the harness as a raw model proxy, and (c) sharing, pooling or reselling an entitlement are
+prohibited, at the price of the user's Antigravity access.
+
+- **Transport.** `agy acp` only. Not `agy -p` (headless mode has no host approval: a call needing approval is
+  soft-denied, so ClaudeUI's permission ladder could not run), not the desktop app's private language-server gRPC,
+  and never a patched binary. ClaudeUI's patch model for cli.js (ADR-006, ADR-079) does not extend to `agy`.
+- **Extension.** Only through mechanisms `agy` itself offers: MCP servers passed in `session/new`, the system-prompt
+  append it advertises (`_meta.antigravity.systemPrompt.append`), and its own skills, rules, agents, hooks and
+  plugins. ClaudeUI never replaces `agy`'s system prompt or identity.
+- **Credentials.** ClaudeUI never reads, copies, stores, refreshes or uses `agy`'s Google sign-in (it lives in the
+  OS keyring), and never calls a Google endpoint with it. Sign-in runs only through `agy`'s own flows (`agy acp
+--login`, ACP `authenticate`); ClaudeUI learns the state from `agy`'s answers. A Gemini API key or Cloud
+  project the user keeps in ClaudeUI's vault is the user's own API credential and is handed to `agy` the documented
+  way (environment).
+- **Sign-in from ClaudeUI (S7, owner ruling 2026-12-04).** ClaudeUI runs `agy`'s own `agy acp --login` in the
+  background (`src/core/antigravity/agy-sign-in.ts`) and relays the one-time code the user types, once, to its
+  stdin; it never stores or logs that code and never reads `agy`'s credential store. Success is `agy` exiting 0. In
+  Settings the sign-in is a Subscriptions block feeding Antigravity only, never a provider-registry entry or a route.
+- **Usage** is what `agy` reports over ACP (the prompt response's `usage`, `usage_update`) or prints through its
+  own `agy usage`; there is no quota reader built on its token.
+- **No proxying, no pooling.** `agy` is never the inference backend of another ClaudeUI component (the auto-mode
+  judge, a shared provider, another engine). It may be a dispatch target. One user's `agy` sign-in serves only that
+  user's sessions; remote access serves the host's owner (ADR-082 §7 unchanged).
+
+Consequences: a feature `agy` lacks is built host-side or not offered. A change to the Terms is re-read before an
+`agy` bump is adopted, and this section is revisited if §6 moves.

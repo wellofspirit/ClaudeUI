@@ -31,9 +31,11 @@ export function CommandBody({
 }: KindBodyProps): React.JSX.Element | null {
   if (view.kind !== 'command') return null
   const command = view.command
-  const text = result?.toolResult ?? ''
+  // What the command printed, as the engine's map reads it from the result (agy's result text
+  // carries a header of its own); the same text as the result on every other engine.
+  const text = view.output ?? result?.toolResult ?? ''
   const hasResult = !!result
-  const showResult = hasResult && !!result?.toolResult && !isBackgroundBash
+  const showResult = hasResult && !!text && !isBackgroundBash
   // Result-content branch keys on the raw result flag (matches the old ToolResult);
   // the label color keys on the visual-state `isError` (matches the old wrapper).
   const resultIsError = !!result?.isError

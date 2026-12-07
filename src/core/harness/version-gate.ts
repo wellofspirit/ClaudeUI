@@ -64,7 +64,8 @@ export function versionAccepted(id: HarnessId, version: string): boolean {
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 /**

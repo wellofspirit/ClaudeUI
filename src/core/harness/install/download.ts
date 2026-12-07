@@ -51,9 +51,10 @@ export interface HostPolicy {
 export const NPM_REGISTRY: HostPolicy = { hosts: ['registry.npmjs.org'], redirectHosts: [] }
 
 /**
- * pi release assets: `github.com/<owner>/<repo>/releases/download/...`
+ * pi and Antigravity release assets: `github.com/<owner>/<repo>/releases/download/...`
  * answers 302 to its asset CDN. `release-assets.githubusercontent.com` is the
- * only host that redirect goes to (checked 2026-09-30 for pi 0.87.1 assets); any other target fails the download.
+ * only host that redirect goes to (checked 2026-09-30 for pi 0.87.1 assets and
+ * 2026-12-03 for Antigravity 1.5.22's); any other target fails the download.
  */
 export const GITHUB_RELEASES: HostPolicy = {
   hosts: ['github.com'],
@@ -78,8 +79,39 @@ export const HUGGING_FACE: HostPolicy = {
   redirectHostSuffixes: ['hf.co', 'huggingface.co']
 }
 
-/** pi's release list (upstream versions only; nothing is downloaded from it). */
+/**
+ * GitHub's REST API: pi's and Antigravity's release lists (upstream versions),
+ * and an Antigravity release's record, whose `assets[].digest` is the
+ * publisher's SHA-256 (it ships no `SHA256SUMS`). Metadata only: no payload is
+ * downloaded from it.
+ */
 export const GITHUB_API: HostPolicy = { hosts: ['api.github.com'], redirectHosts: [] }
+
+/** The headers every `GITHUB_API` request sends (the API refuses a request without a User-Agent). */
+export const GITHUB_API_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  Accept: 'application/vnd.github+json',
+  'User-Agent': 'ClaudeUI'
+})
+
+/**
+ * What a user reads when GitHub's API refused for its rate limit: 60 requests
+ * an hour per IP address without a token, shared by everything on that address.
+ */
+export const GITHUB_RATE_LIMIT_REASON = "GitHub's API rate limit was reached; try again later"
+
+/**
+ * `err` is GitHub's API refusing for its rate limit: HTTP 429, or 403 with no
+ * requests left (`x-ratelimit-remaining: 0`) or a `retry-after` (its secondary
+ * limit). Any other 403 is a plain refusal and keeps its own message.
+ */
+export function isGithubRateLimit(err: unknown): boolean {
+  if (!(err instanceof HttpStatusError)) return false
+  if (err.status === 429) return true
+  return (
+    err.status === 403 &&
+    (err.headers.get('x-ratelimit-remaining')?.trim() === '0' || err.headers.has('retry-after'))
+  )
+}
 
 export const DEFAULT_RESPONSE_TIMEOUT_MS = 30_000
 export const DEFAULT_STALL_TIMEOUT_MS = 30_000

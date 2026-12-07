@@ -37,7 +37,9 @@ describe('TodoToolBlock — renders from view.items (GUARD: not block.toolInput)
       { status: 'pending', text: 'Task B' },
       { status: 'in_progress', text: 'Task C' }
     ])
-    const { container } = render(<TodoToolBlock block={block} view={view} />)
+    const { container } = render(
+      <TodoToolBlock block={block} view={view} displayName="TodoWrite" />
+    )
     // If it reads view.items: 1/3 tasks. If it reads block.toolInput: 'update tasks'.
     // This assertion fails against pre-fix code (which read block.toolInput.todos).
     expect(container.textContent).toContain('1/3 tasks')
@@ -50,7 +52,9 @@ describe('TodoToolBlock — renders from view.items (GUARD: not block.toolInput)
       { status: 'cancelled', text: 'Dropped' },
       { status: 'pending', text: 'Remaining' }
     ])
-    const { container } = render(<TodoToolBlock block={block} view={view} />)
+    const { container } = render(
+      <TodoToolBlock block={block} view={view} displayName="TodoWrite" />
+    )
     // 1 completed of 2 active (cancelled excluded from denominator)
     expect(container.textContent).toContain('tasks')
   })
@@ -58,13 +62,15 @@ describe('TodoToolBlock — renders from view.items (GUARD: not block.toolInput)
   it('shows "update tasks" when view has no items', () => {
     const block = makeBlock([{ content: 'ignored', status: 'pending' }]) // block has 1 todo
     const view = makeView([])
-    const { container } = render(<TodoToolBlock block={block} view={view} />)
+    const { container } = render(
+      <TodoToolBlock block={block} view={view} displayName="TodoWrite" />
+    )
     expect(container.textContent).toContain('update tasks')
   })
 
   it('shows spinning indicator when no result (pending)', () => {
     const view = makeView([{ status: 'pending', text: 'Thing' }])
-    render(<TodoToolBlock block={makeBlock()} view={view} />)
+    render(<TodoToolBlock block={makeBlock()} view={view} displayName="TodoWrite" />)
     // Spinner class present
     const spinner = document.querySelector('.animate-spin-slow')
     expect(spinner).not.toBeNull()
@@ -78,7 +84,9 @@ describe('TodoToolBlock — renders from view.items (GUARD: not block.toolInput)
       toolResult: 'ok',
       isError: false
     }
-    render(<TodoToolBlock block={makeBlock()} view={view} result={result} />)
+    render(
+      <TodoToolBlock block={makeBlock()} view={view} result={result} displayName="TodoWrite" />
+    )
     // No spinner present
     const spinner = document.querySelector('.animate-spin-slow')
     expect(spinner).toBeNull()
@@ -92,8 +100,20 @@ describe('TodoToolBlock — renders from view.items (GUARD: not block.toolInput)
       toolResult: 'error text',
       isError: true
     }
-    render(<TodoToolBlock block={makeBlock()} view={view} result={result} />)
+    render(
+      <TodoToolBlock block={makeBlock()} view={view} result={result} displayName="TodoWrite" />
+    )
     const errorLines = document.querySelectorAll('line[x1="18"]')
     expect(errorLines.length).toBeGreaterThan(0)
+  })
+
+  it('labels the row with the name its engine gives the tool', () => {
+    const view = makeView([{ status: 'pending', text: 'One' }])
+    const { getByTestId, rerender } = render(
+      <TodoToolBlock block={makeBlock()} view={view} displayName="Steps" />
+    )
+    expect(getByTestId('TodoToolBlock.label').textContent).toBe('Steps')
+    rerender(<TodoToolBlock block={makeBlock()} view={view} displayName="TodoWrite" />)
+    expect(getByTestId('TodoToolBlock.label').textContent).toBe('TodoWrite')
   })
 })

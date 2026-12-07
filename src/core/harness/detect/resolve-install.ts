@@ -89,7 +89,8 @@ const NODE_NAMES: ReadonlySet<string> = new Set(['node', 'node.exe'])
 const LABELS: Record<HarnessId, string> = {
   claude: 'Claude Code',
   opencode: 'opencode',
-  pi: 'pi'
+  pi: 'pi',
+  antigravity: 'Antigravity'
 }
 
 function exe(name: string, platform: NodeJS.Platform): string {
@@ -106,7 +107,16 @@ const KIND_PATTERNS: [HarnessInstallKind, string[]][] = [
   ['npm', ['/node_modules/']],
   ['scoop', ['/scoop/']],
   ['winget', ['/microsoft/winget/']],
-  ['native-installer', ['/.local/share/claude/', '/.local/bin/claude', '/.opencode/bin/']]
+  [
+    'native-installer',
+    [
+      '/.local/share/claude/',
+      '/.local/bin/claude',
+      '/.opencode/bin/',
+      '/.local/bin/agy',
+      '/agy/bin/agy'
+    ]
+  ]
 ]
 
 function kindOf(p: string): HarnessInstallKind | null {
@@ -498,6 +508,9 @@ export function resolvePackage(
     }
     case 'pi':
       return piFromPackage(displayPath, pkgDir, realPkg, deps)
+    case 'antigravity':
+      // Unreachable: `HARNESS_PACKAGES.antigravity` names no package.
+      return null
   }
 }
 

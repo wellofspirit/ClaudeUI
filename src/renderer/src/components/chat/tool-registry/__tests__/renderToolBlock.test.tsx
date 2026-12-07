@@ -25,7 +25,9 @@ vi.mock('../../AskUserQuestionBlock', () => ({
   AskUserQuestionBlock: () => <div data-testid="AskUserQuestionBlock" />
 }))
 vi.mock('../../TodoToolBlock', () => ({
-  TodoToolBlock: () => <div data-testid="TodoToolBlock" />
+  TodoToolBlock: ({ displayName }: { displayName: string }) => (
+    <div data-testid="TodoToolBlock" data-label={displayName} />
+  )
 }))
 vi.mock('../../TaskCard', () => ({
   TaskCard: () => <div data-testid="TaskCard" />
@@ -170,9 +172,9 @@ describe('renderToolBlock dispatch (via MessageBubble)', () => {
       expect(screen.getByTestId('AskUserQuestionBlock')).toBeInTheDocument()
     })
 
-    it('TodoWrite → TodoToolBlock', () => {
+    it('TodoWrite → TodoToolBlock, labelled TodoWrite', () => {
       renderMsg('TodoWrite', { todos: [] })
-      expect(screen.getByTestId('TodoToolBlock')).toBeInTheDocument()
+      expect(screen.getByTestId('TodoToolBlock')).toHaveAttribute('data-label', 'TodoWrite')
     })
 
     it('Task → TaskCard', () => {
@@ -208,6 +210,28 @@ describe('renderToolBlock dispatch (via MessageBubble)', () => {
       }))
       renderMsg('exit_plan', { plan: 'Do stuff' })
       expect(screen.getByTestId('ExitPlanModeCard')).toBeInTheDocument()
+    })
+  })
+
+  describe('antigravity engine — update_steps', () => {
+    it('update_steps → TodoToolBlock, labelled with agy’s own name (not TodoWrite)', () => {
+      useSessionStore.setState((state) => ({
+        sessions: {
+          ...state.sessions,
+          'test-session': {
+            ...state.sessions['test-session'],
+            status: makeSessionStatus({
+              state: 'idle',
+              sessionId: null,
+              model: null,
+              cwd: null,
+              engineId: 'antigravity'
+            })
+          }
+        }
+      }))
+      renderMsg('update_steps', { steps: [{ status: 'pending', title: 'One' }] })
+      expect(screen.getByTestId('TodoToolBlock')).toHaveAttribute('data-label', 'Steps')
     })
   })
 

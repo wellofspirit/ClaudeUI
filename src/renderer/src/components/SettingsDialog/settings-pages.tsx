@@ -26,7 +26,14 @@ import type { AppSettings } from '../../../../shared/app-settings'
 import type { EngineCapabilities } from '../../../../shared/model-capabilities'
 import { engineMeta } from '../../../../shared/engine-meta'
 import { DEFAULT_SETTINGS, sessionToolsEnabled } from '../../../../shared/app-settings'
-import { SECTIONS, appDefault, type Section, type SettingItem } from './settings-sections'
+import {
+  DispatchIntoSection,
+  DispatchLimitsSection,
+  SECTIONS,
+  appDefault,
+  type Section,
+  type SettingItem
+} from './settings-sections'
 import {
   SettingRow,
   SettingsToggle,
@@ -40,6 +47,13 @@ import { notInstalledTitle, type EngineRuns } from './harness-view'
 import { UsageHubSettings } from './UsageHubSettings'
 import { HarnessesInstalled, HarnessesPageActions } from './HarnessesInstalled'
 import { HarnessUpdateSettings } from './HarnessUpdateSettings'
+import {
+  AntigravityConversations,
+  AntigravityHarness,
+  AntigravityHook,
+  AntigravityModels,
+  AntigravitySignIn
+} from './AntigravitySettings'
 import { UpdatesSettings } from './UpdatesSettings'
 import { AgentColoursSection, DispatchTileColourSection } from './AgentColours'
 import { ContextPressureSettings } from './ContextPressureSettings'
@@ -558,6 +572,62 @@ const HIDE_SESSION_MESSAGES: SettingItem = {
   )
 }
 
+/**
+ * Settings › Antigravity (S7 Part C). Page-local: none of it is a ClaudeUI setting. agy keeps its
+ * own sign-in and catalog; the page reads them through `antigravity:status` and the model read,
+ * and the harness through `harness:state`.
+ */
+const ANTIGRAVITY_HARNESS: SettingItem = {
+  key: 'antigravityHarness',
+  label: 'Antigravity CLI',
+  keywords: 'antigravity agy version installed install source managed system path harness',
+  render: (_s, _u, _e, _ue, _v, _uv, ctx) => <AntigravityHarness ctx={ctx} />
+}
+const ANTIGRAVITY_SIGN_IN: SettingItem = {
+  key: 'antigravitySignIn',
+  label: 'Sign-in',
+  keywords: 'antigravity agy sign in signed out login account google plan tier check again',
+  render: (_s, _u, _e, _ue, _v, _uv, ctx) => <AntigravitySignIn ctx={ctx} />
+}
+const ANTIGRAVITY_MODELS: SettingItem = {
+  key: 'antigravityModels',
+  label: 'Models',
+  keywords: 'antigravity agy models gemini catalog refresh list',
+  render: () => <AntigravityModels />
+}
+const ANTIGRAVITY_CONVERSATIONS: SettingItem = {
+  key: 'antigravityConversations',
+  label: 'Conversation list',
+  keywords: 'antigravity agy conversations sessions sidebar list problem',
+  render: () => <AntigravityConversations />
+}
+const ANTIGRAVITY_HOOK: SettingItem = {
+  key: 'antigravityHook',
+  label: 'Approval hook',
+  keywords: 'antigravity agy hook hooks.json approval permission gate inert entry gemini',
+  render: () => <AntigravityHook />
+}
+
+const ANTIGRAVITY_DISPATCH: SettingItem = {
+  key: 'antigravityDispatch',
+  label: 'Cross-engine dispatch',
+  keywords:
+    'antigravity agy dispatch cross engine agent delegate model allowlist default target incoming',
+  render: () => (
+    <DispatchIntoSection
+      engineId="antigravity"
+      testid="AntigravityDispatchSection"
+      noModelsMessage="No Antigravity models detected."
+    />
+  )
+}
+const ANTIGRAVITY_DISPATCH_LIMITS: SettingItem = {
+  key: 'antigravityDispatchLimits',
+  label: 'Dispatch limits',
+  keywords: 'antigravity agy dispatch cost cap budget usd timeout limit',
+  render: () => <DispatchLimitsSection engineId="antigravity" testid="AntigravityDispatchSection" />
+}
+
 export const PAGE_LOCAL_ITEMS: readonly SettingItem[] = [
   SANDBOX_CROSS_LINK,
   OTHER_ENGINE_PERMISSIONS,
@@ -583,7 +653,14 @@ export const PAGE_LOCAL_ITEMS: readonly SettingItem[] = [
   MEDIA_JOBS,
   MEDIA_OUTPUT,
   HIDE_TASK_NOTIFICATIONS,
-  HIDE_SESSION_MESSAGES
+  HIDE_SESSION_MESSAGES,
+  ANTIGRAVITY_HARNESS,
+  ANTIGRAVITY_SIGN_IN,
+  ANTIGRAVITY_MODELS,
+  ANTIGRAVITY_CONVERSATIONS,
+  ANTIGRAVITY_HOOK,
+  ANTIGRAVITY_DISPATCH,
+  ANTIGRAVITY_DISPATCH_LIMITS
 ]
 
 // ── Icons (14px, stroke 1.8 — the rail size on the boards) ───────────
@@ -694,6 +771,13 @@ const ICON_PI = icon(
     <line x1="16" y1="7" x2="16" y2="19" />
   </>
 )
+const ICON_ANTIGRAVITY = icon(
+  <>
+    <path d="M12 19V5" />
+    <path d="M6 11l6-6 6 6" />
+    <path d="M5 21h14" />
+  </>
+)
 
 /** `engines/<engine>.json` — the storage tag of a per-engine group. */
 const engineFile = (engine: EngineId): string => `engines/${engine}.json`
@@ -713,10 +797,12 @@ const engineFile = (engine: EngineId): string => `engines/${engine}.json`
 const AGENT_COLOURS_NOTE =
   'One palette for every harness. Auto follows the agent file\u2019s own colour where it has one, else a colour picked from the name.'
 
+/** Each target accepts calls from every other engine, never itself. */
 const DISPATCH_CALLERS: Record<EngineId, string> = {
-  claude: 'an opencode or pi',
-  opencode: 'a Claude or pi',
-  pi: 'a Claude or opencode'
+  claude: 'an opencode, pi or Antigravity',
+  opencode: 'a Claude, pi or Antigravity',
+  pi: 'a Claude, opencode or Antigravity',
+  antigravity: 'a Claude, opencode or pi'
 }
 
 /**
@@ -727,7 +813,8 @@ const DISPATCH_CALLERS: Record<EngineId, string> = {
 const DEFAULT_MODEL_NOTES: Record<EngineId, string> = {
   claude: 'Applies to new Claude sessions.',
   opencode: 'Changes here apply when the opencode server restarts for a working directory.',
-  pi: 'Applies to new pi sessions.'
+  pi: 'Applies to new pi sessions.',
+  antigravity: 'Applies to new Antigravity sessions.'
 }
 
 // ── The 12 pages ─────────────────────────────────────────────────────
@@ -982,7 +1069,8 @@ export const PAGES: SettingsPage[] = [
         byEngine: {
           claude: itemsOf('claude-dispatch', ['claudeDispatch']),
           opencode: itemsOf('opencode-dispatch', ['opencodeDispatch']),
-          pi: itemsOf('pi-dispatch', ['piDispatch'])
+          pi: itemsOf('pi-dispatch', ['piDispatch']),
+          antigravity: [ANTIGRAVITY_DISPATCH]
         }
       },
       {
@@ -1005,7 +1093,8 @@ export const PAGES: SettingsPage[] = [
         byEngine: {
           claude: itemsOf('claude-dispatch', ['claudeDispatchLimits']),
           opencode: itemsOf('opencode-dispatch', ['opencodeDispatchLimits']),
-          pi: itemsOf('pi-dispatch', ['piDispatchLimits'])
+          pi: itemsOf('pi-dispatch', ['piDispatchLimits']),
+          antigravity: [ANTIGRAVITY_DISPATCH_LIMITS]
         }
       }
     ]
@@ -1362,6 +1451,30 @@ export const PAGES: SettingsPage[] = [
         items: itemsOf('pi-config-raw')
       }
     ]
+  },
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    rail: 'engines',
+    icon: ICON_ANTIGRAVITY,
+    engine: 'antigravity',
+    description:
+      "Antigravity's sign-in, models and conversations, as agy reports them. Antigravity keeps its own configuration.",
+    groups: [
+      { id: 'install', label: 'Installation', items: [ANTIGRAVITY_HARNESS] },
+      // agy keeps its sign-in in the system keyring; ClaudeUI only asks agy (S6 Part D).
+      { id: 'account', label: 'Sign-in', items: [ANTIGRAVITY_SIGN_IN] },
+      { id: 'models', label: 'Models', items: [ANTIGRAVITY_MODELS] },
+      { id: 'conversations', label: 'Conversations', items: [ANTIGRAVITY_CONVERSATIONS] },
+      {
+        // The entry is never removed (owner ruling 2026-12-04): outside ClaudeUI's environment it
+        // answers allow, which agy treats as no hook. ADR-126.
+        id: 'hook',
+        label: 'Approval hook',
+        storage: 'config/hooks.json',
+        items: [ANTIGRAVITY_HOOK]
+      }
+    ]
   }
 ]
 
@@ -1386,7 +1499,7 @@ export function pageOf(id: SettingsPageId): SettingsPage {
 const EVERY_ENGINE_RUNS: EngineRuns = () => true
 
 /** The harnesses that can CALL Claude (`DISPATCH_TARGETS` in cross-engine-dispatcher.ts). */
-const CLAUDE_DISPATCH_CALLERS: readonly EngineId[] = ['opencode', 'pi']
+const CLAUDE_DISPATCH_CALLERS: readonly EngineId[] = ['opencode', 'pi', 'antigravity']
 
 /** Whether a page can be opened: a harness page only while its harness runs. */
 export function pageOpens(page: SettingsPage, runs: EngineRuns = EVERY_ENGINE_RUNS): boolean {
@@ -1480,9 +1593,9 @@ export function visibleGroups(
 
 /**
  * The engines a byEngine group offers, in the order the Engines rail lists their
- * pages — claude → opencode → pi.
+ * pages — claude → opencode → pi → antigravity.
  */
-const ENGINE_ORDER: readonly EngineId[] = ['claude', 'opencode', 'pi']
+const ENGINE_ORDER: readonly EngineId[] = ['claude', 'opencode', 'pi', 'antigravity']
 
 export function enginesOf(group: SettingsGroup): EngineId[] {
   if (!group.byEngine) return []

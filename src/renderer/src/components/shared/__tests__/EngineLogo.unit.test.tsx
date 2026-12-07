@@ -35,6 +35,19 @@ describe('EngineLogo', () => {
     expect(svg!.getAttribute('aria-label')).toBe('pi')
   })
 
+  it('renders a neutral monochrome mark for engineId="antigravity", not the unknown-engine ring', () => {
+    const { container } = render(<EngineLogo engineId="antigravity" size={12} className="" />)
+    const svg = container.querySelector('svg')
+    expect(svg).not.toBeNull()
+    expect(svg!.getAttribute('aria-label')).toBe('Antigravity')
+    expect(svg!.getAttribute('data-engine')).toBe('antigravity')
+    // Its own glyph (the chevron), drawn in currentColor only.
+    expect(container.querySelectorAll('path')).toHaveLength(1)
+    for (const el of container.querySelectorAll('path, circle')) {
+      expect(el.getAttribute('stroke')).toBe('currentColor')
+    }
+  })
+
   it('uses the provided size for all marks', () => {
     const { container: claudeContainer } = render(
       <EngineLogo engineId="claude" size={20} className="" />

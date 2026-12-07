@@ -39,15 +39,15 @@ export function makeFakeDispatchLedger(): FakeDispatchLedger {
     foreignOwned,
     spendByHarnessRef,
     rowFor,
-    create(input) {
-      if (rowFor(input.engine, input.harnessRef))
+    create(input, preallocatedId) {
+      if ((preallocatedId && rows.has(preallocatedId)) || rowFor(input.engine, input.harnessRef))
         throw new Error('Could not record the dispatch target')
       next++
       const now = 1_000 + next
       const row: DispatchTargetRow = {
         ...input,
         handBack: input.handBack ?? false,
-        id: `s-${String(next).padStart(6, '0')}`,
+        id: preallocatedId ?? `s-${String(next).padStart(6, '0')}`,
         state: 'running',
         createdAt: now,
         lastActiveAt: now

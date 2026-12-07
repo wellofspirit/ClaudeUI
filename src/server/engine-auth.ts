@@ -19,6 +19,11 @@
  *  · `opencode` — refused. Its loopback lives inside the host's opencode server
  *    process, which a remote browser cannot reach (the same fact
  *    `ipc/auth-commands.ts` already refuses a remote `auto` on).
+ *  · `antigravity` — ALLOWED. `AntigravityAuthProvider` asks agy itself (an
+ *    auxiliary `agy acp`, `src/core`, no Electron) and holds no credential; its
+ *    sign-in (S7) runs agy's own `agy acp --login` on this host and relays the
+ *    code the user pastes (`engine-auth:*`): the CLIENT opens the Google link,
+ *    so nothing host-physical is involved, as with ChatGPT's paste-back.
  *
  * The channels stay REGISTERED either way — the remote surface must not depend
  * on which host it is talking to, or the UI would be a different app on a server
@@ -28,6 +33,7 @@
 import type { EngineId } from '../shared/types'
 import type { EngineAuthProvider } from '../core/auth/EngineAuthProvider'
 import { piAuthProvider } from '../core/auth/PiAuthProvider'
+import { antigravityAuthProvider } from '../core/auth/AntigravityAuthProvider'
 
 /** Refusal text for the two engines whose flows really are desktop-bound. */
 export const DESKTOP_ONLY_SIGN_IN_MESSAGE =
@@ -38,5 +44,6 @@ export const DESKTOP_ONLY_SIGN_IN_MESSAGE =
 /** The headless server's `AuthCommandDeps.requireEngineAuth`. Throws for an engine it cannot drive. */
 export function requireServerEngineAuth(engineId: EngineId): EngineAuthProvider {
   if (engineId === 'pi') return piAuthProvider
+  if (engineId === 'antigravity') return antigravityAuthProvider
   throw new Error(DESKTOP_ONLY_SIGN_IN_MESSAGE)
 }

@@ -17,6 +17,7 @@ import {
   awaitTranscriptReload,
   ensureTranscriptLoaded,
   finishHydrate,
+  loadClickedSession,
   loadResumedTranscript,
   loadSessionIntoStore,
   opensResident,
@@ -501,7 +502,12 @@ describe('a sidebar click on a parent whose X-Agent still runs (ADR-105 §5)', (
     expect(store().sessions['sess'].activeTasks).toEqual({ toolu_1: record })
   })
 
-  for (const engineId of ['opencode', 'pi'] as const) {
+  const LOADERS = {
+    opencode: 'loadOpencodeHistory',
+    pi: 'loadPiHistory',
+    antigravity: 'loadAntigravityHistory'
+  } as const
+  for (const engineId of ['opencode', 'pi', 'antigravity'] as const) {
     it(`${engineId}: the same`, async () => {
       const load = vi.fn(async () => ({
         messages: [message('h1')],
@@ -509,7 +515,7 @@ describe('a sidebar click on a parent whose X-Agent still runs (ADR-105 §5)', (
         activeTasks: { toolu_1: record }
       }))
       ;(globalThis as unknown as { window: { api: Record<string, unknown> } }).window.api[
-        engineId === 'opencode' ? 'loadOpencodeHistory' : 'loadPiHistory'
+        LOADERS[engineId]
       ] = load
       expect(await click({ ...INFO, engineId })).toBe('loaded')
       expect(store().sessions['sess'].activeTasks).toEqual({ toolu_1: record })
@@ -649,6 +655,42 @@ describe('a cold load restores the reasoning level the engine stored (opencode, 
   })
 })
 
+describe('a cold Antigravity load restores the level ClaudeUI recorded (session_meta.effort)', () => {
+  const AGY = { engineId: 'antigravity', vendorId: 'google', modelId: 'gemini-4-carbon' } as const
+  const read = (over: Record<string, unknown>): void => {
+    ;(window.api as unknown as Record<string, unknown>).loadAntigravityHistory = vi.fn(
+      async () => ({ messages: [message('h1')], statusLine: null, ...over })
+    )
+  }
+  const open = (): Promise<string> =>
+    loadSessionIntoStore(
+      { ...INFO, engineId: 'antigravity' },
+      { isCurrent: () => true, replace: false }
+    )
+
+  it('the load’s recorded model and level seed the reopened session', async () => {
+    read({ lastModel: AGY, lastReasoning: { effort: 'low' } })
+    expect(await open()).toBe('loaded')
+    expect(store().sessions['sess'].effort).toBe('low')
+    expect(store().sessionEngines['sess']).toMatchObject({ model: AGY, effort: 'low' })
+  })
+
+  it('the registry’s level (booted from the row) restores it when the load seeds nothing', async () => {
+    useSessionStore.setState({
+      sessionEngines: { sess: { engineId: 'antigravity', model: AGY, effort: 'medium' } }
+    })
+    read({ lastModel: null, lastReasoning: null })
+    await open()
+    expect(store().sessions['sess'].effort).toBe('medium')
+  })
+
+  it('a conversation never run in ClaudeUI keeps agy’s default (no level)', async () => {
+    read({ lastModel: null, lastReasoning: null })
+    await open()
+    expect(store().sessions['sess'].effort).toBeNull()
+  })
+})
+
 describe('finishHydrate', () => {
   it('never throws, so a post-hydrate read cannot keep the app from rendering', () => {
     // A hydrate stub that returns nothing is exactly what crashed the web entry point.
@@ -658,5 +700,100 @@ describe('finishHydrate', () => {
       'SessionHistory',
       expect.stringContaining('could not start')
     )
+  })
+})
+
+describe('an Antigravity session (S6 Part B: agy’s replay, read by the host)', () => {
+  const AGY: SessionInfo = { ...INFO, engineId: 'antigravity', title: 'Create And Read Files' }
+  const api = (): Record<string, unknown> =>
+    (window as unknown as { api: Record<string, unknown> }).api
+
+  it('a click reads it through loadAntigravityHistory, never Claude’s transcript store', async () => {
+    const load = vi.fn(async () => ({
+      messages: [message('h1'), message('h2')],
+      statusLine: null,
+      lastModel: null,
+      lastReasoning: null
+    }))
+    api().loadAntigravityHistory = load
+    expect(await loadSessionIntoStore(AGY, { isCurrent: () => true })).toBe('loaded')
+    expect(load).toHaveBeenCalledWith('sess')
+    expect(loadSessionHistory).not.toHaveBeenCalled()
+    expect(ids('sess')).toEqual(['h1', 'h2'])
+    expect(store().sessions['sess'].isHistorical).toBe(true)
+    expect(store().sessionEngines.sess?.engineId).toBe('antigravity')
+    expect(store().customTitles.sess).toBe('Create And Read Files')
+  })
+
+  it('a rejected read (agy needs a sign-in) propagates over nothing held, so the click shows it', async () => {
+    api().loadAntigravityHistory = vi.fn(async () =>
+      Promise.reject(new Error('Antigravity needs you to sign in to read this conversation'))
+    )
+    await expect(loadSessionIntoStore(AGY, { isCurrent: () => true })).rejects.toThrow(
+      'sign in to read this conversation'
+    )
+  })
+
+  it('a rejected read over a held transcript is declined and logged, not thrown', async () => {
+    evictedEntry(['tail-1'])
+    api().loadAntigravityHistory = vi.fn(async () => Promise.reject(new Error('gate down')))
+    const result = await loadSessionIntoStore(AGY, { isCurrent: () => true, replace: true })
+    expect(result).toBe('declined')
+    expect(ids('sess')).toEqual(['tail-1'])
+    expect(logRelay).toHaveBeenCalledWith(
+      'warn',
+      'SessionHistory',
+      expect.stringContaining('gate down')
+    )
+  })
+
+  it('gives its placeholder its own engine, never Claude’s default', () => {
+    beginTranscriptPlaceholder(AGY)
+    expect(store().sessionEngines.sess?.engineId).toBe('antigravity')
+  })
+
+  it('a failed click keeps agy’s reason for the failed view (review minor 1); a load that lands drops it', async () => {
+    api().loadAntigravityHistory = vi.fn(async () =>
+      Promise.reject(
+        new Error(
+          "Error invoking remote method 'session:load-antigravity-history': Error: Antigravity needs you to sign in to read this conversation"
+        )
+      )
+    )
+    beginTranscriptPlaceholder(AGY)
+    await loadClickedSession(AGY, { isCurrent: () => true })
+    expect(store().sessions.sess.transcriptLoadFailed).toBe(true)
+    expect(store().sessions.sess.transcriptLoadError).toBe(
+      'Antigravity needs you to sign in to read this conversation'
+    )
+    api().loadAntigravityHistory = vi.fn(async () => ({
+      messages: [message('h1')],
+      statusLine: null
+    }))
+    await loadClickedSession(AGY, { isCurrent: () => true })
+    expect(store().sessions.sess.transcriptLoadFailed).toBe(false)
+    expect(store().sessions.sess.transcriptLoadError).toBeNull()
+  })
+
+  it('the reload of an evicted entry keeps the reason too', async () => {
+    evictedEntry()
+    useSessionStore.setState({
+      directories: [{ cwd: '/p', projectKey: '-p', folderName: 'p', sessions: [AGY] }] as never
+    })
+    api().loadAntigravityHistory = vi.fn(async () =>
+      Promise.reject(new Error('ClaudeUI cannot read Antigravity conversations: no Node runtime'))
+    )
+    await reloadActiveTranscript('sess')
+    expect(store().sessions.sess.transcriptLoadError).toBe(
+      'ClaudeUI cannot read Antigravity conversations: no Node runtime'
+    )
+  })
+
+  it('another engine’s failure shows no reason, as before', async () => {
+    loadSessionHistory.mockRejectedValue(new Error('disk gone'))
+    beginTranscriptPlaceholder(INFO)
+    await loadClickedSession(INFO, { isCurrent: () => true })
+    expect(store().sessions.sess.transcriptLoadFailed).toBe(true)
+    expect(store().sessions.sess.transcriptLoadError ?? null).toBeNull()
   })
 })

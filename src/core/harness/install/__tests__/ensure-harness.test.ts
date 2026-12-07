@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * `bun run ensure-{opencode,pi}` / `update-*` (`scripts/ensure-harness.mjs`,
+ * `bun run ensure-{opencode,pi,antigravity}` / `update-*` (`scripts/ensure-harness.mjs`,
  * ADR-082 §8): a thin wrapper over the app's installer. Its own logic is the
  * arguments, the unsupported-host skip, `update-*`'s move-aside, and the exit code;
  * the installer is replaced here, so nothing downloads.
@@ -111,6 +111,15 @@ describe('ensureHarness', () => {
     })
     expect(await ensureHarness('pi', ['--quiet'], deps)).toBe(1)
     expect(err).toEqual(['[ensure-pi] the reviewed digest did not match'])
+  })
+
+  it('installs Antigravity under its own label', async () => {
+    const { deps, out } = harness()
+    expect(await ensureHarness('antigravity', ['--quiet'], deps)).toBe(0)
+    expect(deps.install).toHaveBeenCalledWith('antigravity', '1.2.3')
+    expect(out).toEqual([
+      '[ensure-antigravity] Antigravity 1.2.3 installed and verified (reviewed) in /store/antigravity/1.2.3'
+    ])
   })
 
   it('skips a harness with one line and exit 0 on a host without a reviewed release', async () => {

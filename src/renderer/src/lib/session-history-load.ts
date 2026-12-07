@@ -24,6 +24,7 @@ import {
   type PerSessionState
 } from '../stores/session-store'
 import { createLoadProgress, type TranscriptLoadProgress } from './transcript-load-progress'
+import { ipcErrorMessage } from '../utils/ipc-error'
 import {
   evictLocalSessions,
   getReplicaState,
@@ -94,7 +95,7 @@ const firstLoads = new Set<string>()
  */
 function seedHistoricalEngine(
   routingId: string,
-  engineId: 'opencode' | 'pi',
+  engineId: 'opencode' | 'pi' | 'antigravity',
   lastModel: ModelRef | null | undefined,
   lastReasoning?: EngineHistoryLoad['lastReasoning']
 ): void {
@@ -131,10 +132,11 @@ function seedHistoricalEngine(
  * The placeholder gets the identity the finished load will give it (R1), and for
  * that the engine has to be in `sessionEngines` first — opencode / pi seeded
  * idempotently here (the read's own call later adds the model it last answered
- * on). Claude needs nothing: it is the default.
+ * on). Claude needs nothing: it is the default. Antigravity is seeded the same
+ * way, so its placeholder carries its own engine, never Claude's.
  */
 export function beginTranscriptPlaceholder(info: SessionInfo): void {
-  if (info.engineId === 'opencode' || info.engineId === 'pi') {
+  if (info.engineId === 'opencode' || info.engineId === 'pi' || info.engineId === 'antigravity') {
     // No entry yet: this is the session's first load, which restores its reasoning level.
     if (!useSessionStore.getState().sessions[info.sessionId]) firstLoads.add(info.sessionId)
     seedHistoricalEngine(info.sessionId, info.engineId, null)
@@ -205,18 +207,41 @@ export async function loadSessionIntoStore(
   // pi sessions get the same treatment. Both resume by id on their first spawn
   // because `loadHistoricalSession` marks the entry historical, whether or not the
   // read returned messages; seeding `engineId` is all the wiring they need.
-  if (info.engineId === 'opencode' || info.engineId === 'pi') {
+  //
+  // Antigravity too (S6 Part B: agy's `session/load` replay, read in the host's
+  // auxiliary agy process), with one difference: its read REJECTS for every
+  // failure but "agy no longer has it" (a sign-in agy needs, a gate that cannot
+  // start, a reader that failed), and that propagates as a {@link ShownLoadError}:
+  // the click shows agy's reason under Retry instead of painting an empty
+  // transcript.
+  if (info.engineId === 'opencode' || info.engineId === 'pi' || info.engineId === 'antigravity') {
     const engineId = info.engineId
     // Best-effort history load (empty if the engine is down) — paints the
     // transcript immediately rather than waiting for the first new prompt. The
     // status line rides along, so the cost and token figures appear with it
     // instead of only after the first new turn (S1d), and so does the model the
     // transcript last answered on.
-    const loaded = await (
+    const read =
       engineId === 'opencode'
         ? window.api.loadOpencodeHistory(info.sessionId)
-        : window.api.loadPiHistory(info.sessionId)
-    ).catch(() => null)
+        : engineId === 'pi'
+          ? window.api.loadPiHistory(info.sessionId)
+          : window.api.loadAntigravityHistory(info.sessionId)
+    let loaded: EngineHistoryLoad | null
+    try {
+      loaded = await read
+    } catch (err) {
+      if (engineId !== 'antigravity') loaded = null
+      else {
+        // Over a held transcript a failed read must not take the click down with it.
+        if (!(replace && holdsTranscript(routingId))) throw new ShownLoadError(ipcErrorMessage(err))
+        if (!isCurrent()) return 'skipped'
+        warn(
+          `reading the transcript of ${routingId} failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+        return 'declined'
+      }
+    }
     // A newer click superseded this one while history loaded — discard.
     if (!isCurrent()) return 'skipped'
     // A failed read paints empty on a click; over a held transcript it must not.
@@ -393,6 +418,22 @@ function isLive(routingId: string): boolean {
   return session !== undefined && isLiveSession(session)
 }
 
+/**
+ * A failed read whose message is written for the person reading it (Antigravity's reasons: a
+ * sign-in agy needs, a permission gate that cannot start). The failed view shows it under Retry;
+ * any other failure shows no reason, as before.
+ */
+export class ShownLoadError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ShownLoadError'
+  }
+}
+
+function shownReason(err: unknown): string | null {
+  return err instanceof ShownLoadError && err.message ? err.message : null
+}
+
 function warn(message: string): void {
   window.api?.logRelay?.('warn', 'SessionHistory', message)
 }
@@ -516,7 +557,7 @@ export function loadClickedSession(
       warn(
         `loading the transcript of ${routingId} failed: ${err instanceof Error ? err.message : String(err)}`
       )
-      if (options.isCurrent()) setTranscriptLoadFailed(routingId, true)
+      if (options.isCurrent()) setTranscriptLoadFailed(routingId, true, shownReason(err))
     }
   })
 }
@@ -525,6 +566,7 @@ async function runReload(routingId: string): Promise<void> {
   setTranscriptLoadFailed(routingId, false)
   const info = findSessionInfo(useSessionStore.getState().directories, routingId)
   let result: HistoryLoadResult = 'skipped'
+  let reason: string | null = null
   try {
     if (!info) {
       warn(
@@ -548,10 +590,11 @@ async function runReload(routingId: string): Promise<void> {
     warn(
       `reloading the transcript of ${routingId} failed: ${err instanceof Error ? err.message : String(err)}`
     )
+    reason = shownReason(err)
   }
   if (result === 'loaded' || isLive(routingId)) return
   markViewEvicted([routingId])
-  setTranscriptLoadFailed(routingId, true)
+  setTranscriptLoadFailed(routingId, true, reason)
 }
 
 /**

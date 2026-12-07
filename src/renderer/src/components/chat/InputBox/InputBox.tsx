@@ -256,12 +256,15 @@ export function InputBox(): React.JSX.Element {
   // On welcome, the picker controls the engine that createNewSession will seed.
   // Once a session exists, it always reflects that session's own engine instead.
   const effectiveEngineId = activeSessionId ? sessionEngineId : lastSelectedEngineId
-  // opencode/pi report the model the live process will actually use. Local
-  // picks and historical hydration can differ until a setter is acknowledged.
+  // opencode/pi/Antigravity report the model the live process will actually
+  // use. Local picks and historical hydration can differ until a setter is
+  // acknowledged.
   const selectedModelValue =
     sdkActive &&
     !!startedSessionId &&
-    (effectiveEngineId === 'opencode' || effectiveEngineId === 'pi') &&
+    (effectiveEngineId === 'opencode' ||
+      effectiveEngineId === 'pi' ||
+      effectiveEngineId === 'antigravity') &&
     status.model?.engineId === effectiveEngineId
       ? engineMeta(effectiveEngineId).encodeModelValue(status.model)
       : requestedModelValue
@@ -1116,9 +1119,16 @@ export function InputBox(): React.JSX.Element {
       autoModeAvailableForEngine(
         sessionEngineId ?? effectiveEngineId,
         models,
-        autoModeDisabledBySettings
+        autoModeDisabledBySettings,
+        capabilities.autonomyModes
       ),
-    [sessionEngineId, effectiveEngineId, models, autoModeDisabledBySettings]
+    [
+      sessionEngineId,
+      effectiveEngineId,
+      models,
+      autoModeDisabledBySettings,
+      capabilities.autonomyModes
+    ]
   )
   const handleSelectMode = useCallback(
     (mode: PermissionMode) => {
@@ -1174,7 +1184,10 @@ export function InputBox(): React.JSX.Element {
     // remain valid; a synthetic row has no metadata to replace them with.
     if (
       liveBackend &&
-      (!listed || effectiveEngineId === 'opencode' || effectiveEngineId === 'pi')
+      (!listed ||
+        effectiveEngineId === 'opencode' ||
+        effectiveEngineId === 'pi' ||
+        effectiveEngineId === 'antigravity')
     ) {
       return capabilities.reasoning
     }

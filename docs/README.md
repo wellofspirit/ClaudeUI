@@ -7,6 +7,7 @@ Read the doc that matches your task — don't load them speculatively. The recip
 - [adr/adr.md](adr/adr.md) — the generated index of decision records: every ADR number mapped to its section in a topic record (one file per area), and the topic record that governs each source directory. Read the relevant section before changing a documented seam; ADR-026, the development workflow, is in [adr/development-workflow.md](adr/development-workflow.md).
 - [protocol-opencode/](protocol-opencode/README.md) - opencode 2.x (ADR-097): the pin, server lifecycle, routes and SSE events ClaudeUI uses, permissions and rulesets, the inbox, credentials, the `claudeui-xeng` plugin, injected config, session list, dispatch targets, the gated contract suite and the bump procedure.
 - [protocol-pi/](protocol-pi/README.md) - the pi wire protocol as verified against the pinned release; per-bump compatibility assessments are in [protocol-pi/bumps.md](protocol-pi/bumps.md).
+- [protocol-agy/](protocol-agy/README.md) - Antigravity over ACP: turns and steering, approvals, session replay and delete, MCP, dispatch, usage and the gated integration suite.
 - [commands.md](commands.md) - build, setup, packaging and whole-suite test commands (the inner loop is in the root `CLAUDE.md`).
 - [testing-strategy.md](testing-strategy.md) — the four-layer test architecture (unit/component/e2e/git/integration), what belongs in each layer, test infra.
 - [component-guide.md](component-guide.md) — React component patterns and conventions for testability.

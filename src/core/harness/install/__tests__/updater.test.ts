@@ -452,7 +452,7 @@ describe('Automatically', () => {
     await updater.idle()
     expect(install).toHaveBeenCalledWith('pi', '0.87.4')
     // Every updatable harness is nudged for the mode itself.
-    expect(changes[0]).toEqual(['opencode', 'pi'])
+    expect(changes[0]).toEqual(['opencode', 'pi', 'antigravity'])
   })
 })
 

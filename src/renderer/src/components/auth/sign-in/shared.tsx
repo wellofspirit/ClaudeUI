@@ -29,7 +29,11 @@ export const PROVIDER_NAME = SIGN_IN_PROVIDER_LABEL
  * app ships no brand assets, and a coloured initial is enough to tell two
  * dialogs apart at a glance.
  */
-const PROVIDER_MARK: Record<SignInProviderId, string> = { anthropic: 'C', chatgpt: 'G' }
+const PROVIDER_MARK: Record<SignInProviderId, string> = {
+  anthropic: 'C',
+  chatgpt: 'G',
+  'antigravity:google': 'A'
+}
 
 /**
  * One engine a credential feeds, and WHEN a new token reaches it.

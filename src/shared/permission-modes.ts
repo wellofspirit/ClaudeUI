@@ -64,7 +64,8 @@ export const AUTONOMY_LABELS: Record<AutonomyMode, string> = {
  * It is NOT unconditional. {@link autoModeAvailableForEngine} gates it for a
  * Claude session, by what the account can run and by Claude Code's own
  * settings-level `disableAutoMode`; a Claude session that cannot have auto falls
- * back to 'default'. opencode and pi have no such gate.
+ * back to 'default'. An Antigravity session has auto only when agy offers it
+ * (ADR-125). opencode and pi have no such gate.
  */
 export const DEFAULT_AUTONOMY_MODE: AutonomyMode = 'full'
 
@@ -139,8 +140,9 @@ export function claudeAutoModeDisabled(
 
 /**
  * Whether a session on the given engine may be in 'auto' permission mode. The
- * engine is part of the question: both gates are Claude's, and a session on
- * opencode or pi, whose auto mode is ClaudeUI's own, is always allowed.
+ * engine is part of the question: Claude's gates are Claude's, Antigravity's
+ * is agy's, and a session on opencode or pi, whose auto mode is ClaudeUI's own,
+ * is always allowed.
  *
  * For a Claude session, two negative gates:
  *
@@ -151,6 +153,12 @@ export function claudeAutoModeDisabled(
  *   the setting over and this function, not the caller, decides whom it binds.
  * - The account gate: `claudeAutoModeAvailable`'s model-fetch-derived answer.
  *
+ * For an Antigravity session, one positive gate (ADR-125): its auto mode is
+ * agy's own, which agy offers only on some accounts and platforms, so Auto is
+ * available only when the live session reports it (`liveAutonomyModes`, the
+ * session status's `capabilities.autonomyModes`, includes `full`). Before a
+ * session has reported, nothing is known, and it starts in Ask.
+ *
  * Every site that seeds or offers a mode asks this: the mode a run starts in
  * (`bootstrapPermissionMode`), the engine switch, the Shift+Tab cycle and the
  * mobile mode picker.
@@ -158,8 +166,11 @@ export function claudeAutoModeDisabled(
 export function autoModeAvailableForEngine(
   engineId: EngineId | undefined,
   models: Pick<ModelInfo, 'engineId' | 'supportsAutoMode'>[],
-  claudeDisabledBySettings: boolean
+  claudeDisabledBySettings: boolean,
+  liveAutonomyModes?: readonly AutonomyMode[]
 ): boolean {
-  if ((engineId ?? 'claude') !== 'claude') return true
+  const engine = engineId ?? 'claude'
+  if (engine === 'antigravity') return liveAutonomyModes?.includes('full') ?? false
+  if (engine !== 'claude') return true
   return !claudeDisabledBySettings && claudeAutoModeAvailable(models)
 }

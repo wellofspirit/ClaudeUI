@@ -59,7 +59,7 @@ export type NewDispatchTarget = Omit<
  */
 export interface DispatchLedgerStore {
   /** Insert a `running` row and register it with the hide predicate, BEFORE the harness spawns. */
-  create(input: NewDispatchTarget): DispatchTargetRow
+  create(input: NewDispatchTarget, preallocatedId?: string): DispatchTargetRow
   get(id: string): DispatchTargetRow | undefined
   getByHarnessRef(engine: EngineId, harnessRef: string): DispatchTargetRow | undefined
   /** Every target a parent session owns, newest first. */
@@ -140,10 +140,12 @@ const REF_ATTEMPTS = 8
  * X-Agent by it, and so the ref is unique across both namespaces.
  */
 export const dispatchLedger: DispatchLedgerStore = {
-  create(input) {
+  create(input, preallocatedId) {
     const now = Date.now()
-    for (let attempt = 0; attempt < REF_ATTEMPTS; attempt++) {
-      const id = mintRef()
+    if (preallocatedId !== undefined && !isRef(preallocatedId))
+      throw new Error('Invalid dispatch target ref')
+    for (let attempt = 0; attempt < (preallocatedId ? 1 : REF_ATTEMPTS); attempt++) {
+      const id = preallocatedId ?? mintRef()
       const row: DispatchTargetRow = {
         ...input,
         handBack: input.handBack ?? false,
@@ -261,4 +263,10 @@ export function liveDispatchTargets(): DispatchTargetRow[] {
 export function dispatchPiSessionDir(ledgerId: string, home: string = homedir()): string {
   if (!isRef(ledgerId)) throw new Error(`not a dispatch target id: ${ledgerId}`)
   return path.join(home, '.claude', 'ui', 'dispatch', 'pi', ledgerId)
+}
+
+/** The caller resolves the ClaudeUI config root and checks the directories beneath it. */
+export function dispatchAgyDataDir(ledgerId: string, targetRoot: string): string {
+  if (!isRef(ledgerId)) throw new Error(`not a dispatch target id: ${ledgerId}`)
+  return path.join(targetRoot, ledgerId)
 }

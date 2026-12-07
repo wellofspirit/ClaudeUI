@@ -9,6 +9,7 @@
  * one function now; the views decide how to render the answer, not what it is.
  */
 import type { ContentBlock, TaskNotification } from '../../../../shared/types'
+import { hostedToolName } from '../../../../shared/hosted-tools'
 import { backgroundBashTaskId } from '../../../../shared/claude-background-bash'
 
 /**
@@ -143,7 +144,8 @@ export function isDispatchToolName(toolName: string): boolean {
   return (
     toolName === 'mcp__claude-ui-collab__dispatch_agent' ||
     toolName === 'claudeui_dispatch_agent' ||
-    toolName === 'dispatch_agent'
+    toolName === 'dispatch_agent' ||
+    hostedToolName(toolName, 'agy') === 'dispatch_agent'
   )
 }
 
