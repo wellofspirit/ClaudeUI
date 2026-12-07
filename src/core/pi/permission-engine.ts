@@ -170,6 +170,13 @@ export interface PermissionEngineContext {
   cwd?: string
   /** Path semantics for plan mode's second read-only oracle. Tests inject; sessions default to the host (`process.platform`). */
   platform?: NodeJS.Platform
+  /**
+   * `false`: plan mode's bash gate skips pi's bash plan-safe list ({@link isPlanSafeBashCommand})
+   * and decides by ADR-084's read-only checker alone. For an engine whose shell is not bash
+   * (agy on Windows runs PowerShell, where `echo (rm x)`, a bare CR and `ls \\host\share` pass
+   * the list). Needs `cwd`: without it nothing can vouch for a command. Default: the list runs.
+   */
+  planBashList?: false
   /** realpath for plan mode's second read-only oracle. Tests inject; sessions default to the host (`hostRealpath`). */
   realpath?: PlanReadOnlyScope['realpath']
   /**
@@ -1045,9 +1052,14 @@ const PLAN_CHAIN_SPLIT = /&&|\|\||;|\|/
  * Constructs that defeat flat segment parsing — command substitution
  * (backticks, `$(`), process substitution (`<(`) and embedded newlines can
  * smuggle an arbitrary nested command past the per-segment check, so their
- * mere presence denies the whole command.
+ * mere presence denies the whole command. So do the separators the chain
+ * split does not know: a bare CR (PowerShell reads it as a statement break),
+ * a lone `&` (a background job: `ls & rm x` runs both; `&&` is the chain
+ * split, and every redirection, `2>&1` included, is refused by
+ * PLAN_DESTRUCTIVE_PATTERNS already), and the brackets `(`, `)`, `{`, `}`
+ * (PowerShell evaluates `echo (rm x)`, `@(...)` and `{...}` blocks).
  */
-const PLAN_UNPARSEABLE = /[`\n]|\$\(|<\(/
+const PLAN_UNPARSEABLE = /[`\n\r(){}]|\$\(|<\(|(?<!&)&(?!&)/
 
 /**
  * Is `command` allowed in plan mode's bash gate? A plan-mode bash allow is
@@ -1057,7 +1069,7 @@ const PLAN_UNPARSEABLE = /[`\n]|\$\(|<\(/
  *  1. Any destructive pattern ANYWHERE in the string denies
  *     (PLAN_DESTRUCTIVE_PATTERNS — catches chained/embedded mutations like
  *     `ls && rm -rf /` regardless of segment parsing).
- *  2. Any parse-defeating construct (backticks, `$(`, `<(`, newlines)
+ *  2. Any parse-defeating construct (backticks, `$(`, `<(`, newlines, a bare CR, a lone `&`, brackets)
  *     denies outright (PLAN_UNPARSEABLE).
  *  3. The command is split on `&&`/`||`/`;`/`|` and EVERY trimmed segment
  *     must be non-empty AND match a PLAN_SAFE_PATTERN — a chain is only as
@@ -1096,6 +1108,8 @@ export interface PlanReadOnlyScope {
   platform?: NodeJS.Platform
   /** Default `hostRealpath` (`read-only-gate.ts`); tests inject. */
   realpath?: (absPath: string) => string | undefined | null
+  /** `false`: skip pi's bash plan-safe list, the read-only checker alone decides (see `PermissionEngineContext.planBashList`). */
+  bashList?: false
 }
 
 /**
@@ -1139,7 +1153,7 @@ export function isPlanReadOnlyCommand(
   action: { toolName: string; input: Record<string, unknown> },
   scope?: PlanReadOnlyScope
 ): boolean {
-  if (isPlanSafeBashCommand(commandOf(action.input))) return true
+  if (scope?.bashList !== false && isPlanSafeBashCommand(commandOf(action.input))) return true
   if (scope === undefined) return false
   return readOnlyVerdict(action, {
     cwd: scope.cwd,
@@ -1378,7 +1392,8 @@ export function decideWithSource(
           additionalDirectories: ctx.rules.additionalDirectories ?? [],
           rules: { deny: ctx.rules.deny },
           platform: ctx.platform,
-          realpath: ctx.realpath
+          realpath: ctx.realpath,
+          ...(ctx.planBashList === false ? { bashList: false as const } : {})
         }
       : undefined
   if (ctx.mode === 'plan' && planModeOutranksRules(kind, input, planScope))

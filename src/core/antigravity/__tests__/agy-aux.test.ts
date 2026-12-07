@@ -121,7 +121,12 @@ import {
 } from '../AntigravitySession'
 import { AgyHostedRecords } from '../agy-hosted-records'
 import { AgyGate, type AgyGateLaunch, type AgyGateOptions, type AgySessionGate } from '../agy-gate'
-import { AGY_HOOK_ENV, AGY_HOOK_KEY, agyHooksEntry } from '../agy-hook-source'
+import {
+  AGY_HOOK_ENV,
+  AGY_HOOK_KEY,
+  AGY_NO_CWD_IN_PATH_ENV,
+  agyHooksEntry
+} from '../agy-hook-source'
 import { agyHooksPath } from '../agy-hooks-file'
 import { acpSpawnSpec, type AcpConnection, type AcpSpawnOptions } from '../../acp/AcpConnection'
 import {
@@ -366,7 +371,8 @@ function realGate(tree: { hookDir: string }, made: AgyGate[] = []) {
       ...opts,
       hookBaseDir: tree.hookDir,
       chooseRuntime: async () => ({ kind: 'node', path: process.execPath, version: '24.0.0' }),
-      pollMs: 50
+      pollMs: 50,
+      entrySelfTest: async () => undefined
     })
     made.push(gate)
     return gate
@@ -585,6 +591,7 @@ describe('AgyAuxHost — the spawn (§1.4, §7)', () => {
     expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     for (const key of Object.values(AGY_HOOK_ENV)) expect(spec.env[key]).toBeTruthy()
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
+    expect(spec.env[AGY_NO_CWD_IN_PATH_ENV]).toBe(process.platform === 'win32' ? '1' : undefined)
     // The owner's ruling (m9 re-ruled): the aux spawn installs ClaudeUI's entry as a live one does.
     expect(JSON.parse(readFileSync(agyHooksPath(tree.gem), 'utf8'))[AGY_HOOK_KEY]).toEqual(
       agyHooksEntry()
@@ -1214,6 +1221,7 @@ describe('Evict (M4) and the claim before resume (M1)', () => {
     expect(env.ANTIGRAVITY_GEMINI_DIR).toBeUndefined()
     const spec = acpSpawnSpec(p.launch, p.opts, process.env)
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
+    expect(spec.env[AGY_NO_CWD_IN_PATH_ENV]).toBe(process.platform === 'win32' ? '1' : undefined)
     expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(spec.env[AGY_HOOK_ENV.hook]).toBe('/hook.cjs')
   })

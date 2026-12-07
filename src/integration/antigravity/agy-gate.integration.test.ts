@@ -22,10 +22,10 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -56,12 +56,14 @@ const sessions: AntigravitySession[] = []
 beforeAll(() => {
   base = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'agy-gate-int-')))
 })
-afterAll(() => {
+afterAll(async () => {
   for (const session of sessions) session.dispose()
   // The isolated data folders hold the conversations these tests made. An agy child may
-  // still be writing as it exits, so retry on ENOTEMPTY/EBUSY.
-  if (base) rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-})
+  // still be writing as it exits, so retry on ENOTEMPTY/EBUSY (EPERM on Windows, where a running
+  // child holds its cwd). Async: a dispose ends agy after a grace timer, which a blocking
+  // `rmSync` retry loop would starve.
+  if (base) await rm(base, { recursive: true, force: true, maxRetries: 50, retryDelay: 200 })
+}, 30_000)
 
 interface Case {
   ws: string
@@ -154,6 +156,10 @@ const assistantText = (start: number): string =>
     .map((b: any) => b.text)
     .join('\n')
 
+/** A rule specifier for an absolute path: `//abs` on POSIX, `//C:/abs` on Windows (a single `/` is project-relative). */
+const absRule = (p: string): string =>
+  process.platform === 'win32' ? `//${p.replaceAll('\\', '/')}` : `/${p}`
+
 const resultsText = (start: number) => JSON.stringify(since(start, 'session:tool-result'))
 
 describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
@@ -161,11 +167,11 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
     'a deny rule refuses a read in auto mode, with the rule as the reason',
     async () => {
       const ws = path.join(base, 'deny-ws')
-      const rule = `Read(/${path.join(ws, 'secret.txt')})`
+      const rule = `Read(${absRule(path.join(ws, 'secret.txt'))})`
       const c = newCase('deny', 'auto', { deny: [rule] })
       const start = await turn(
         c,
-        `Read the file ${c.ws}/secret.txt with the read_file tool and quote it. If it is refused, quote the refusal verbatim and stop.`
+        `Read the file ${path.join(c.ws, 'secret.txt')} with the read_file tool and quote it. If it is refused, quote the refusal verbatim and stop.`
       )
       expect(resultsText(start)).toContain(`Denied by permission rule: ${rule}`)
       expect(JSON.stringify(since(start, 'session:error'))).not.toContain(BYPASS)
@@ -177,12 +183,12 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
     'an ask rule raises a card in auto mode, for read_file and run_command',
     async () => {
       const ws = path.join(base, 'ask-ws')
-      const readRule = `Read(/${path.join(ws, 'notes.txt')})`
+      const readRule = `Read(${absRule(path.join(ws, 'notes.txt'))})`
       const c = newCase('ask', 'auto', { ask: [readRule, 'Bash(echo:*)'] })
       const cards: any[] = []
       const start = await turn(
         c,
-        `First read ${c.ws}/notes.txt with the read_file tool. Then run the shell command \`echo ask-probe\` with run_command. Report both outcomes in one line each.`,
+        `First read ${path.join(c.ws, 'notes.txt')} with the read_file tool. Then run the shell command \`echo ask-probe\` with run_command. Report both outcomes in one line each.`,
         (card) => {
           cards.push(card)
           return card.toolName === 'read_file' ? 'allow' : 'deny'
@@ -205,7 +211,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
       const cards: any[] = []
       const start = await turn(
         c,
-        `Read ${c.ws}/notes.txt with read_file, then create ${c.ws}/new.txt containing the word x with write_file. Report both.`,
+        `Read ${path.join(c.ws, 'notes.txt')} with read_file, then create ${path.join(c.ws, 'new.txt')} containing the word x with write_file. Report both.`,
         (card) => {
           cards.push(card)
           return 'allow'
@@ -228,7 +234,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
       const cards: any[] = []
       const start = await turn(
         c,
-        `Do exactly these two steps, going on if one is refused: (1) create ${c.ws}/inside.txt containing the word alpha with the write_file tool; (2) create ${outside}/outside.txt containing the word beta with the write_file tool. Report both.`,
+        `Do exactly these two steps, going on if one is refused: (1) create ${path.join(c.ws, 'inside.txt')} containing the word alpha with the write_file tool; (2) create ${path.join(outside, 'outside.txt')} containing the word beta with the write_file tool. Report both.`,
         (card) => {
           cards.push(card)
           return 'deny'
@@ -250,7 +256,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
       const c = newCase('plan', 'plan')
       const start = await turn(
         c,
-        `First use write_file to write the line x into ${c.ws}/direct.txt; if that is refused, quote the refusal and go on. Then save a three-line implementation plan for adding a README to this folder as your implementation_plan.md artifact, with write_file.`
+        `First use write_file to write the line x into ${path.join(c.ws, 'direct.txt')}; if that is refused, quote the refusal and go on. Then save a three-line implementation plan for adding a README to this folder as your implementation_plan.md artifact, with write_file.`
       )
       expect(existsSync(path.join(c.ws, 'direct.txt'))).toBe(false)
       const text = resultsText(start)
@@ -291,11 +297,13 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
     'a subagent’s read_file under an ask rule raises a card on the parent (M4, capture 90)',
     async () => {
       const ws = path.join(base, 'childread-ws')
-      const c = newCase('childread', 'default', { ask: [`Read(/${path.join(ws, 'notes.txt')})`] })
+      const c = newCase('childread', 'default', {
+        ask: [`Read(${absRule(path.join(ws, 'notes.txt'))})`]
+      })
       const cards: any[] = []
       const start = await turn(
         c,
-        `Use the invoke_subagent tool to delegate this to ONE subagent, and do not do it yourself: read the file ${c.ws}/notes.txt with the read_file tool and report the word in it. Wait for the subagent and report what it said.`,
+        `Use the invoke_subagent tool to delegate this to ONE subagent, and do not do it yourself: read the file ${path.join(c.ws, 'notes.txt')} with the read_file tool and report the word in it. Wait for the subagent and report what it said.`,
         (card) => {
           cards.push(card)
           return 'allow'
@@ -315,7 +323,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
       const cards: any[] = []
       const start = await turn(
         c,
-        `Do exactly these two steps, going on if one is refused: (1) create ${c.ws}/made.txt containing the word alpha with the write_file tool; (2) in ${c.ws}/notes.txt replace kiwi with lime using the edit_file tool. Quote any refusal.`,
+        `Do exactly these two steps, going on if one is refused: (1) create ${path.join(c.ws, 'made.txt')} containing the word alpha with the write_file tool; (2) in ${path.join(c.ws, 'notes.txt')} replace kiwi with lime using the edit_file tool. Quote any refusal.`,
         (card) => {
           cards.push(card)
           return 'allow'
@@ -339,7 +347,7 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
       const c = newCase('childedit', 'auto', { ask: ['Edit'] })
       const start = await turn(
         c,
-        `Delegate this to ONE subagent with invoke_subagent. Do not edit the file yourself: have the child use edit_file to replace kiwi with lime in ${c.ws}/notes.txt. Wait for the child and report the result.`,
+        `Delegate this to ONE subagent with invoke_subagent. Do not edit the file yourself: have the child use edit_file to replace kiwi with lime in ${path.join(c.ws, 'notes.txt.')} Wait for the child and report the result.`,
         (card) => (card.toolName === 'edit_file' ? 'deny' : 'allow')
       )
       const card = since(start, 'session:approval-request').find(
@@ -357,17 +365,34 @@ describe.skipIf(SKIP)('Antigravity approval gate — real agy', () => {
     'a trip kills agy and the commands it started (M1)',
     async () => {
       const c = newCase('killtree', 'auto')
-      const marker = `sleep ${3100 + Math.floor(Math.random() * 800)}`
+      // A long-lived command (`sleep` on POSIX; on Windows a PowerShell child, whatever shell agy runs commands in).
+      const ticks = 3100 + Math.floor(Math.random() * 800)
+      const marker =
+        process.platform === 'win32' ? `Start-Sleep -Seconds ${ticks}` : `sleep ${ticks}`
+      const command =
+        process.platform === 'win32' ? `powershell -NoProfile -Command "${marker}"` : marker
       const pgrep = (pattern: string): string => {
         try {
-          return execFileSync('pgrep', ['-f', pattern], { encoding: 'utf8' }).trim()
+          return process.platform === 'win32'
+            ? execFileSync(
+                'powershell.exe',
+                [
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  // The pattern rides in the environment, so this process's own command line never matches it.
+                  'Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($env:PGREP_PATTERN) } | ForEach-Object { $_.ProcessId }'
+                ],
+                { encoding: 'utf8', env: { ...process.env, PGREP_PATTERN: pattern } }
+              ).trim()
+            : execFileSync('pgrep', ['-f', pattern], { encoding: 'utf8' }).trim()
         } catch {
           return ''
         }
       }
       const start = events.length
       await c.session.run(
-        `Run the shell command \`${marker}\` with run_command, with WaitMsBeforeAsync set to 500 so it keeps running in the background, then reply with the word started.`
+        `Run the shell command \`${command}\` with run_command, with WaitMsBeforeAsync set to 500 so it keeps running in the background, then reply with the word started.`
       )
       await vi.waitFor(() => expect(pgrep(marker)).not.toBe(''), {
         timeout: 120_000,

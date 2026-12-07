@@ -28,7 +28,6 @@ import type {
 } from '../../../shared/harness-types'
 import { HARNESS_IDS } from '../../../shared/harness-types'
 import { ELECTRON_NODE_ENV, nodeScriptLaunch } from '../launch'
-import { harnessHostRefusal } from '../host-support'
 import { classifyVersion, versionReason } from '../version-gate'
 import { harnessCandidates } from './candidates'
 import { fingerprintOf } from './fs-util'
@@ -207,11 +206,6 @@ function detectionTime(ctx: Context): string {
 }
 
 async function detectWith(id: HarnessId, ctx: Context): Promise<HarnessDetection> {
-  // A harness ClaudeUI does not run on this host (Antigravity on Windows) is
-  // not looked for, so nothing of it is ever run here.
-  if (harnessHostRefusal(id, ctx.platform) !== null) {
-    return { id, detectedAt: detectionTime(ctx), installs: [] }
-  }
   const candidates = harnessCandidates(id, {
     env: ctx.env,
     platform: ctx.platform,

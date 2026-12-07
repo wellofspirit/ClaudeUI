@@ -17,6 +17,10 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv
   /** Stop collecting stdout after this many bytes (default 64 KB). */
   maxStdoutBytes?: number
+  /** Working directory of the child (default: this process's). */
+  cwd?: string
+  /** Windows: pass `args` to the child as one command line, unquoted (`cmd /s /c "…"`). */
+  windowsVerbatimArguments?: boolean
 }
 
 export interface RunResult {
@@ -71,7 +75,9 @@ export function makeRun(spawnFn: SpawnFn = realSpawn): RunFn {
           shell: false,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'ignore'],
-          ...(options.env ? { env: options.env } : {})
+          ...(options.env ? { env: options.env } : {}),
+          ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+          ...(options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
         })
       } catch (err) {
         finish({ code: null, error: err instanceof Error ? err.message : String(err) })

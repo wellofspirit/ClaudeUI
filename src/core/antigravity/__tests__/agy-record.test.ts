@@ -20,7 +20,7 @@ it('pins each published recorder version to immutable entry and script contents'
   expect({ [AGY_REC_VERSION]: hash(AGY_REC_SOURCE) }).toEqual({
     '2': '1ad4ba2e600181a2950a5aabb058b16b275528537d1ef126820f6cc4a782e873'
   })
-  expect({ [AGY_REC_KEY]: hash(JSON.stringify(agyRecordEntry())) }).toEqual({
+  expect({ [AGY_REC_KEY]: hash(JSON.stringify(agyRecordEntry('linux'))) }).toEqual({
     'claudeui-rec-v1': '276c9953e8c8c250259d1b5744aface580b004397c653adefb9ac90d8deb1f26'
   })
 })

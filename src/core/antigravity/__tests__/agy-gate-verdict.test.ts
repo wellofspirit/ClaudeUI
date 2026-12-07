@@ -38,14 +38,16 @@ import {
   type GateTree
 } from './agy-gate-fixture'
 
-// These cases exercise agy's exact POSIX path/permission semantics on a real filesystem.
-// The agy adapter deliberately never treats a Windows spelling as exact.
-const posixPathTest = it.skipIf(process.platform === 'win32')
 let tree: GateTree
 const ws = (...parts: string[]) => path.join(tree.ws, ...parts)
 const out = (...parts: string[]) => path.join(tree.outside, ...parts)
-/** An absolute path rule specifier (`//abs`). */
-const abs = (p: string) => `/${p}`
+/** An absolute path rule specifier: `//abs`, and on Windows `//C:/abs`. */
+const abs = (p: string) => (process.platform === 'win32' ? `//${p.replaceAll('\\', '/')}` : `/${p}`)
+/** The `Edit` rule the card offers for a folder: Claude's `//c/rest` drive form on Windows. */
+const offered = (p: string) =>
+  process.platform === 'win32'
+    ? `//${p[0].toLowerCase()}${p.slice(2).replaceAll('\\', '/')}`
+    : abs(p)
 
 beforeAll(() => {
   tree = makeGateTree()
@@ -216,24 +218,21 @@ describe('every tool, per mode', () => {
 })
 
 describe("the user's rules", () => {
-  posixPathTest(
-    'a deny rule refuses a read in every mode, auto included, with the rule as the reason',
-    () => {
-      const rule = `Read(${abs(ws('secret.txt'))})`
-      for (const mode of MODES) {
-        expect(
-          gate(tree, 'read_file', { Path: ws('secret.txt') }, { mode, rules: { deny: [rule] } })
-        ).toMatchObject({
-          decision: 'deny',
-          reason: `Denied by permission rule: ${rule}`,
-          source: 'deny-rule',
-          rule
-        })
-      }
+  it('a deny rule refuses a read in every mode, auto included, with the rule as the reason', () => {
+    const rule = `Read(${abs(ws('secret.txt'))})`
+    for (const mode of MODES) {
+      expect(
+        gate(tree, 'read_file', { Path: ws('secret.txt') }, { mode, rules: { deny: [rule] } })
+      ).toMatchObject({
+        decision: 'deny',
+        reason: `Denied by permission rule: ${rule}`,
+        source: 'deny-rule',
+        rule
+      })
     }
-  )
+  })
 
-  posixPathTest('a deny rule holds on what a relative spelling resolves to', () => {
+  it('a deny rule holds on what a relative spelling resolves to', () => {
     const rule = `Read(${abs(ws('secret.txt'))})`
     expect(
       gate(tree, 'read_file', { Path: 'secret.txt' }, { mode: 'auto', rules: { deny: [rule] } })
@@ -289,30 +288,27 @@ describe("the user's rules", () => {
     })
   })
 
-  posixPathTest(
-    'an allow rule auto-approves in the asking modes, and defers to agy in auto (never auto_approve)',
-    () => {
-      const r = { allow: ['Bash(make:*)', `Edit(${abs(ws())}/**)`] }
-      expect(gate(tree, 'run_command', { CommandLine: 'make test' }, { rules: r }).decision).toBe(
-        'auto_approve'
-      )
-      expect(gate(tree, 'edit_file', { Path: ws('notes.txt') }, { rules: r }).decision).toBe(
-        'auto_approve'
-      )
-      expect(
-        gate(tree, 'write_to_file', { TargetFile: ws('new.txt') }, { rules: r }).decision
-      ).toBe('auto_approve')
-      expect(
-        gate(tree, 'run_command', { CommandLine: 'make test' }, { mode: 'auto', rules: r }).decision
-      ).toBe('allow')
-      // The allow covers only what it names: an edit outside the workspace still asks.
-      expect(gate(tree, 'edit_file', { Path: out('secret.txt') }, { rules: r }).decision).toBe(
-        'force_ask'
-      )
-    }
-  )
+  it('an allow rule auto-approves in the asking modes, and defers to agy in auto (never auto_approve)', () => {
+    const r = { allow: ['Bash(make:*)', `Edit(${abs(ws())}/**)`] }
+    expect(gate(tree, 'run_command', { CommandLine: 'make test' }, { rules: r }).decision).toBe(
+      'auto_approve'
+    )
+    expect(gate(tree, 'edit_file', { Path: ws('notes.txt') }, { rules: r }).decision).toBe(
+      'auto_approve'
+    )
+    expect(gate(tree, 'write_to_file', { TargetFile: ws('new.txt') }, { rules: r }).decision).toBe(
+      'auto_approve'
+    )
+    expect(
+      gate(tree, 'run_command', { CommandLine: 'make test' }, { mode: 'auto', rules: r }).decision
+    ).toBe('allow')
+    // The allow covers only what it names: an edit outside the workspace still asks.
+    expect(gate(tree, 'edit_file', { Path: out('secret.txt') }, { rules: r }).decision).toBe(
+      'force_ask'
+    )
+  })
 
-  posixPathTest('a session allow answers the call it was given for', () => {
+  it('a session allow answers the call it was given for', () => {
     const scope = agyPathScope(gateCtx(tree))
     const sessionAllows = new Set([
       piSessionAllowKey('bash', { command: 'make  test' }, ws(), scope),
@@ -656,54 +652,51 @@ describe('S8 vetted MCP and hosted calls', () => {
       ).toBe(agyMode === 'plan' || agyMode === null ? 'deny' : 'force_ask')
     }
   )
-  posixPathTest(
-    'after delivery use default for spawn, Cwd floor, web allows and verdict fold, but actual auto for H4',
-    () => {
-      const ctx = { mode: 'auto', agyMode: 'auto', nonUserInput: true }
-      expect(gate(tree, 'invoke_subagent', { TypeName: 'self' }, ctx).decision).toBe('auto_approve')
-      expect(
-        gate(
-          tree,
-          'run_command',
-          { CommandLine: 'git status', Cwd: tree.outside },
-          { ...ctx, rules: { allow: ['Bash(git:*)'] } }
-        ).decision
-      ).toBe('force_ask')
-      expect(
-        gate(
-          tree,
-          'read_url_content',
-          { Url: 'https://example.org' },
-          { ...ctx, rules: { allow: ['WebFetch(domain:example.org)'] } }
-        ).decision
-      ).toBe('auto_approve')
-      expect(
-        gate(
-          tree,
-          'read_url_content',
-          { Url: 'https://example.org' },
-          {
-            ...ctx,
-            rules: { ask: ['WebFetch(domain:example.org)'] }
-          }
-        )
-      ).toMatchObject({
-        decision: 'deny',
-        reason: expect.stringContaining('This turn follows a message that did not come from you.')
-      })
-      expect(
-        gate(tree, 'write_file', { Path: path.join(tree.ws, 'notes.txt') }, ctx).decision
-      ).toBe('force_ask')
-      expect(
-        gate(
-          tree,
-          'write_file',
-          { Path: path.join(tree.ws, 'notes.txt') },
-          { ...ctx, nonUserInput: false }
-        ).decision
-      ).toBe('allow')
-    }
-  )
+  it('after delivery use default for spawn, Cwd floor, web allows and verdict fold, but actual auto for H4', () => {
+    const ctx = { mode: 'auto', agyMode: 'auto', nonUserInput: true }
+    expect(gate(tree, 'invoke_subagent', { TypeName: 'self' }, ctx).decision).toBe('auto_approve')
+    expect(
+      gate(
+        tree,
+        'run_command',
+        { CommandLine: 'git status', Cwd: tree.outside },
+        { ...ctx, rules: { allow: ['Bash(git:*)'] } }
+      ).decision
+    ).toBe('force_ask')
+    expect(
+      gate(
+        tree,
+        'read_url_content',
+        { Url: 'https://example.org' },
+        { ...ctx, rules: { allow: ['WebFetch(domain:example.org)'] } }
+      ).decision
+    ).toBe('auto_approve')
+    expect(
+      gate(
+        tree,
+        'read_url_content',
+        { Url: 'https://example.org' },
+        {
+          ...ctx,
+          rules: { ask: ['WebFetch(domain:example.org)'] }
+        }
+      )
+    ).toMatchObject({
+      decision: 'deny',
+      reason: expect.stringContaining('This turn follows a message that did not come from you.')
+    })
+    expect(gate(tree, 'write_file', { Path: path.join(tree.ws, 'notes.txt') }, ctx).decision).toBe(
+      'force_ask'
+    )
+    expect(
+      gate(
+        tree,
+        'write_file',
+        { Path: path.join(tree.ws, 'notes.txt') },
+        { ...ctx, nonUserInput: false }
+      ).decision
+    ).toBe('allow')
+  })
 })
 
 describe('web rules', () => {
@@ -805,10 +798,12 @@ describe('paths agy cannot be trusted to spell exactly (B4)', () => {
     expect(gate(tree, 'view_file', { AbsolutePath: raw() }, { mode: 'auto' }).decision).toBe('deny')
   })
 
-  posixPathTest('a missing path field asks; a trailing slash is fine', () => {
+  it('a missing path field asks; a trailing slash is fine', () => {
     expect(gate(tree, 'read_file', {}, { mode: 'auto' }).decision).toBe('force_ask')
     expect(gate(tree, 'list_dir', {}, { mode: 'auto' }).decision).toBe('deny')
-    expect(gate(tree, 'list_dir', { DirectoryPath: `${ws('src')}/` }).decision).toBe('auto_approve')
+    expect(gate(tree, 'list_dir', { DirectoryPath: `${ws('src')}${path.sep}` }).decision).toBe(
+      'auto_approve'
+    )
   })
 
   it('an edit a link carries out of the workspace asks a person even in auto', () => {
@@ -828,7 +823,7 @@ describe('paths agy cannot be trusted to spell exactly (B4)', () => {
     }
   })
 
-  posixPathTest('an agent-control edit raises a card even in edit-accepting modes', () => {
+  it('an agent-control edit raises a card even in edit-accepting modes', () => {
     expect(gate(tree, 'edit_file', { Path: ws('CLAUDE.md') }).decision).toBe('force_ask')
     for (const mode of ['auto', 'acceptEdits'] as const) {
       const answer = gate(tree, 'edit_file', { Path: ws('CLAUDE.md') }, { mode })
@@ -846,25 +841,22 @@ describe('paths agy cannot be trusted to spell exactly (B4)', () => {
 describe("the session's artifact folder (H6)", () => {
   const plan = () => path.join(tree.brain, 'implementation_plan.md')
 
-  posixPathTest(
-    'is writable in every mode, plan included, spelled through the gemini dir link',
-    () => {
-      expect(
-        MODES.map(
-          (mode) => gate(tree, 'write_file', { Path: plan(), Content: '#' }, { mode }).decision
-        )
-      ).toEqual(['auto_approve', 'auto_approve', 'auto_approve', 'allow'])
-    }
-  )
+  it('is writable in every mode, plan included, spelled through the gemini dir link', () => {
+    expect(
+      MODES.map(
+        (mode) => gate(tree, 'write_file', { Path: plan(), Content: '#' }, { mode }).decision
+      )
+    ).toEqual(['auto_approve', 'auto_approve', 'auto_approve', 'allow'])
+  })
 
-  posixPathTest('is the same folder through the canonical spelling', () => {
+  it('is the same folder through the canonical spelling', () => {
     const canonical = path.join(tree.gemReal, 'antigravity-cli', 'brain', ROOT, 'notes.md')
     expect(gate(tree, 'write_file', { Path: canonical }, { mode: 'plan' }).decision).toBe(
       'auto_approve'
     )
   })
 
-  posixPathTest('is readable without a card, in auto mode too', () => {
+  it('is readable without a card, in auto mode too', () => {
     expect(gate(tree, 'read_file', { Path: plan() }).decision).toBe('auto_approve')
     expect(gate(tree, 'read_file', { Path: plan() }, { mode: 'auto' }).decision).toBe('allow')
   })
@@ -894,7 +886,7 @@ describe("the session's artifact folder (H6)", () => {
     ).toBe('force_ask')
   })
 
-  posixPathTest("is the calling conversation's own folder only", () => {
+  it("is the calling conversation's own folder only", () => {
     const other = path.join(tree.gem, 'antigravity-cli', 'brain', OTHER, 'x.md')
     expect(gate(tree, 'write_file', { Path: other }, { mode: 'plan' }).decision).toBe('deny')
     const childOwn = path.join(tree.gem, 'antigravity-cli', 'brain', CHILD, 'x.md')
@@ -914,7 +906,7 @@ describe("the session's artifact folder (H6)", () => {
     ).toBe('deny')
   })
 
-  posixPathTest('still answers to deny and ask rules, and to the read block', () => {
+  it('still answers to deny and ask rules, and to the read block', () => {
     expect(
       gate(tree, 'write_file', { Path: plan() }, { mode: 'plan', rules: { ask: ['Edit'] } })
         .decision
@@ -981,23 +973,27 @@ describe("agy's own folder and the gate's files", () => {
     }
   })
 
-  posixPathTest('folds case for a gate file that does not exist yet, on darwin only (m4)', () => {
-    // The folder is missing, so no realpath can canonicalise the case: only folding can.
-    const gateFiles = [path.join(tree.gem, 'config', 'hooks.json'), ws('.nogate', 'hooks.json')]
-    const shouted = { Path: ws('.NOGATE', 'HOOKS.JSON') }
-    for (const mode of ['default', 'acceptEdits', 'auto'] as const) {
-      expect(
-        gate(tree, 'write_file', shouted, { mode, gateFiles, platform: 'darwin' })
-      ).toMatchObject({
-        decision: 'deny',
-        source: 'agy-gate-file'
-      })
+  // A faked platform needs the host's own path flavour.
+  it.skipIf(process.platform === 'win32')(
+    'folds case for a gate file that does not exist yet, on darwin only (m4)',
+    () => {
+      // The folder is missing, so no realpath can canonicalise the case: only folding can.
+      const gateFiles = [path.join(tree.gem, 'config', 'hooks.json'), ws('.nogate', 'hooks.json')]
+      const shouted = { Path: ws('.NOGATE', 'HOOKS.JSON') }
+      for (const mode of ['default', 'acceptEdits', 'auto'] as const) {
+        expect(
+          gate(tree, 'write_file', shouted, { mode, gateFiles, platform: 'darwin' })
+        ).toMatchObject({
+          decision: 'deny',
+          source: 'agy-gate-file'
+        })
+      }
+      // A case-sensitive volume: another file.
+      expect(gate(tree, 'write_file', shouted, { gateFiles, platform: 'linux' }).source).not.toBe(
+        'agy-gate-file'
+      )
     }
-    // A case-sensitive volume: another file.
-    expect(gate(tree, 'write_file', shouted, { gateFiles, platform: 'linux' }).source).not.toBe(
-      'agy-gate-file'
-    )
-  })
+  )
 
   it.runIf(process.platform === 'darwin')('sees through a case-folded spelling on macOS', () => {
     expect(
@@ -1012,24 +1008,21 @@ describe("agy's own folder and the gate's files", () => {
 })
 
 describe('run_command', () => {
-  posixPathTest(
-    'a Cwd outside the workspace asks in the non-auto modes and is agy’s in auto (Minor 4)',
-    () => {
-      const args = { CommandLine: 'ls', Cwd: tree.outside }
-      expect(MODES.map((mode) => gate(tree, 'run_command', args, { mode }).decision)).toEqual([
-        'force_ask',
-        'force_ask',
-        'force_ask',
-        'allow'
-      ])
-      expect(
-        gate(tree, 'run_command', { CommandLine: 'ls', Cwd: 'src' }, { mode: 'plan' }).decision
-      ).toBe('force_ask')
-      expect(
-        gate(tree, 'run_command', { CommandLine: 'ls', Cwd: ws('src') }, { mode: 'plan' }).decision
-      ).toBe('auto_approve')
-    }
-  )
+  it('a Cwd outside the workspace asks in the non-auto modes and is agy’s in auto (Minor 4)', () => {
+    const args = { CommandLine: 'ls', Cwd: tree.outside }
+    expect(MODES.map((mode) => gate(tree, 'run_command', args, { mode }).decision)).toEqual([
+      'force_ask',
+      'force_ask',
+      'force_ask',
+      'allow'
+    ])
+    expect(
+      gate(tree, 'run_command', { CommandLine: 'ls', Cwd: 'src' }, { mode: 'plan' }).decision
+    ).toBe('force_ask')
+    expect(
+      gate(tree, 'run_command', { CommandLine: 'ls', Cwd: ws('src') }, { mode: 'plan' }).decision
+    ).toBe('auto_approve')
+  })
 
   it('always runs the Bash rules on CommandLine, wherever it runs', () => {
     const args = { CommandLine: 'rm -rf /', Cwd: tree.outside }
@@ -1050,37 +1043,34 @@ describe('run_command', () => {
 })
 
 describe('root and child calls', () => {
-  posixPathTest(
-    'a child call is gated like the root’s, but agy can ask only about its run_command and read_file',
-    () => {
-      const child = { child: true }
-      expect(gate(tree, 'read_file', { Path: ws('notes.txt') }, {}, child).decision).toBe(
-        'auto_approve'
-      )
-      expect(gate(tree, 'run_command', { CommandLine: 'ls' }, {}, child).decision).toBe('force_ask')
-      // Capture 90: a child's read_file raises the request.
-      expect(gate(tree, 'read_file', { Path: out('secret.txt') }, {}, child).decision).toBe(
-        'force_ask'
-      )
-      for (const name of ['write_file', 'edit_file']) {
-        for (const agyMode of ['default', 'accept-edits', 'auto', 'plan']) {
-          const edit = gate(
-            tree,
-            name,
-            { Path: ws('notes.txt') },
-            { agyMode, rules: { ask: ['Edit'] } },
-            child
-          )
-          expect(edit.decision).toBe(agyMode === 'plan' ? 'deny' : 'force_ask')
-        }
+  it('a child call is gated like the root’s, but agy can ask only about its run_command and read_file', () => {
+    const child = { child: true }
+    expect(gate(tree, 'read_file', { Path: ws('notes.txt') }, {}, child).decision).toBe(
+      'auto_approve'
+    )
+    expect(gate(tree, 'run_command', { CommandLine: 'ls' }, {}, child).decision).toBe('force_ask')
+    // Capture 90: a child's read_file raises the request.
+    expect(gate(tree, 'read_file', { Path: out('secret.txt') }, {}, child).decision).toBe(
+      'force_ask'
+    )
+    for (const name of ['write_file', 'edit_file']) {
+      for (const agyMode of ['default', 'accept-edits', 'auto', 'plan']) {
+        const edit = gate(
+          tree,
+          name,
+          { Path: ws('notes.txt') },
+          { agyMode, rules: { ask: ['Edit'] } },
+          child
+        )
+        expect(edit.decision).toBe(agyMode === 'plan' ? 'deny' : 'force_ask')
       }
-      // acceptEdits auto-approves an in-workspace edit: no ask, so the child may edit there.
-      expect(
-        gate(tree, 'edit_file', { Path: ws('notes.txt') }, { mode: 'acceptEdits' }, child).decision
-      ).toBe('auto_approve')
-      expect(gate(tree, 'mcp_probe_echo_echo', {}, {}, child).decision).toBe('force_ask')
     }
-  )
+    // acceptEdits auto-approves an in-workspace edit: no ask, so the child may edit there.
+    expect(
+      gate(tree, 'edit_file', { Path: ws('notes.txt') }, { mode: 'acceptEdits' }, child).decision
+    ).toBe('auto_approve')
+    expect(gate(tree, 'mcp_probe_echo_echo', {}, {}, child).decision).toBe('force_ask')
+  })
 })
 
 describe('the hook payload', () => {
@@ -1117,7 +1107,7 @@ describe('the hook payload', () => {
     })
   })
 
-  posixPathTest('reads the payload agy sends (capture 22)', () => {
+  it('reads the payload agy sends (capture 22)', () => {
     expect(
       decideAgyPreTool(hookPayload(tree, 'read_file', { Path: ws('notes.txt') }), gateCtx(tree))
     ).toEqual({
@@ -1186,13 +1176,13 @@ describe('the card (an ACP permission request)', () => {
       gateCtx(tree, overrides)
     )
 
-  posixPathTest('offers a scoped always-allow and a session key for an ordinary ask', () => {
+  it('offers a scoped always-allow and a session key for an ordinary ask', () => {
     const write = card('write_file', { Path: ws('new.txt'), Content: 'x' })
     expect(write.decision).toBe('force_ask')
     expect(write.decisionReason).toBeUndefined()
     expect(write.suggestions?.[0]).toMatchObject({
       behavior: 'allow',
-      rules: [{ toolName: 'Edit', ruleContent: `${abs(ws())}/**` }]
+      rules: [{ toolName: 'Edit', ruleContent: `${offered(ws())}/**` }]
     })
     expect(write.sessionAllowKey).toBe(`write:${ws('new.txt')}`)
 
@@ -1207,7 +1197,7 @@ describe('the card (an ACP permission request)', () => {
     expect(mcp.sessionAllowKey).toBe('mcp__probe echo__echo')
   })
 
-  posixPathTest('the session key it offers is the one the gate then honours', () => {
+  it('the session key it offers is the one the gate then honours', () => {
     const { sessionAllowKey } = card('read_file', { Path: out('secret.txt') })
     expect(sessionAllowKey).toBeDefined()
     expect(
@@ -1241,16 +1231,13 @@ describe('the card (an ACP permission request)', () => {
     expect(cwd.decisionReason).toContain('outside the workspace')
   })
 
-  posixPathTest(
-    'says Antigravity asks when the gate left the call to agy, and offers no rule in auto',
-    () => {
-      const own = card('write_file', { Path: ws('new.txt') }, { mode: 'auto' })
-      expect(own).toMatchObject({ decision: 'allow', decisionReason: AGY_OWN_ASK_REASON })
-      expect(own.suggestions).toBeUndefined()
-    }
-  )
+  it('says Antigravity asks when the gate left the call to agy, and offers no rule in auto', () => {
+    const own = card('write_file', { Path: ws('new.txt') }, { mode: 'auto' })
+    expect(own).toMatchObject({ decision: 'allow', decisionReason: AGY_OWN_ASK_REASON })
+    expect(own.suggestions).toBeUndefined()
+  })
 
-  posixPathTest('answers deny instead of a card when the gate refuses the call now', () => {
+  it('answers deny instead of a card when the gate refuses the call now', () => {
     const rule = `Read(${abs(out('secret.txt'))})`
     expect(
       card('read_file', { Path: out('secret.txt') }, { rules: { deny: [rule] } })

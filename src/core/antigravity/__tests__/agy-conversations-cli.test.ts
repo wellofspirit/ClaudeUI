@@ -23,6 +23,7 @@ const logger = vi.hoisted(() => ({
 }))
 vi.mock('../../services/logger', () => ({ logger }))
 
+import { AGY_NO_CWD_IN_PATH_ENV } from '../agy-hook-source'
 import {
   AGY_CLEAN_OUTPUT_CAP,
   AgyCleanRefusal,
@@ -142,6 +143,7 @@ describe('the command line', () => {
     expect(spec.env.NO_COLOR).toBe('1')
     expect(spec.env.PATH).toBe('/usr/bin')
     expect(Object.keys(spec.env).filter((k) => k.startsWith('ANTIGRAVITY_'))).toEqual([])
+    expect(spec.env[AGY_NO_CWD_IN_PATH_ENV]).toBe(process.platform === 'win32' ? '1' : undefined)
   })
 
   it('under the private HOME no XDG data folder can point agy elsewhere; without it they stay', () => {
@@ -157,7 +159,8 @@ describe('the command line', () => {
       ROOT,
       'yes',
       { geminiDir: '/data/.gemini', home: '/priv/h-1' },
-      { HOME: '/me', ...xdg }
+      { HOME: '/me', ...xdg },
+      'linux'
     )
     expect(Object.keys(priv.env).filter((k) => k.startsWith('XDG_'))).toEqual(['XDG_RUNTIME_DIR'])
     const plain = agyCleanSpawnSpec(
@@ -165,7 +168,8 @@ describe('the command line', () => {
       ROOT,
       'yes',
       { geminiDir: path.join(base, '.gemini') },
-      { HOME: base, ...xdg }
+      { HOME: base, ...xdg },
+      'linux'
     )
     expect(plain.env).toMatchObject(xdg)
   })
@@ -177,7 +181,8 @@ describe('the command line', () => {
       ROOT,
       'dry-run',
       { geminiDir },
-      { HOME: base }
+      { HOME: base },
+      'linux'
     )
     expect(spec.env.HOME).toBe(base)
     expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
@@ -187,7 +192,8 @@ describe('the command line', () => {
         ROOT,
         'yes',
         { geminiDir },
-        { HOME: path.join(base, 'someone-else') }
+        { HOME: path.join(base, 'someone-else') },
+        'linux'
       )
     ).toThrow(AgyCleanRefusal)
     // A launch that moves HOME is refused too, rather than cleaning another store.
@@ -197,12 +203,95 @@ describe('the command line', () => {
         ROOT,
         'yes',
         { geminiDir },
-        { HOME: base }
+        { HOME: base },
+        'linux'
       )
     ).toThrow(AgyCleanRefusal)
     expect(() =>
-      agyCleanSpawnSpec({ command: '/bin/agy', args: [] }, ROOT, 'yes', { geminiDir: '/x' }, {})
+      agyCleanSpawnSpec(
+        { command: '/bin/agy', args: [] },
+        ROOT,
+        'yes',
+        { geminiDir: '/x' },
+        {},
+        'linux'
+      )
     ).toThrow(AgyCleanRefusal)
+  })
+
+  // agy 1.5.25 on Windows resolves its home through USERPROFILE: a HOME-only private folder made
+  // `clean` look at the real profile ("agy has no conversation …", the integration run).
+  describe('on Windows', () => {
+    const spec = (
+      target: { geminiDir: string; home?: string },
+      env: NodeJS.ProcessEnv,
+      launchEnv?: Record<string, string>
+    ) =>
+      agyCleanSpawnSpec(
+        {
+          command: 'C:\\store\\antigravity.exe',
+          args: [],
+          ...(launchEnv ? { env: launchEnv } : {})
+        },
+        ROOT,
+        'yes',
+        target,
+        env,
+        'win32'
+      )
+
+    it('sets USERPROFILE with HOME to the private folder, whatever the case of the inherited keys', () => {
+      const { env } = spec(
+        { geminiDir: 'C:\\data\\.gemini', home: 'C:\\priv\\h-1' },
+        { USERPROFILE: 'C:\\Users\\me', UserProfile: 'C:\\Users\\me', Home: 'C:\\Users\\me' },
+        { USERPROFILE: 'C:\\Users\\launch' }
+      )
+      expect(env.HOME).toBe('C:\\priv\\h-1')
+      expect(env.USERPROFILE).toBe('C:\\priv\\h-1')
+      expect(
+        Object.keys(env)
+          .filter((k) => /^(home|userprofile)$/i.test(k))
+          .sort()
+      ).toEqual(['HOME', 'USERPROFILE'])
+    })
+
+    it('without the override reads USERPROFILE (HOME is not what agy uses), compared case-insensitively', () => {
+      const geminiDir = 'C:\\Users\\Me\\.gemini'
+      expect(spec({ geminiDir }, { UserProfile: 'c:\\users\\me' }).env.UserProfile).toBe(
+        'c:\\users\\me'
+      )
+      expect(() => spec({ geminiDir }, { HOME: 'C:\\Users\\Me' })).toThrow(AgyCleanRefusal)
+      expect(() => spec({ geminiDir }, { USERPROFILE: 'C:\\Users\\Other' })).toThrow(
+        AgyCleanRefusal
+      )
+    })
+
+    it('leaves HOME alone on POSIX: no USERPROFILE is added', () => {
+      const { env } = agyCleanSpawnSpec(
+        { command: '/bin/agy', args: [] },
+        ROOT,
+        'yes',
+        { geminiDir: '/d/.gemini', home: '/priv/h-1' },
+        { HOME: '/me' },
+        'linux'
+      )
+      expect(env.USERPROFILE).toBeUndefined()
+    })
+
+    it('drops an ANTIGRAVITY_* key in any case on Windows, and keeps a lower-case one on POSIX', () => {
+      const spawn = (platform: NodeJS.Platform) =>
+        agyCleanSpawnSpec(
+          { command: 'agy', args: [], env: { Antigravity_From_Launch: '1' } },
+          ROOT,
+          'yes',
+          { geminiDir: 'C:\\d\\.gemini', home: 'C:\\priv' },
+          { PATH: 'x', antigravity_gemini_dir: 'C:\\elsewhere' },
+          platform
+        ).env
+      const win = spawn('win32')
+      expect(Object.keys(win).filter((k) => /^antigravity_/i.test(k))).toEqual([])
+      expect(spawn('linux')).toMatchObject({ antigravity_gemini_dir: 'C:\\elsewhere' })
+    })
   })
 
   it('runAgyClean refuses without spawning when the target does not match', async () => {
@@ -690,6 +779,31 @@ describe('the private HOME', () => {
       expect.stringContaining('left-by-agy')
     )
   })
+
+  // Without Developer Mode a directory symlink is EPERM on Windows: a junction needs no privilege.
+  it.skipIf(process.platform !== 'win32')(
+    'falls back to a junction when a directory symlink is refused, and still disposes link-safely',
+    async () => {
+      const gemini = store()
+      const real = fs.promises.symlink.bind(fs.promises)
+      const spy = vi
+        .spyOn(fs.promises, 'symlink')
+        .mockImplementation(async (target, link, type) => {
+          if (type === 'dir') throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+          return real(target, link, type)
+        })
+      try {
+        const h = await openAgyCleanHome(gemini, path.join(base, 'homes'))
+        expect(spy.mock.calls.map((c) => c[2])).toEqual(['dir', 'junction'])
+        expect(fs.realpathSync(path.join(h.home, '.gemini'))).toBe(fs.realpathSync(gemini))
+        await h.dispose()
+        expect(fs.existsSync(h.home)).toBe(false)
+        expect(intact(gemini)).toBe(true)
+      } finally {
+        spy.mockRestore()
+      }
+    }
+  )
 
   it('a `.gemini` that is no longer a link is left alone with its folder', async () => {
     const gemini = store()

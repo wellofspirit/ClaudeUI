@@ -49,6 +49,7 @@ import {
   hostPathFs,
   pathFacts,
   piResolvePath,
+  suspiciousWindowsPath,
   type PathScopeFs,
   type PiPathFacts,
   type PiPathScope
@@ -382,12 +383,18 @@ function insideFolded(target: string, root: string, platform: NodeJS.Platform): 
 
 /**
  * Is `raw` a path whose ladder placement is exactly what agy opens: absolute and already in the
- * form pi's resolution leaves unchanged (no `.`/`..`/`//`, no unicode space pi would fold)? Never
- * on Windows, where the engine does not run (ADR-126).
+ * form pi's resolution leaves unchanged (no `.`/`..`/`//`, no unicode space pi would fold)? On
+ * win32 that is a drive-letter path in its backslash spelling (a `/` is one more spelling pi would
+ * rewrite, so it is asked about) that is none of the forms that can name another object than they
+ * show: UNC, `\\?\`, a trailing dot or space, an alternate stream, a DOS device name.
  */
 function isExactPath(raw: string, cwd: string, platform: NodeJS.Platform, home: string): boolean {
-  if (platform === 'win32' || !raw.startsWith('/')) return false
-  const spelled = raw.length > 1 ? raw.replace(/\/+$/, '') : raw
+  const win = platform === 'win32'
+  if (win ? !/^[A-Za-z]:\\/.test(raw) || suspiciousWindowsPath(raw) : !raw.startsWith('/')) {
+    return false
+  }
+  const rootLength = win ? path.win32.parse(raw).root.length : 1
+  const spelled = raw.length > rootLength ? raw.replace(win ? /\\+$/ : /\/+$/, '') : raw
   try {
     return piResolvePath(raw, cwd, platform, home) === spelled
   } catch {
@@ -598,7 +605,10 @@ class Evaluator {
       scope: this.scope,
       cwd: ctx.cwd,
       platform: this.platform,
-      ...(ctx.realpath ? { realpath: ctx.realpath } : {})
+      ...(ctx.realpath ? { realpath: ctx.realpath } : {}),
+      // agy runs run_command in PowerShell on Windows, which pi's bash plan-safe list does not
+      // understand (`echo (rm x)`, a bare CR, `ls \\host\share`): plan mode asks the read-only checker alone.
+      ...(this.platform === 'win32' ? { planBashList: false as const } : {})
     }
     const flavor = flavorOf(this.platform)
     const absolute = (p: string): boolean => typeof p === 'string' && flavor.isAbsolute(p)

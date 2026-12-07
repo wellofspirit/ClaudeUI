@@ -381,6 +381,74 @@ describe.runIf(POSIX)('the hook entry and script', () => {
   })
 })
 
+/**
+ * The script runs on every host; only its output format depends on the platform (D2): the end
+ * marker the POSIX sh wrapper checks, or the bare JSON the Windows cmd entry passes through. The
+ * platform is spoofed in the child, so both formats are checked wherever the suite runs.
+ */
+describe('the script’s output format per platform', () => {
+  let preload: string
+  beforeAll(() => {
+    preload = path.join(base, 'spoof-platform.cjs')
+    writeFileSync(
+      preload,
+      "Object.defineProperty(process, 'platform', { value: process.env.SPOOF_PLATFORM })"
+    )
+  })
+
+  function runScript(platform: string, env: Record<string, string>): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ['-r', preload, script], {
+        env: { PATH: process.env.PATH ?? '', SPOOF_PLATFORM: platform, ...env },
+        stdio: ['pipe', 'pipe', 'pipe']
+      })
+      let stdout = ''
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
+      child.stderr.resume()
+      child.on('error', reject)
+      child.on('close', (code) =>
+        code === 0 ? resolve(stdout) : reject(new Error(`exit ${code}`))
+      )
+      child.stdin.on('error', reject)
+      child.stdin.end(JSON.stringify(PAYLOAD))
+    })
+  }
+
+  it.each([
+    ['win32', ''],
+    [
+      'linux',
+      `
+${AGY_HOOK_END}`
+    ],
+    [
+      'darwin',
+      `
+${AGY_HOOK_END}`
+    ]
+  ])('%s: an answer from the gate ends with %j', async (platform, tail) => {
+    const gate = await fakeGate((_body, res) => res.end(JSON.stringify({ decision: 'allow' })))
+    try {
+      expect(await runScript(platform, hookEnv(gate.url))).toBe(`{"decision":"allow"}${tail}`)
+    } finally {
+      gate.server.close()
+    }
+  })
+
+  it.each([
+    ['win32', ''],
+    [
+      'linux',
+      `
+${AGY_HOOK_END}`
+    ]
+  ])('%s: its own deny (no gate address) ends with %j', async (platform, tail) => {
+    expect(await runScript(platform, { [AGY_HOOK_ENV.hook]: script })).toBe(
+      `{"decision":"deny","reason":"ClaudeUI permission gate unavailable: no gate address"}${tail}`
+    )
+  })
+})
+
 describe('the gate host', () => {
   function post(
     url: string,
@@ -621,6 +689,28 @@ describe('hooks.json', () => {
     writeFileSync(file, '{}')
     expect(agyHooksProblem(file, entry)).toContain('no longer carries')
   })
+
+  it.each(['linux', 'win32'] as const)(
+    'compares and writes the %s entries, never the other platform’s',
+    (platform) => {
+      const other = platform === 'win32' ? 'linux' : 'win32'
+      const mine = agyHooksEntry(platform)
+      const file = fresh()
+      installAgyHooksEntry(file, mine, platform)
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+        [AGY_HOOK_KEY]: mine,
+        [AGY_REC_KEY]: agyRecordEntry(platform)
+      })
+      expect(agyHooksProblem(file, mine, platform)).toBeUndefined()
+      // The recorder and the decision entry are each compared with this platform's.
+      expect(agyHooksProblem(file, mine, other)).toContain(`"${AGY_REC_KEY}"`)
+      expect(agyHooksProblem(file, agyHooksEntry(other), platform)).toContain(`"${AGY_HOOK_KEY}"`)
+      // A file the other platform wrote is rewritten, not trusted.
+      installAgyHooksEntry(file, agyHooksEntry(other), other)
+      expect(agyHooksProblem(file, agyHooksEntry(other), other)).toBeUndefined()
+      expect(agyHooksProblem(file, mine, platform)).toContain('no longer carries')
+    }
+  )
 
   // -------------------------------------------------------------------------------------------
   // The watch (H5). Its logic runs on recorded callbacks (no wall-clock race against FSEvents or

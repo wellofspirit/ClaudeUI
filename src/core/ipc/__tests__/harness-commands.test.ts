@@ -647,10 +647,7 @@ describe('harness:detect and harness:versions', () => {
     await expect(call(registry, 'harness:versions', { id: 'antigravity' })).resolves.toEqual({
       status: 'unsupported',
       id: 'antigravity',
-      reason:
-        process.platform === 'win32'
-          ? 'Antigravity in ClaudeUI is not available on Windows yet'
-          : 'Antigravity cannot be installed by ClaudeUI on this platform'
+      reason: 'Antigravity cannot be installed by ClaudeUI on this platform'
     })
     expect(latestVersion).not.toHaveBeenCalled()
     expect(availableVersions).not.toHaveBeenCalled()

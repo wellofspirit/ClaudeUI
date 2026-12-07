@@ -524,9 +524,9 @@ export function harnessCommands(
         if (id === 'claude') {
           return { status: 'unsupported', id, reason: 'Claude Code has no ClaudeUI-managed copy' }
         }
-        // Nothing ClaudeUI could install here (Antigravity on Windows): no upstream request.
+        // Nothing ClaudeUI could install here (a platform with no reviewed release): no upstream request.
         if (!installable(id)) {
-          return { status: 'unsupported', id, reason: notInstallableReason(id, LABELS[id]) }
+          return { status: 'unsupported', id, reason: notInstallableReason(LABELS[id]) }
         }
         const [newest, versions] = await Promise.all([latest(id), available(id)])
         return { status: 'ok', id, latest: newest, available: versions }

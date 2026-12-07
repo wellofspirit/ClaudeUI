@@ -81,6 +81,8 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
       let continuing = false,
         stopped = false
       const file = join(c.cwd, 'probe.txt')
+      // The card's input is JSON (backslashes doubled) and agy may spell the path with slashes.
+      const slashed = (s: string): string => s.replace(/\\\\|\\/g, '/').toLowerCase()
       const d = new CrossEngineDispatcher({
         serverManager: {
           acquire: async () => {
@@ -143,7 +145,8 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
             }
             d.resolveApproval(
               card.requestId,
-              card.toolName === 'write_file' && JSON.stringify(card.input).includes(file)
+              card.toolName === 'write_file' &&
+                slashed(JSON.stringify(card.input)).includes(slashed(file))
                 ? 'allow'
                 : 'deny'
             )

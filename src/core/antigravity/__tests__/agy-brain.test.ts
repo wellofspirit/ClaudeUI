@@ -66,8 +66,9 @@ describe('readAgyChildInvokeId', () => {
       })
     )
   const read = () => readAgyChildInvokeId(dirs, ID, OTHER)
-  // Child attribution requires O_NOFOLLOW; the agy-only reader deliberately refuses without it.
-  it.skipIf(!fs.constants.O_NOFOLLOW)(
+  // Windows has no O_NOFOLLOW (the reader checks the file by lstat and inode instead): this runs
+  // there too. A POSIX host without the flag is refused by design.
+  it.skipIf(!fs.constants.O_NOFOLLOW && process.platform !== 'win32')(
     'reads the first inbox file, not read.json; allows the gemini-dir symlink',
     async () => {
       expect(await read()).toBeNull()

@@ -7,8 +7,21 @@ export const AGY_REC_VERSION = '2'
 export const AGY_REC_KEY = 'claudeui-rec-v1'
 export const AGY_REC_FILE = 'claudeui-agy-record.cjs'
 export const AGY_REC_COMMAND = `sh -c 'if [ -n "$CLAUDEUI_AGY_REC" ]; then NODE_OPTIONS= ELECTRON_RUN_AS_NODE=1 "$CLAUDEUI_AGY_NODE" "$CLAUDEUI_AGY_REC" >/dev/null 2>&1; fi; cat >/dev/null; exit 0'`
-export function agyRecordEntry(): Record<string, unknown> {
-  const handler = { type: 'command', command: AGY_REC_COMMAND, timeout: 3 }
+/**
+ * The Windows command (agy runs a hook as `cmd /s /c "<command>"`): the same contract, nothing on
+ * stdout, exit 0 whatever the runtime does. Only `cmd` built-ins run outside the switch-on branch.
+ */
+export const AGY_REC_COMMAND_WIN32 = `(if defined ${AGY_HOOK_ENV.recorder} (set "ELECTRON_RUN_AS_NODE=1" & set "NODE_OPTIONS=" & "%${AGY_HOOK_ENV.node}%" "%${AGY_HOOK_ENV.recorder}%" >nul 2>&1)) & exit /b 0`
+/** The entry for `platform`. Windows starts the runtime slower than sh does: ten seconds, not three. */
+export function agyRecordEntry(
+  platform: NodeJS.Platform = process.platform
+): Record<string, unknown> {
+  const win32 = platform === 'win32'
+  const handler = {
+    type: 'command',
+    command: win32 ? AGY_REC_COMMAND_WIN32 : AGY_REC_COMMAND,
+    timeout: win32 ? 10 : 3
+  }
   return { PostToolUse: [{ matcher: '*', hooks: [handler] }], Stop: [handler] }
 }
 export const AGY_REC_SOURCE = `'use strict'

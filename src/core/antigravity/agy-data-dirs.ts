@@ -11,6 +11,7 @@
  */
 import path from 'node:path'
 import { resolveAgyGeminiDir } from './agy-gate'
+import { AGY_NO_CWD_IN_PATH_ENV } from './agy-hook-source'
 
 /** The environment variable that points every agy process at its own data folder (`--gemini-dir`). */
 export const AGY_GEMINI_DIR_ENV = 'CLAUDEUI_AGY_GEMINI_DIR'
@@ -65,29 +66,54 @@ export function sameAgyDataDirs(a: AgyDataDirs, b: AgyDataDirs): boolean {
 
 /**
  * `env` for an `AcpConnection.spawn` of agy: every `ANTIGRAVITY_*` variable of `base` is set to
- * `undefined`, which the spawn removes (`acpSpawnSpec`). Laid last, so nothing re-adds one.
+ * `undefined`, which the spawn removes (`acpSpawnSpec`). Laid last, so nothing re-adds one. On
+ * Windows it also sets {@link AGY_NO_CWD_IN_PATH_ENV} (a differently cased copy in `base` is
+ * unset, so the environment block holds one). Windows environment names ignore case, so there the
+ * `ANTIGRAVITY_` prefix and the hook switch match in any case; elsewhere only the exact one.
  */
 export function agySpawnEnv(
   env: Readonly<Record<string, string>>,
-  base: NodeJS.ProcessEnv = process.env
+  base: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
 ): NodeJS.ProcessEnv {
+  const win32 = platform === 'win32'
   const unset: NodeJS.ProcessEnv = {}
   for (const key of Object.keys(base)) {
-    if (key.startsWith(AGY_ENV_PREFIX) || (AGY_HOOK_SWITCH.test(key) && !(key in env))) {
+    const folded = win32 ? key.toUpperCase() : key
+    // A switch `env` sets itself stays (an exact match: the unset is laid last); a differently
+    // cased copy in `base` goes.
+    if (folded.startsWith(AGY_ENV_PREFIX) || (AGY_HOOK_SWITCH.test(folded) && !(key in env))) {
       unset[key] = undefined
     }
+    if (platform === 'win32' && isNoCwdKey(key)) unset[key] = undefined
   }
-  return { ...env, ...unset }
+  return platform === 'win32'
+    ? { ...env, ...unset, [AGY_NO_CWD_IN_PATH_ENV]: '1' }
+    : { ...env, ...unset }
+}
+
+function isNoCwdKey(key: string): boolean {
+  return key.toLowerCase() === AGY_NO_CWD_IN_PATH_ENV.toLowerCase()
 }
 
 /**
  * A complete environment without agy's own variables, for a spawn that composes the whole
- * environment itself (`agy conversations clean`).
+ * environment itself (`agy conversations clean`, sign-in). On Windows it sets
+ * {@link AGY_NO_CWD_IN_PATH_ENV} too.
  */
-export function withoutAgyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutAgyEnv(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv {
+  const win32 = platform === 'win32'
   const out: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(env)) {
-    if (!key.startsWith(AGY_ENV_PREFIX)) out[key] = value
+    if (
+      !(win32 ? key.toUpperCase() : key).startsWith(AGY_ENV_PREFIX) &&
+      !(win32 && isNoCwdKey(key))
+    )
+      out[key] = value
   }
+  if (win32) out[AGY_NO_CWD_IN_PATH_ENV] = '1'
   return out
 }

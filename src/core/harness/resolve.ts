@@ -3,9 +3,7 @@
  * it; `sdk/locate`, `pi/pi-locate`, `antigravity/agy-locate` and
  * `OpencodeServerManager` delegate here.
  *
- * A harness ClaudeUI does not run on this host at all (Antigravity on
- * Windows, `host-support.ts`) resolves to nothing with that reason, whatever
- * the override or the selection says. Otherwise, in order, per harness:
+ * In order, per harness:
  *
  *   1. `CLAUDEUI_<ID>_CLI` (CLAUDE, OPENCODE, PI, ANTIGRAVITY): a development
  *      override. Resolved against the cwd, it must name a regular file; any
@@ -65,7 +63,6 @@ import { loadDetectionCache } from './detect/detection-cache'
 import { currentElectron } from './detect/node-choice'
 import { nativeLaunch } from './launch'
 import { harnessManifest } from './manifests'
-import { harnessHostRefusal } from './host-support'
 import { harnessSelection } from './selection-store'
 import { installDir, installedVersions, markVersionUsed, readInstallRecord } from './store'
 import { resolveSystemInstall } from './system-source'
@@ -392,11 +389,6 @@ function resolveClaude(selection: HarnessSelection): ResolvedHarness {
 }
 
 function resolveUncached(id: HarnessId, rawEnv: string | undefined): ResolvedHarness {
-  const refusal = harnessHostRefusal(id)
-  if (refusal !== null) {
-    const source = harnessSelection(id).source === 'system' ? 'system' : 'managed'
-    return { id, path: null, launch: null, dir: null, source, version: null, reason: refusal }
-  }
   const override = envOverride(id, rawEnv)
   if (override) {
     const dir = realDir(override)
@@ -511,17 +503,16 @@ const ENSURE_SCRIPTS: Record<HarnessId, string> = {
  * Why `id` cannot run, for an error the user reads: the resolver's reason (the
  * ClaudeUI version is not installed, no usable System install, or no bundled
  * Claude Code). A development tree adds the script that installs ClaudeUI's
- * copy (Claude Code: vendors it), unless the selection is System or the
- * harness does not run on this host at all; a packaged app never does.
+ * copy (Claude Code: vendors it), unless the selection is System; a packaged
+ * app never does.
  */
 export function harnessUnavailableMessage(id: HarnessId): string {
   const e = entry(id)
   const label = LABELS[id]
   if (e.resolved.path === null) {
     const reason = e.resolved.reason ?? `${label} was not found`
-    // The script installs ClaudeUI's own copy, which a System choice would not
-    // run, and which a host that does not run the harness could not use.
-    if (hostIsPackaged() || e.resolved.source === 'system' || harnessHostRefusal(id) !== null) {
+    // The script installs ClaudeUI's own copy, which a System choice would not run.
+    if (hostIsPackaged() || e.resolved.source === 'system') {
       return reason
     }
     return `${reason} (development: run \`bun run ${ENSURE_SCRIPTS[id]}\` to ${

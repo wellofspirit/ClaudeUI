@@ -2,9 +2,9 @@
  * A `harness:state` snapshot for renderer tests (ADR-082): every harness
  * installed at a tested version and running, except the ones named missing
  * (ClaudeUI's copy selected, not installed, installable here). It models a
- * macOS or Linux host, where ClaudeUI installs Antigravity like opencode and pi;
+ * host where ClaudeUI installs every harness like opencode and pi;
  * `harnessEntry(id, running, { installable: false })` models a host it cannot
- * (Antigravity on Windows).
+ * (a platform with no reviewed release).
  */
 import type { HarnessId, HarnessStateEntry, HarnessStateSnapshot } from '../../shared/harness-types'
 

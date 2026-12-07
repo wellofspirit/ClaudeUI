@@ -8,7 +8,7 @@
  * session agy no longer has, and the fence after dispose. Frame shapes follow agy 1.5.22
  * captures with synthetic values.
  */
-import { AGY_HOOK_ENV } from '../agy-hook-source'
+import { AGY_HOOK_ENV, AGY_NO_CWD_IN_PATH_ENV } from '../agy-hook-source'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolve } from 'node:path'
 
@@ -302,7 +302,11 @@ function makeSession(
       expect(spawnOpts).toEqual({
         args: ['acp', '--disable-telemetry'],
         cwd: WS,
-        env: { [AGY_HOOK_ENV.hook]: '/hook.cjs' },
+        env: {
+          [AGY_HOOK_ENV.hook]: '/hook.cjs',
+          // Every agy spawn on Windows (R1).
+          ...(process.platform === 'win32' ? { [AGY_NO_CWD_IN_PATH_ENV]: '1' } : {})
+        },
         detached: true
       })
       const made = connectFake(agents.length === 0 ? (child ?? undefined) : undefined)

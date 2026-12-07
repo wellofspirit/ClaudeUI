@@ -39,7 +39,6 @@ import {
   zip,
   type FakeFetch
 } from './fixtures'
-import { onHostPlatform } from '../../../../test/helpers/host-platform'
 
 const WIN = process.platform === 'win32'
 const exe = (base: string): string => (WIN ? `${base}.exe` : base)
@@ -585,7 +584,12 @@ describe('pi', () => {
 
 const AGY_KEY = antigravityPlatformKey(process.platform, process.arch)
 const AGY_TESTED = harnessManifest('antigravity').tested
-const AGY_ASSET = `agy_cli_${process.platform === 'darwin' ? 'mac' : 'linux'}_${process.arch}.tar.gz`
+const AGY_OS = process.platform === 'darwin' ? 'mac' : WIN ? 'windows' : 'linux'
+const AGY_EXT = WIN ? 'zip' : 'tar.gz'
+const AGY_ASSET = `agy_cli_${AGY_OS}_${process.arch}.${AGY_EXT}`
+/** The release's archive: a zip on Windows, else a tarball (mode 0644: the installer marks it executable itself). */
+const agyArchive = (entry: string, body: string): Buffer =>
+  WIN ? zip([{ name: entry, body }]) : tgz([tarEntry(entry, body, { mode: 0o644 })])
 const AGY_REPO = 'https://github.com/google-antigravity/antigravity-cli'
 const agyRecord = (v: string): string =>
   `https://api.github.com/repos/google-antigravity/antigravity-cli/releases/tags/${v}`
@@ -605,9 +609,7 @@ function agyFixture(
   } = {}
 ): { f: FakeFetch; manifest: HarnessManifest; archive: Buffer; record: () => RequestInit[] } {
   const asset = opts.asset ?? AGY_ASSET
-  // Mode 0644 in the archive: the installer marks it executable itself.
-  const archive =
-    opts.archive ?? tgz([tarEntry('antigravity', `agy ${version} binary`, { mode: 0o644 })])
+  const archive = opts.archive ?? agyArchive(exe('antigravity'), `agy ${version} binary`)
   const digest = sha256(archive)
   const assetCdn = `https://release-assets.githubusercontent.com/github-production-release-asset/2/${asset}?sig=s`
   const published = opts.published === undefined ? digest : opts.published
@@ -623,7 +625,7 @@ function agyFixture(
           assets: [
             // A sibling with its own digest: only the host's asset's counts.
             {
-              name: `${asset.replace('.tar.gz', '')}_musl.tar.gz`,
+              name: `${asset.replace(/\.(tar\.gz|zip)$/, '')}_musl.${AGY_EXT}`,
               digest: `sha256:${'0'.repeat(64)}`
             },
             { name: asset, digest: published === null ? null : `sha256:${published}` }
@@ -670,12 +672,13 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
       version: AGY_TESTED,
       verified: 'reviewed'
     })
-    const bin = path.join(store, 'antigravity', AGY_TESTED, 'antigravity')
-    // Flat, and executable although the archive said 0644.
-    expect(fs.statSync(bin).mode & 0o777).toBe(0o755)
+    const bin = path.join(store, 'antigravity', AGY_TESTED, exe('antigravity'))
+    // Flat, and executable although the archive said 0644 (Windows has no mode).
+    if (!WIN) expect(fs.statSync(bin).mode & 0o777).toBe(0o755)
+    else expect(fs.statSync(bin).isFile()).toBe(true)
     // `--version` ran on the staged copy, after the reviewed digest matched.
     expect(probe.calls).toHaveLength(1)
-    expect(path.basename(probe.calls[0].command)).toBe('antigravity')
+    expect(path.basename(probe.calls[0].command)).toBe(exe('antigravity'))
     expect(probe.calls[0].args).toEqual([])
     expect(fx.f.calls).toEqual([
       agyDownload(AGY_TESTED, AGY_ASSET),
@@ -707,7 +710,7 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
     }).installHarness('antigravity', version)
     expect(result).toMatchObject({ status: 'installed', verified: 'publisher' })
     expect(codesign).toHaveBeenCalledTimes(1)
-    expect(codesign.mock.calls[0][0]).toMatch(/antigravity$/)
+    expect(codesign.mock.calls[0][0]).toMatch(/antigravity(\.exe)?$/)
     expect(codesign.mock.calls[0][1]).toMatchObject({
       platform: process.platform,
       teamId: 'EQHXZ8M8AV',
@@ -848,12 +851,13 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
 
   it.each([
     'agy_cli_linux_x64_musl.tar.gz',
-    'agy_cli_windows_x64.zip',
+    'agy_cli_windows_x64.tar.gz',
     'agy_cli_mac_arm64.zip',
     '../agy_cli_mac_arm64.tar.gz',
     // Well-formed, but another host's build.
     process.platform === 'darwin' ? 'agy_cli_linux_x64.tar.gz' : 'agy_cli_mac_arm64.tar.gz',
-    `agy_cli_${process.platform === 'darwin' ? 'mac' : 'linux'}_${process.arch === 'x64' ? 'arm64' : 'x64'}.tar.gz`
+    WIN ? 'agy_cli_linux_x64.tar.gz' : 'agy_cli_windows_x64.zip',
+    `agy_cli_${AGY_OS}_${process.arch === 'x64' ? 'arm64' : 'x64'}.${AGY_EXT}`
   ])('refuses the asset name %s before any request', async (asset) => {
     const fx = agyFixture(AGY_TESTED, { asset })
     const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
@@ -863,7 +867,7 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
   })
 
   it('fails when the archive has no antigravity executable at its top level', async () => {
-    const archive = tgz([tarEntry('bin/antigravity', 'x', { mode: 0o755 })])
+    const archive = agyArchive(`bin/${exe('antigravity')}`, 'x')
     const fx = agyFixture(AGY_TESTED, { archive })
     const result = await installerFor(fx, AGY_TESTED).installHarness('antigravity', 'tested')
     expect(result.status === 'failed' && result.reason).toMatch(/has no antigravity/)
@@ -875,7 +879,7 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
     const installer = installerFor(fx, AGY_TESTED, { invalidate: (id) => invalidateHarness(id) })
     expect(resolveHarness('antigravity').path).toBeNull()
     await installer.installHarness('antigravity', 'tested')
-    const bin = path.join(store, 'antigravity', AGY_TESTED, 'antigravity')
+    const bin = path.join(store, 'antigravity', AGY_TESTED, exe('antigravity'))
     expect(resolveHarness('antigravity')).toMatchObject({
       source: 'managed',
       version: AGY_TESTED,
@@ -886,33 +890,6 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
 })
 
 describe('a harness ClaudeUI cannot install on this host', () => {
-  it.each(['tested', 'latest'])(
-    'refuses Antigravity %s on Windows up front: nothing is staged or requested',
-    async (requested) => {
-      const f = fakeFetch()
-      const latestVersion = vi.fn(async () => '1.9.0')
-      const installer = createInstaller({
-        fetch: async () => f.fetch,
-        latestVersion,
-        invalidate: () => {}
-      })
-      // The refusal is decided synchronously, inside the simulated host.
-      const pending = onHostPlatform('win32', 'x64', () =>
-        installer.installHarness('antigravity', requested)
-      )
-      expect(await pending).toEqual({
-        status: 'failed',
-        id: 'antigravity',
-        version: requested,
-        reason: 'Antigravity in ClaudeUI is not available on Windows yet'
-      })
-      // `latest` is not even looked up.
-      expect(latestVersion).not.toHaveBeenCalled()
-      expect(f.calls).toEqual([])
-      expect(storeState()).toEqual({ versions: [], staging: [], trash: [] })
-    }
-  )
-
   it('names the harness when a host has no release for it', async () => {
     const f = fakeFetch()
     const latestVersion = vi.fn(async () => '9.9.9')

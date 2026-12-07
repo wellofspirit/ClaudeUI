@@ -8,7 +8,8 @@
  *     Node the process can run (this one when it is Node, else one on the search path); none, and
  *     the session refuses to start rather than run without the gate;
  *  3. writes and reads back the `claudeui` entry of agy's global `hooks.json`
- *     (`<gemini-dir>/config/hooks.json`);
+ *     (`<gemini-dir>/config/hooks.json`); on Windows, runs the entry as agy does and refuses the
+ *     session when its answer is not exactly the hook's (`agy-entry-selftest.ts`);
  *  4. listens on loopback (`AgyGateHost`) and watches the global and the workspace `hooks.json`
  *     (H5: a file that stops parsing, or an entry that changes, trips the session);
  *  5. returns agy's extra arguments (`--gemini-dir` when ClaudeUI chose the folder) and the
@@ -44,8 +45,10 @@ import {
   AGY_HOOK_FILE,
   AGY_HOOK_SOURCE,
   AGY_HOOK_VERSION,
+  agyHookCommand,
   agyHooksEntry
 } from './agy-hook-source'
+import { runAgyEntrySelfTest, type AgyEntrySelfTest } from './agy-entry-selftest'
 import {
   agyHooksPath,
   agyHooksProblem,
@@ -145,6 +148,10 @@ export interface AgyGateOptions {
   /** Override when the persistent hosted shim is written outside its default directory. */
   hostedBaseDir?: string
   chooseRuntime?: () => Promise<NodeChoice>
+  /** The platform whose hook entries are written and checked (default `process.platform`; tests). */
+  platform?: NodeJS.Platform
+  /** Windows only: the entry self-test (`agy-entry-selftest.ts`); tests inject a runner. */
+  entrySelfTest?: AgyEntrySelfTest
   graceMs?: number
   /** The hooks files' stat poll (`watchAgyHooks`). */
   pollMs?: number
@@ -253,7 +260,8 @@ export class AgyGate implements AgySessionGate {
   private host: AgyGateHost | null = null
   private stopWatching: (() => void) | null = null
   private readonly tripwire: AgyTripwire
-  private readonly entry = agyHooksEntry()
+  private readonly platform: NodeJS.Platform
+  private readonly entry: Record<string, unknown>
   private readonly hooksFile: string
   private readonly workspaceHooksFile: string
   private readonly hookBaseDir: string
@@ -266,6 +274,8 @@ export class AgyGate implements AgySessionGate {
   private tripped = false
 
   constructor(private readonly opts: AgyGateOptions) {
+    this.platform = opts.platform ?? process.platform
+    this.entry = agyHooksEntry(this.platform)
     this.hooksFile = agyHooksPath(opts.geminiDir)
     this.workspaceHooksFile = path.join(opts.cwd, '.agents', 'hooks.json')
     this.hookBaseDir = opts.hookBaseDir ?? defaultAgyHookBaseDir()
@@ -300,7 +310,20 @@ export class AgyGate implements AgySessionGate {
     }
     if (this.disposed) throw new AgyGateError('The permission gate was stopped while starting')
     // Canonicalised once (`~/.gemini` may be a link), after the folder may have been created.
-    installAgyHooksEntry(this.hooksFile, this.entry)
+    installAgyHooksEntry(this.hooksFile, this.entry, this.platform)
+    if (this.platform === 'win32') {
+      const problem = await (this.opts.entrySelfTest ?? runAgyEntrySelfTest)({
+        command: agyHookCommand(this.platform),
+        script,
+        runtime: runtime.path
+      })
+      if (problem) {
+        throw new AgyGateError(
+          `Antigravity's approval hook does not run on this PC, so the session did not start: ${problem}`
+        )
+      }
+      if (this.disposed) throw new AgyGateError('The permission gate was stopped while starting')
+    }
     this.canonicalGeminiDir = realpathOrSelf(this.opts.geminiDir)
     const watched = [this.hooksFile, this.workspaceHooksFile]
     // The auxiliary history reader has a fixed deny-all policy and never resolves MCP names.
@@ -334,7 +357,7 @@ export class AgyGate implements AgySessionGate {
   }
 
   verify(): string | undefined {
-    const problem = agyHooksProblem(this.hooksFile, this.entry)
+    const problem = agyHooksProblem(this.hooksFile, this.entry, this.platform)
     if (problem) return problem
     const workspace = readAgyHooks(this.workspaceHooksFile)
     if (workspace.state === 'unparsable') return `${this.workspaceHooksFile} ${workspace.why}`

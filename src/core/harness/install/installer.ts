@@ -10,7 +10,7 @@
  *   Antigravity one must also be signed by Google (`macos-codesign.ts`). A
  *   version outside [floor, ceiling) is refused.
  * - A harness ClaudeUI cannot install on this host (`harnessInstallable`:
- *   Claude Code, Antigravity on Windows, a platform with no reviewed release)
+ *   Claude Code, a platform with no reviewed release)
  *   is refused before anything is resolved, staged or downloaded.
  * - An already valid install satisfies the request without a download.
  * - One install per (harness, version) at a time: concurrent requests share
@@ -174,7 +174,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
   ): Promise<{ version: string } | { reason: string }> {
     const label = LABELS[id]
     if (id === 'claude') return { reason: 'Claude Code has no ClaudeUI-managed copy' }
-    if (!installable(id)) return { reason: notInstallableReason(id, label) }
+    if (!installable(id)) return { reason: notInstallableReason(label) }
     const manifest = manifestOf(id)
     let version = requested
     if (requested === 'tested') version = manifest.tested

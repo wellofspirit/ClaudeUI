@@ -100,15 +100,16 @@ describe('harness manifests', () => {
     expect(ceiling).toBe('2.0.0')
   })
 
-  it('names a reviewed Antigravity tarball for macOS and Linux only (no Windows, no musl)', () => {
+  it('names a reviewed Antigravity archive for macOS, Linux and Windows (no musl)', () => {
     const platforms = harnessManifest('antigravity').platforms
     expect(Object.keys(platforms).sort()).toEqual(
-      ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'].sort()
+      ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64'].sort()
     )
     for (const [key, entry] of Object.entries(platforms)) {
       const [os, arch] = key.split('-')
+      const name = os === 'darwin' ? 'mac' : os === 'win32' ? 'windows' : 'linux'
       expect(entry).toStrictEqual({
-        asset: `agy_cli_${os === 'darwin' ? 'mac' : 'linux'}_${arch}.tar.gz`,
+        asset: `agy_cli_${name}_${arch}.${os === 'win32' ? 'zip' : 'tar.gz'}`,
         archiveSha256: expect.stringMatching(/^[0-9a-f]{64}$/)
       })
       expect(entry.asset).toMatch(ANTIGRAVITY_ASSET)
@@ -117,9 +118,13 @@ describe('harness manifests', () => {
     // The reviewed digests are distinct: one asset's digest copied to another is a slip.
     const digests = Object.values(platforms).map((entry) => entry.archiveSha256)
     expect(new Set(digests).size).toBe(digests.length)
-    expect(antigravityPlatformKey('win32', 'x64')).toBeNull()
-    expect(antigravityPlatformKey('win32', 'arm64')).toBeNull()
+    expect(antigravityPlatformKey('win32', 'ia32')).toBeNull()
     expect(antigravityPlatformKey('linux', 'ia32')).toBeNull()
+    expect(antigravityPlatformKey('freebsd', 'x64')).toBeNull()
+    // The musl builds and mismatched archive kinds are not Antigravity assets.
+    expect('agy_cli_linux_x64_musl.tar.gz').not.toMatch(ANTIGRAVITY_ASSET)
+    expect('agy_cli_windows_x64.tar.gz').not.toMatch(ANTIGRAVITY_ASSET)
+    expect('agy_cli_mac_x64.zip').not.toMatch(ANTIGRAVITY_ASSET)
   })
 })
 

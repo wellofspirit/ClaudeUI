@@ -140,14 +140,18 @@ describe('classification', () => {
 })
 
 describe('Antigravity', () => {
-  // Detection runs it only off Windows (below), so these use the host's own rules there.
-  it.skipIf(WIN).each([
+  it.each([
     [AGY_TESTED, 'tested'],
     ['1.9.3', 'untested'],
     ['1.4.0', 'too-old'],
     ['2.0.0', 'incompatible']
-  ])('labels the agy at ~/.local/bin %s as %s, probed isolated', async (version, verdict) => {
-    const bin = writeNative(path.join(home, '.local', 'bin', 'agy'))
+  ])('labels the native-installer agy %s as %s, probed isolated', async (version, verdict) => {
+    // The official installer's location on this host.
+    const bin = writeNative(
+      WIN
+        ? path.join(home, 'AppData', 'Local', 'agy', 'bin', 'agy.exe')
+        : path.join(home, '.local', 'bin', 'agy')
+    )
     const deps = depsFor({ [bin]: `${version}\n` })
     const [install] = mine(await detectHarness('antigravity', deps))
     expect(install).toMatchObject({
@@ -163,20 +167,6 @@ describe('Antigravity', () => {
     expect(args).toEqual(['--version'])
     expect(options.env).toMatchObject({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
     expect(options.env?.HOME?.startsWith(tmp)).toBe(true)
-  })
-
-  it('is neither looked for nor run on Windows, where ClaudeUI does not run it', async () => {
-    const dir = path.join(tmp, 'bin')
-    writeNative(path.join(dir, 'agy.exe'))
-    writeNative(path.join(home, '.local', 'bin', 'agy'))
-    const deps = depsFor({}, { platform: 'win32', pathEntries: [dir] })
-    const detection = await detectHarness('antigravity', deps)
-    expect(detection).toEqual({
-      id: 'antigravity',
-      detectedAt: '2026-09-30T00:00:00.000Z',
-      installs: []
-    })
-    expect(deps.probeRun).not.toHaveBeenCalled()
   })
 })
 
@@ -351,13 +341,7 @@ describe('detectHarnesses', () => {
     expect(detections.map((d) => d.id)).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
     expect(mine(detections[0])[0]).toMatchObject({ realPath: claude, verdict: 'tested' })
     expect(mine(detections[1])[0]).toMatchObject({ realPath: opencode, verdict: 'tested' })
-    if (WIN) {
-      // Not run on Windows (`host-support.ts`).
-      expect(detections[3].installs).toEqual([])
-      expect(probeRun.mock.calls.map(([command]) => command)).not.toContain(agy)
-    } else {
-      expect(mine(detections[3])[0]).toMatchObject({ realPath: agy, verdict: 'tested' })
-    }
+    expect(mine(detections[3])[0]).toMatchObject({ realPath: agy, verdict: 'tested' })
     expect(peak).toBe(1)
   })
 })

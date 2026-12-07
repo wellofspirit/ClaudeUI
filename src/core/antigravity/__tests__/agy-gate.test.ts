@@ -39,10 +39,21 @@ vi.mock('../agy-hooks-file', async (importOriginal) => {
 })
 
 import { acpToolCallId, AgyTripwire } from '../agy-tripwire'
-import { AgyGate, AgyGateError, resolveAgyGeminiDir, type AgyGateLive } from '../agy-gate'
-import { AGY_HOOK_ENV, AGY_HOOK_KEY, agyHooksEntry } from '../agy-hook-source'
+import {
+  AgyGate,
+  AgyGateError,
+  resolveAgyGeminiDir,
+  type AgyGateLive,
+  type AgyGateOptions
+} from '../agy-gate'
+import {
+  AGY_HOOK_COMMAND_WIN32,
+  AGY_HOOK_ENV,
+  AGY_HOOK_KEY,
+  agyHooksEntry
+} from '../agy-hook-source'
 import { agyMcpConfigPath } from '../agy-mcp-config'
-import { AGY_REC_COMMAND, AGY_REC_KEY } from '../agy-record-source'
+import { AGY_REC_COMMAND, AGY_REC_KEY, agyRecordEntry } from '../agy-record-source'
 import { agyHooksPath } from '../agy-hooks-file'
 import { rules } from './agy-gate-fixture'
 
@@ -327,7 +338,8 @@ describe('AgyGate', () => {
     live: Partial<AgyGateLive> = {},
     onTrip = vi.fn(),
     geminiDir = gem,
-    mergedRules = rules({ deny: ['Bash(rm:*)'] })
+    mergedRules = rules({ deny: ['Bash(rm:*)'] }),
+    extra: Partial<AgyGateOptions> = {}
   ) {
     const sessionAllows = new Set<string>()
     const onConversationSeen = vi.fn(),
@@ -355,7 +367,10 @@ describe('AgyGate', () => {
       chooseRuntime: async () => ({ kind: 'node', path: process.execPath, version: '24.0.0' }),
       rules: () => mergedRules,
       sessionAllows,
-      pollMs: 50
+      pollMs: 50,
+      // The real entry self-test (Windows) has its own specs; the rest never spawn `cmd`.
+      entrySelfTest: async () => undefined,
+      ...extra
     })
     gates.push(gate)
     return { gate, state, onTrip, sessionAllows, onConversationSeen, onRecord }
@@ -409,6 +424,62 @@ describe('AgyGate', () => {
       reason: 'Denied by permission rule: Bash(rm:*)'
     })
     expect((await post(url, 'wrong', payload('ls'))).status).toBe(401)
+  })
+
+  describe('the Windows entry self-test (R3)', () => {
+    it('runs on win32 after the entry is written, before ready: the win32 entry, the script, the runtime', async () => {
+      const selfTest = vi.fn(async () => undefined)
+      const dir = path.join(base, 'gem-win-ok')
+      const { gate } = make({}, vi.fn(), dir, undefined, {
+        platform: 'win32',
+        entrySelfTest: selfTest
+      })
+      const launch = await gate.start()
+      expect(selfTest).toHaveBeenCalledExactlyOnceWith({
+        command: AGY_HOOK_COMMAND_WIN32,
+        script: launch.env[AGY_HOOK_ENV.hook],
+        runtime: process.execPath
+      })
+      expect(gate.active).toBe(true)
+      const written = JSON.parse(readFileSync(agyHooksPath(dir), 'utf8'))
+      expect(written[AGY_HOOK_KEY]).toEqual(agyHooksEntry('win32'))
+      expect(written[AGY_REC_KEY]).toEqual(agyRecordEntry('win32'))
+      expect(gate.verify()).toBeUndefined()
+    })
+
+    it('refuses the session when the entry does not answer as it should, naming what was seen', async () => {
+      const dir = path.join(base, 'gem-win-bad')
+      const { gate } = make({}, vi.fn(), dir, undefined, {
+        platform: 'win32',
+        entrySelfTest: async () => 'with the switch off: it printed "Banner" and exited with 0'
+      })
+      const failure = gate.start()
+      await expect(failure).rejects.toThrow(AgyGateError)
+      await expect(failure).rejects.toThrow(/does not run on this PC.*printed "Banner"/)
+      expect(gate.active).toBe(false)
+    })
+
+    it('does not run on POSIX, whatever the host', async () => {
+      const selfTest = vi.fn(async () => 'would refuse')
+      const { gate } = make({}, vi.fn(), path.join(base, 'gem-posix'), undefined, {
+        platform: 'linux',
+        entrySelfTest: selfTest
+      })
+      await gate.start()
+      expect(selfTest).not.toHaveBeenCalled()
+      expect(gate.active).toBe(true)
+    })
+
+    it('is not asked when no runtime was found', async () => {
+      const selfTest = vi.fn(async () => undefined)
+      const { gate } = make({}, vi.fn(), path.join(base, 'gem-win-none'), undefined, {
+        platform: 'win32',
+        entrySelfTest: selfTest,
+        chooseRuntime: async () => ({ kind: 'none', reason: 'no node' })
+      })
+      await expect(gate.start()).rejects.toThrow(AgyGateError)
+      expect(selfTest).not.toHaveBeenCalled()
+    })
   })
 
   it('refuses reads and writes of the persistent shim, whatever the mode or rule', () => {

@@ -19,6 +19,14 @@
     "linux-arm64": {
       "asset": "agy_cli_linux_arm64.tar.gz",
       "archiveSha256": "b0b2245872d8d1663d62567ecb8c58138c92597aca8ebaabcdfa30b03bfb9115"
+    },
+    "win32-x64": {
+      "asset": "agy_cli_windows_x64.zip",
+      "archiveSha256": "de7196fff446bd7cc853f14b31f7cb6976fd67efec94a8fc9ee16d92f7581093"
+    },
+    "win32-arm64": {
+      "asset": "agy_cli_windows_arm64.zip",
+      "archiveSha256": "70267399fe65711c07d066fb6bd350ec9703d5b4226c06566bf08be32f8db4b0"
     }
   }
 }

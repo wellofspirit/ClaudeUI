@@ -96,6 +96,7 @@ import {
   __setAgyAuxHostForTests,
   AGY_SIGN_IN_TO_LIST,
   AGY_SIGN_IN_TO_READ,
+  agyRowCwd,
   agySessionListProblem,
   findListedAgySession,
   forgetAgySession,
@@ -310,6 +311,21 @@ describe('toAgySessionInfos', () => {
       null as never
     ])
     expect(ids(infos)).toEqual(['11111111-1111-4111-8111-111111111111'])
+  })
+
+  // agy 1.5.25 on Windows lists a cwd as a URI path (the integration run: "/C:/Users/…/ws").
+  it('on Windows a URI-path cwd becomes the drive path; anything else is left as agy wrote it', () => {
+    expect(agyRowCwd('/C:/Users/me/ws', 'win32')).toBe('C:\\Users\\me\\ws')
+    expect(agyRowCwd('/c:\\Users\\me\\ws', 'win32')).toBe('c:\\Users\\me\\ws')
+    expect(agyRowCwd('C:\\Users\\me\\ws', 'win32')).toBe('C:\\Users\\me\\ws')
+    expect(agyRowCwd('\\\\server\\share\\ws', 'win32')).toBe('\\\\server\\share\\ws')
+    expect(agyRowCwd('/C:', 'win32')).toBe('/C:')
+    expect(agyRowCwd('/C:/Users/me/ws', 'linux')).toBe('/C:/Users/me/ws')
+    const [info] = toAgySessionInfos(
+      [{ sessionId: ID_A, cwd: '/C:/Users/me/ws', title: 't', updatedAt: 'x' }],
+      'win32'
+    )
+    expect(info).toMatchObject({ cwd: 'C:\\Users\\me\\ws', projectKey: 'C--Users-me-ws' })
   })
 
   it('omits dispatch targets by ledger id, independent of their titles', () => {

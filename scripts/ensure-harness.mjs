@@ -25,9 +25,8 @@
  *   --quiet                 only the result line
  *
  * A harness ClaudeUI cannot install on this host (`harnessInstallable`: a
- * platform the manifest has no release for, or one ClaudeUI does not run it on
- * at all, `harnessHostRefusal`: Antigravity on Windows, whose line says so) is
- * skipped with one line and exit 0, so `postinstall` succeeds there.
+ * platform the manifest has no release for) is skipped with one line and
+ * exit 0, so `postinstall` succeeds there.
  *
  * Bumping a harness: set `tested` (and `floor`) in
  * `src/shared/harness-manifests/<id>.json` with the new release's reviewed
@@ -41,7 +40,6 @@
  * and run `bun run ensure-<id>`.
  */
 import * as fs from 'node:fs'
-import { harnessHostRefusal } from '../src/core/harness/host-support.ts'
 import { harnessManifest } from '../src/core/harness/manifests.ts'
 import { harnessInstallable } from '../src/core/harness/installable.ts'
 import { installDir } from '../src/core/harness/store.ts'
@@ -64,7 +62,6 @@ export function parseEnsureArgs(argv) {
 
 const defaultDeps = {
   tested: (id) => harnessManifest(id).tested,
-  hostRefusal: (id) => harnessHostRefusal(id),
   hostSupported: (id) => harnessInstallable(id),
   isValid: isValidInstall,
   exists: (id, version) => fs.existsSync(installDir(id, version)),
@@ -95,11 +92,6 @@ export async function ensureHarness(id, argv, overrides = {}) {
   if (!label) {
     deps.err(`${tag} ${id} has no ClaudeUI-managed copy`)
     return 2
-  }
-  const refusal = deps.hostRefusal(id)
-  if (refusal) {
-    deps.out(`${tag} skipped: ${refusal}`)
-    return 0
   }
   if (!deps.hostSupported(id)) {
     deps.out(

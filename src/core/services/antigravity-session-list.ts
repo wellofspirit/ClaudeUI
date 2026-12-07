@@ -130,12 +130,15 @@ type AuxHost = Pick<AgyAuxHost, 'run' | 'isWarm'>
  * a well-formed conversation id and an absolute cwd that is not ClaudeUI's own neutral folder
  * (the auxiliary process's probes run there).
  */
-export function toAgySessionInfos(rows: readonly AcpSessionInfo[]): SessionInfo[] {
+export function toAgySessionInfos(
+  rows: readonly AcpSessionInfo[],
+  platform: NodeJS.Platform = process.platform
+): SessionInfo[] {
   const result: SessionInfo[] = []
   for (const row of rows) {
     if (!row || !isAgyConversationId(row.sessionId)) continue
-    const cwd = typeof row.cwd === 'string' ? row.cwd : ''
-    if (!cwd || !path.isAbsolute(cwd)) continue
+    const cwd = typeof row.cwd === 'string' ? agyRowCwd(row.cwd, platform) : ''
+    if (!cwd || !(platform === 'win32' ? path.win32 : path).isAbsolute(cwd)) continue
     if (isNeutralCwd(cwd) || isDispatchTargetSession(row.sessionId)) continue
     const updated = typeof row.updatedAt === 'string' ? Date.parse(row.updatedAt) : NaN
     const timestamp = Number.isFinite(updated) ? updated : 0
@@ -152,6 +155,16 @@ export function toAgySessionInfos(rows: readonly AcpSessionInfo[]): SessionInfo[
   }
   result.sort((a, b) => b.lastActivityAt - a.lastActivityAt)
   return result
+}
+
+/**
+ * agy on Windows answers a row's cwd as a URI path, `/C:/Users/me/ws`; the folder is
+ * `C:\Users\me\ws`. Anything else is left as agy wrote it.
+ */
+export function agyRowCwd(cwd: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32') return cwd
+  const m = /^[\\/]([A-Za-z]:[\\/].*)$/.exec(cwd)
+  return m ? path.win32.normalize(m[1]) : cwd
 }
 
 function isNeutralCwd(cwd: string): boolean {

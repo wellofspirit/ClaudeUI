@@ -22,6 +22,7 @@ const logger = vi.hoisted(() => ({
 }))
 vi.mock('../../services/logger', () => ({ logger }))
 
+import { AGY_NO_CWD_IN_PATH_ENV } from '../agy-hook-source'
 import {
   AGY_SIGN_IN_CODE_MAX,
   AGY_SIGN_IN_ENDED,
@@ -235,6 +236,7 @@ describe('pure helpers', () => {
     expect(spec.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
     expect(spec.env.NO_COLOR).toBe('1')
     expect(Object.keys(spec.env).some((k) => k.startsWith('ANTIGRAVITY_'))).toBe(false)
+    expect(spec.env[AGY_NO_CWD_IN_PATH_ENV]).toBe(process.platform === 'win32' ? '1' : undefined)
   })
 })
 

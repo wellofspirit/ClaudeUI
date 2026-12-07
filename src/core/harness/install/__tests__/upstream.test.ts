@@ -195,9 +195,9 @@ describe('Antigravity', () => {
     expect(agent).toBe('ClaudeUI')
   })
 
-  it('asks nothing, and warns of nothing, where ClaudeUI cannot install it (Windows)', async () => {
+  it('asks nothing, and warns of nothing, where ClaudeUI cannot install it (FreeBSD)', async () => {
     const warn = vi.spyOn(logger, 'warn')
-    const { u, f } = agyUpstream({ [AGY_RELEASES]: { body: '[]' } }, 'win32')
+    const { u, f } = agyUpstream({ [AGY_RELEASES]: { body: '[]' } }, 'freebsd')
     expect(await u.latestVersion('antigravity')).toBeNull()
     expect(await u.availableVersions('antigravity')).toEqual([])
     expect(f.calls).toEqual([])

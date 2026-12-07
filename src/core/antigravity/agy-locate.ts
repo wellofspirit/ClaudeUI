@@ -5,12 +5,12 @@
  * store or a System install; Antigravity is not bundled, ADR-082 §8).
  *
  * ClaudeUI's copy is the release's single executable,
- * `~/.claude/ui/harnesses/antigravity/<version>/antigravity`, put there by the
+ * `~/.claude/ui/harnesses/antigravity/<version>/antigravity[.exe]`, put there by the
  * installer (`../harness/install/`, or `bun run ensure-antigravity` in
  * development); its launch carries `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so agy's
  * self-updater never replaces the verified copy. A System install (`agy` on
- * PATH or `~/.local/bin/agy`) runs as detection found it, under its own update
- * policy. On Windows nothing resolves (`../harness/host-support.ts`).
+ * PATH, `~/.local/bin/agy` or `%LOCALAPPDATA%\agy\bin\agy.exe`) runs as detection
+ * found it, under its own update policy.
  *
  * Every spawn composes its argv from the launch with `withLaunch`
  * (`../harness/launch.ts`), so the launch's environment reaches the process.

@@ -9,7 +9,8 @@
  *
  *   1. PATH hits for the harness's command (and its aliases), in PATH order.
  *   2. The harness's own install locations: native installers (Antigravity's
- *      `~/.local/bin/agy`, which a GUI-launched app's PATH often lacks),
+ *      `~/.local/bin/agy`, which a GUI-launched app's PATH often lacks, and
+ *      `%LOCALAPPDATA%\agy\bin\agy.exe`),
  *      Homebrew, WinGet, scoop, pi.dev's managed install.
  *   3. The harness's npm package in every npm-family global root (npm, nvm,
  *      nvm-windows, pnpm, bun, Homebrew's node).
@@ -318,9 +319,11 @@ export function harnessDirCandidates(id: HarnessId, deps: CandidateDeps): Candid
       break
     }
     case 'antigravity':
-      // The official installer (`antigravity.google/cli/install.sh`) puts the
-      // binary at `~/.local/bin/agy`. Windows is not searched (`detect.ts`).
-      if (!win) files.push(path.join(homedir, '.local', 'bin', 'agy'))
+      // The official installers put the binary at `~/.local/bin/agy`
+      // (`antigravity.google/cli/install.sh`) and `%LOCALAPPDATA%\agy\bin\agy.exe`
+      // (Windows).
+      if (win) files.push(path.join(localAppData(deps), 'agy', 'bin', 'agy.exe'))
+      else files.push(path.join(homedir, '.local', 'bin', 'agy'))
       break
   }
 

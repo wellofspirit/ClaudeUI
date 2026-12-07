@@ -16,7 +16,8 @@
  *             (`publisher`). The whole archive is kept (pi resolves its
  *             assets relative to itself).
  *   Antigravity  GitHub release `google-antigravity/antigravity-cli`
- *             `<version>` (no `v`): the host's `agy_cli_<os>_<arch>.tar.gz`.
+ *             `<version>` (no `v`): the host's `agy_cli_<os>_<arch>.tar.gz`
+ *             (macOS, Linux) or `.zip` (Windows).
  *             There is no SHA256SUMS: the publisher's hash is the asset's
  *             `digest` in the release's API record (`api.github.com`).
  *             Tested: the reviewed `archiveSha256` only (no API request).
@@ -24,8 +25,8 @@
  *             extracted executable must also carry a valid Developer ID
  *             signature from Google's team (`ANTIGRAVITY_TEAM_ID`,
  *             `macos-codesign.ts`) before it runs. The archive holds one
- *             file, the executable `antigravity`, kept flat. No Windows
- *             release is used (`host-support.ts`).
+ *             file, the executable `antigravity[.exe]`, kept flat. There is
+ *             no Authenticode check on Windows: the digest is the proof.
  *
  * Every check fails closed with the reason; there is no override.
  */
@@ -322,13 +323,22 @@ async function acquirePi(ctx: AcquireContext): Promise<Acquired> {
 export const ANTIGRAVITY_REPO = 'google-antigravity/antigravity-cli'
 
 /**
- * An Antigravity release asset ClaudeUI may install: macOS or glibc Linux, arm64
- * or x64, as a tarball. The `_musl` builds and the Windows zips are not used.
+ * An Antigravity release asset ClaudeUI may install: macOS or glibc Linux as a
+ * tarball, Windows as a zip, arm64 or x64. The `_musl` builds are not used.
  */
-export const ANTIGRAVITY_ASSET = /^agy_cli_(mac|linux)_(arm64|x64)\.tar\.gz$/
+export const ANTIGRAVITY_ASSET =
+  /^agy_cli_(?:(?:mac|linux)_(?:arm64|x64)\.tar\.gz|windows_(?:arm64|x64)\.zip)$/
 
 /** The executable in an Antigravity release archive (the official installer names its copy `agy`). */
-export const ANTIGRAVITY_EXECUTABLE = 'antigravity'
+export function antigravityExecutable(platform: string): string {
+  return platform === 'win32' ? 'antigravity.exe' : 'antigravity'
+}
+
+/** The release asset built for this host: `agy_cli_<os>_<arch>.<ext>`. */
+function antigravityHostAsset(platform: string, arch: string): string {
+  const os = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'windows' : 'linux'
+  return `agy_cli_${os}_${arch}.${platform === 'win32' ? 'zip' : 'tar.gz'}`
+}
 
 /** Google LLC's Apple Developer Team ID, which signs every macOS `agy` release. */
 export const ANTIGRAVITY_TEAM_ID = 'EQHXZ8M8AV'
@@ -337,11 +347,14 @@ export const ANTIGRAVITY_TEAM_ID = 'EQHXZ8M8AV'
 const RELEASE_RECORD_MAX_BYTES = 256 * 1024
 
 /**
- * The manifest platform whose release runs on this host: macOS and Linux on
- * arm64 or x64; null elsewhere (Windows: `host-support.ts`).
+ * The manifest platform whose release runs on this host: macOS, Linux and
+ * Windows on arm64 or x64; null elsewhere.
  */
 export function antigravityPlatformKey(platform: string, arch: string): string | null {
-  if ((platform === 'darwin' || platform === 'linux') && (arch === 'arm64' || arch === 'x64')) {
+  if (
+    (platform === 'darwin' || platform === 'linux' || platform === 'win32') &&
+    (arch === 'arm64' || arch === 'x64')
+  ) {
     return `${platform}-${arch}`
   }
   return null
@@ -366,10 +379,13 @@ async function acquireAntigravity(ctx: AcquireContext): Promise<Acquired> {
   const key = antigravityPlatformKey(ctx.platform, ctx.arch)
   const entry = key ? platformEntry(ctx.manifest, key) : null
   const asset = entry?.asset
-  const m = typeof asset === 'string' ? ANTIGRAVITY_ASSET.exec(asset) : null
   // The asset must be this host's build, not merely a well-formed name.
-  const os = ctx.platform === 'darwin' ? 'mac' : 'linux'
-  if (!entry || !m || m[1] !== os || m[2] !== ctx.arch) {
+  if (
+    !entry ||
+    typeof asset !== 'string' ||
+    !ANTIGRAVITY_ASSET.test(asset) ||
+    asset !== antigravityHostAsset(ctx.platform, ctx.arch)
+  ) {
     throw new VerifyError(`Antigravity has no release asset for ${ctx.platform}-${ctx.arch}`)
   }
   const name = asset as string
@@ -433,10 +449,11 @@ async function installAgyArchive(
   name: string,
   file: string
 ): Promise<Acquired> {
-  const files = await extract(ctx, file, 'tar.gz')
-  const bin = files.find((f) => f.entryPath === ANTIGRAVITY_EXECUTABLE && f.dest !== null)
+  const files = await extract(ctx, file, name.endsWith('.zip') ? 'zip' : 'tar.gz')
+  const exe = antigravityExecutable(ctx.platform)
+  const bin = files.find((f) => f.entryPath === exe && f.dest !== null)
   if (!bin || bin.dest === null || !fs.statSync(bin.dest).isFile()) {
-    throw new VerifyError(`${name} has no ${ANTIGRAVITY_EXECUTABLE}`)
+    throw new VerifyError(`${name} has no ${exe}`)
   }
   if (!ctx.tested) {
     // Nobody reviewed this version's digest, and GitHub's proves integrity
@@ -453,7 +470,7 @@ async function installAgyArchive(
       )
     }
   }
-  fs.chmodSync(bin.dest, 0o755)
+  if (ctx.platform !== 'win32') fs.chmodSync(bin.dest, 0o755)
   return { executable: bin.dest, verified: ctx.tested ? 'reviewed' : 'publisher' }
 }
 

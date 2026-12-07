@@ -14,7 +14,7 @@
  * overlaps two runs (m10). stdout and stderr are kept apart, each up to 1 MB, ANSI stripped (M2).
  *
  * `clean` takes no `--gemini-dir` (P-D1). Under ClaudeUI's data-folder override it runs with
- * `HOME=<private dir>` whose `.gemini` is a link to that folder (P-D1c, caps 135/136; M3): made
+ * `HOME=<private dir>` (and `USERPROFILE`, which is what agy reads on Windows) whose `.gemini` is a link to that folder (P-D1c, caps 135/136; M3): made
  * per call with `mkdtemp` under `~/.claude/ui/agy-clean-home` (0700), checked to resolve to the
  * folder before agy starts, and taken apart afterwards by unlinking the link FIRST (never
  * traversing it) and only then removing the rest link-safely; a crash's leftovers are swept at boot
@@ -230,23 +230,44 @@ export function agyCleanSpawnSpec(
   id: string,
   mode: AgyCleanMode,
   target: AgyCleanTarget,
-  base: NodeJS.ProcessEnv = process.env
+  base: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
 ): { command: string; args: string[]; env: NodeJS.ProcessEnv } {
+  const win32 = platform === 'win32'
   const own: NodeJS.ProcessEnv = {
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     NO_COLOR: '1',
-    ...(target.home !== undefined ? { HOME: target.home } : {})
+    // agy on Windows finds its home through USERPROFILE (Go's os.UserHomeDir), not HOME.
+    ...(target.home !== undefined
+      ? win32
+        ? { HOME: target.home, USERPROFILE: target.home }
+        : { HOME: target.home }
+      : {})
   }
-  const composed = withLaunch(launch, agyCleanArgs(id, mode), withoutAgyEnv({ ...base, ...own }))
-  const env = withoutAgyEnv({ ...(composed.env ?? base), ...own })
+  const composed = withLaunch(
+    launch,
+    agyCleanArgs(id, mode),
+    withoutAgyEnv({ ...base, ...own }, platform)
+  )
+  const env = withoutAgyEnv({ ...(composed.env ?? base), ...own }, platform)
   if (target.home !== undefined) {
     // Under the private HOME agy must find its data nowhere else (review: XDG on Linux).
     for (const key of XDG_DATA_KEYS) delete env[key]
+    if (win32) {
+      // Windows names are case-insensitive: a differently cased copy would shadow ours.
+      for (const key of Object.keys(env)) {
+        if (!(key in own) && /^(home|userprofile)$/i.test(key)) delete env[key]
+      }
+    }
   } else {
-    const home = env.HOME
-    if (!home || path.join(home, '.gemini') !== target.geminiDir) {
+    const homeKey = win32 ? /^userprofile$/i : /^HOME$/
+    const home = env[Object.keys(env).find((k) => homeKey.test(k)) ?? '']
+    const wanted = home ? path.join(home, '.gemini') : undefined
+    const same = (a: string, b: string): boolean =>
+      win32 ? a.toLowerCase() === b.toLowerCase() : a === b
+    if (!wanted || !same(wanted, target.geminiDir)) {
       throw new AgyCleanRefusal(
-        `agy would read ${home ? path.join(home, '.gemini') : 'no home folder'}, not ${target.geminiDir}`
+        `agy would read ${wanted ?? 'no home folder'}, not ${target.geminiDir}`
       )
     }
   }
@@ -271,7 +292,7 @@ export async function runAgyClean(
 ): Promise<BoundedRun> {
   let spec: ReturnType<typeof agyCleanSpawnSpec>
   try {
-    spec = agyCleanSpawnSpec(launch, id, mode, target, deps.baseEnv)
+    spec = agyCleanSpawnSpec(launch, id, mode, target, deps.baseEnv, deps.platform)
   } catch (err) {
     return {
       code: null,
@@ -652,7 +673,13 @@ export async function openAgyCleanHome(
   const link = path.join(home, HOME_LINK)
   const handle: AgyCleanHome = { home, dispose: () => disposeCleanHome(home) }
   try {
-    await fs.promises.symlink(geminiDir, link, 'dir')
+    try {
+      await fs.promises.symlink(geminiDir, link, 'dir')
+    } catch (err) {
+      // Windows: a directory symlink needs Developer Mode or admin; a junction needs neither.
+      if (process.platform !== 'win32' || errorCode(err) !== 'EPERM') throw err
+      await fs.promises.symlink(geminiDir, link, 'junction')
+    }
     const [resolved, wanted] = await Promise.all([
       fs.promises.realpath(link),
       fs.promises.realpath(geminiDir)

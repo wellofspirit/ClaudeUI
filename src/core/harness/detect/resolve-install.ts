@@ -109,7 +109,13 @@ const KIND_PATTERNS: [HarnessInstallKind, string[]][] = [
   ['winget', ['/microsoft/winget/']],
   [
     'native-installer',
-    ['/.local/share/claude/', '/.local/bin/claude', '/.opencode/bin/', '/.local/bin/agy']
+    [
+      '/.local/share/claude/',
+      '/.local/bin/claude',
+      '/.opencode/bin/',
+      '/.local/bin/agy',
+      '/agy/bin/agy'
+    ]
   ]
 ]
 

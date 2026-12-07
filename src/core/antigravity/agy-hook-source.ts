@@ -2,7 +2,8 @@
  * The Antigravity approval hook (ADR-126): the `claudeui-v<N>` entry ClaudeUI keeps in agy's global
  * `hooks.json`, and the Node script that entry runs.
  *
- * The entry carries no ClaudeUI path. agy runs a hook's `command` with `sh -c`; ours runs the
+ * The entry carries no ClaudeUI path. agy runs a hook's `command` with `sh -c` (on Windows with
+ * `cmd /s /c`: {@link AGY_HOOK_COMMAND_WIN32}, same contract, no marker); ours runs the
  * script named by this entry's versioned switch with the runtime named by `CLAUDEUI_AGY_NODE`, both set only
  * on the `agy acp` ClaudeUI spawns. Without them (the user's own `agy`) it answers `allow`, which
  * agy treats as no hook at all (probed). `ELECTRON_RUN_AS_NODE` is set on the hook's own exec only
@@ -18,7 +19,7 @@
  */
 
 /** Bump with every change to {@link AGY_HOOK_SOURCE}. */
-export const AGY_HOOK_VERSION = '4'
+export const AGY_HOOK_VERSION = '5'
 
 /** Omitted only at toolCall.args's top level. Shared with the consent hash for ACP and MCP. */
 export const AGY_STRIPPED_ARGS = [
@@ -59,7 +60,11 @@ export const AGY_HOOK_ENV = {
 } as const
 
 export const AGY_GATE_UNAVAILABLE = 'ClaudeUI permission gate unavailable:'
-const NO_ANSWER_DENY = `{"decision":"deny","reason":"${AGY_GATE_UNAVAILABLE} the hook gave no complete answer"}`
+/**
+ * The deny the entry prints when the script gave no answer. On Windows it sits unquoted in a
+ * `cmd` block, so its text must hold none of `( ) & | < > ^ % ! "` (a test asserts it).
+ */
+export const AGY_NO_ANSWER_DENY = `{"decision":"deny","reason":"${AGY_GATE_UNAVAILABLE} the hook gave no complete answer"}`
 export const AGY_HOOK_END = 'claudeui-agy-end'
 export const AGY_HOOK_DECISIONS = ['allow', 'auto_approve', 'force_ask', 'deny'] as const
 const BARE = AGY_HOOK_DECISIONS.map((d) => `'{"decision":"${d}"}'`).join('|')
@@ -73,16 +78,47 @@ export const AGY_HOOK_COMMAND =
   `end='\n${AGY_HOOK_END}'; json=; ` +
   `case $out in *"$end") json=\${out%"$end"} ;; esac; ` +
   `case $json in *'\n'*) json= ;; ${BARE}) ;; ${WITH_REASON}) ;; *) json= ;; esac; ` +
-  `if [ -n "$json" ]; then printf '%s' "$json"; else printf '%s' '${NO_ANSWER_DENY}'; fi; ` +
+  `if [ -n "$json" ]; then printf '%s' "$json"; else printf '%s' '${AGY_NO_ANSWER_DENY}'; fi; ` +
   `else cat >/dev/null; printf '%s' '{"decision":"allow"}'; fi`
 
-/** The value of {@link AGY_HOOK_KEY}: every tool, every call. */
-export function agyHooksEntry(): Record<string, unknown> {
+/**
+ * Windows only: agy (Go) will not run a bare command that resolves to a file in its own working
+ * directory, and a hook that fails to start fails open (a `cmd.bat` in the workspace defeated the
+ * approval hook, probed). With this set, `cmd` does not search the working directory either, so
+ * the hook's `cmd /s /c` runs System32's. Every agy ClaudeUI spawns gets it (`agy-data-dirs.ts`).
+ */
+export const AGY_NO_CWD_IN_PATH_ENV = 'NoDefaultCurrentDirectoryInExePath'
+
+/**
+ * The `cmd /s /c` command of the entry on Windows (agy runs a hook as `cmd /s /c "<command>"`,
+ * probed, so the command runs exactly as written). The decision is the script's alone: a nonzero
+ * exit of the runtime (a crash, a missing script or runtime, an unset variable) prints the deny
+ * instead, and `exit /b 0` ends every branch, because a failing hook fails open (a hook error is
+ * no decision). The switch-off branch runs only `cmd` built-ins: nothing there can be hijacked
+ * by a file in agy's working directory. There is no stdin drain (a hook that never reads its
+ * payload works with one above the pipe buffers, probed). The deny's text holds no `cmd`
+ * metacharacter ({@link AGY_NO_ANSWER_DENY}).
+ */
+export const AGY_HOOK_COMMAND_WIN32 =
+  `(if defined ${AGY_HOOK_ENV.hook} (` +
+  `set "ELECTRON_RUN_AS_NODE=1" & set "NODE_OPTIONS=" & ` +
+  `"%${AGY_HOOK_ENV.node}%" "%${AGY_HOOK_ENV.hook}%" || echo ${AGY_NO_ANSWER_DENY}` +
+  `) else (echo {"decision":"allow"})) & exit /b 0`
+
+/** The command of the entry for `platform`. */
+export function agyHookCommand(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? AGY_HOOK_COMMAND_WIN32 : AGY_HOOK_COMMAND
+}
+
+/** The value of {@link AGY_HOOK_KEY} for `platform`: every tool, every call. */
+export function agyHooksEntry(
+  platform: NodeJS.Platform = process.platform
+): Record<string, unknown> {
   return {
     PreToolUse: [
       {
         matcher: '*',
-        hooks: [{ type: 'command', command: AGY_HOOK_COMMAND, timeout: AGY_HOOK_TIMEOUT_S }]
+        hooks: [{ type: 'command', command: agyHookCommand(platform), timeout: AGY_HOOK_TIMEOUT_S }]
       }
     ]
   }
@@ -113,7 +149,10 @@ function print(answer) {
   if (done) return
   done = true
   clearTimeout(timer)
-  process.stdout.write(JSON.stringify(answer) + '\\n${AGY_HOOK_END}', () => process.exit(0))
+  // POSIX: the sh wrapper strips and checks the end marker. Windows: cmd cannot check one and agy
+  // rejects text after the JSON (a hook that fails open), so the answer is the bare JSON.
+  const json = JSON.stringify(answer)
+  process.stdout.write(process.platform === 'win32' ? json : json + '\\n${AGY_HOOK_END}', () => process.exit(0))
 }
 function deny(why) {
   print({ decision: 'deny', reason: '${AGY_GATE_UNAVAILABLE} ' + why })

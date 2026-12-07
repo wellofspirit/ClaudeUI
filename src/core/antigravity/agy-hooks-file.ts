@@ -198,7 +198,11 @@ function timeoutLiteralProblem(text: string): string | undefined {
  * when it does: it must parse, every hook in it must have a shape agy loads, and this build's key
  * must hold exactly its entry.
  */
-export function agyHooksProblem(file: string, entry: Record<string, unknown>): string | undefined {
+export function agyHooksProblem(
+  file: string,
+  entry: Record<string, unknown>,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
   const read = readAgyHooks(file)
   if (read.state === 'absent') return `${file} is missing`
   if (read.state === 'unparsable') return `${file} ${read.why}`
@@ -207,7 +211,7 @@ export function agyHooksProblem(file: string, entry: Record<string, unknown>): s
   if (!isDeepStrictEqual(read.value[AGY_HOOK_KEY], entry)) {
     return `${file} no longer carries ClaudeUI's "${AGY_HOOK_KEY}" hook entry as written`
   }
-  if (!isDeepStrictEqual(read.value[AGY_REC_KEY], agyRecordEntry())) {
+  if (!isDeepStrictEqual(read.value[AGY_REC_KEY], agyRecordEntry(platform))) {
     return `${file} no longer carries ClaudeUI's "${AGY_REC_KEY}" hook entry as written`
   }
   return undefined
@@ -297,10 +301,14 @@ function asFileError(file: string, err: unknown): AgyHooksFileError {
 }
 
 /** Make the file carry this build's entry, then read it back. Throws {@link AgyHooksFileError}. */
-export function installAgyHooksEntry(file: string, entry: Record<string, unknown>): void {
+export function installAgyHooksEntry(
+  file: string,
+  entry: Record<string, unknown>,
+  platform: NodeJS.Platform = process.platform
+): void {
   try {
     updateAgyHooks(file, (base) => {
-      const recorder = agyRecordEntry()
+      const recorder = agyRecordEntry(platform)
       if (
         isDeepStrictEqual(base[AGY_HOOK_KEY], entry) &&
         isDeepStrictEqual(base[AGY_REC_KEY], recorder)
@@ -312,7 +320,7 @@ export function installAgyHooksEntry(file: string, entry: Record<string, unknown
   } catch (err) {
     throw asFileError(file, err)
   }
-  const problem = agyHooksProblem(file, entry)
+  const problem = agyHooksProblem(file, entry, platform)
   if (problem) throw new AgyHooksFileError(file, problem)
 }
 

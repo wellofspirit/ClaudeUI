@@ -15,7 +15,7 @@
  *   Claude    nothing (Claude Code has no ClaudeUI-managed copy)
  *
  * A harness ClaudeUI cannot install on this host (`harnessInstallable`:
- * Claude Code, Antigravity on Windows) is answered with nothing at once: no
+ * Claude Code) is answered with nothing at once: no
  * request, no warning.
  *
  * Only stable versions (`x.y.z`) at or above the floor and below the ceiling

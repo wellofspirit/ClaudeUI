@@ -222,10 +222,14 @@ export async function readAgyChildInvokeId(
         tied = false
       } else if (time === first.time) tied = true
     }
-    if (!first || tied || first.stat.size > 256 * 1024 || !fs.constants.O_NOFOLLOW) return null
+    // Windows has no O_NOFOLLOW: the lstat above (a link is not a file), the inode and link-count
+    // comparison after the open and the directory chain re-check below stand in for it there.
+    const noFollow = fs.constants.O_NOFOLLOW ?? 0
+    if (!first || tied || first.stat.size > 256 * 1024) return null
+    if (!noFollow && process.platform !== 'win32') return null
     const fh = await fs.promises.open(
       first.path,
-      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
+      fs.constants.O_RDONLY | noFollow | (fs.constants.O_NONBLOCK ?? 0)
     )
     try {
       const opened = await fh.stat()
