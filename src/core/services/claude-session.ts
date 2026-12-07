@@ -653,6 +653,9 @@ export class ClaudeSession extends BaseSession {
     }
   }
 
+  /** See {@link ISession.taintsOnRead}. */
+  readonly taintsOnRead = true
+
   get willQueue(): boolean {
     return this.isProcessing
   }

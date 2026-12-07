@@ -22,6 +22,7 @@
  * edge would be a cycle). Anything both sides need lives in `settings-target.ts`.
  */
 import type { EngineId } from '../../../../shared/types'
+import type { AppSettings } from '../../../../shared/app-settings'
 import type { EngineCapabilities } from '../../../../shared/model-capabilities'
 import { engineMeta } from '../../../../shared/engine-meta'
 import { DEFAULT_SETTINGS, sessionToolsEnabled } from '../../../../shared/app-settings'
@@ -29,12 +30,14 @@ import {
   DispatchIntoSection,
   DispatchLimitsSection,
   SECTIONS,
+  appDefault,
   type Section,
   type SettingItem
 } from './settings-sections'
 import {
   SettingRow,
   SettingsToggle,
+  NumberField,
   ActionRow,
   ClaudeDisableAutoModeSetting,
   type AppliesOn
@@ -377,6 +380,100 @@ const SESSION_TOOLS: SettingItem = {
 }
 
 /**
+ * The start gate's two rules (ADR-104 §6), each with an off switch for unattended runs. Read at
+ * every check, so a change binds open sessions.
+ */
+const SESSION_TAINT_GATE: SettingItem = {
+  key: 'sessionToolsTaintGate',
+  label: 'Block starts after messages from other sessions',
+  keywords:
+    'session tools taint gate message other session agent start hand off handoff proposal card overnight unattended',
+  render: (s, u) => (
+    <SettingsToggle
+      testid="SettingsSessionTaintGate"
+      label="Block starts after messages from other sessions"
+      description="A turn that has read a message from another session or an agent cannot start or hand off a session; the call becomes a card you start. Off lets it: text another session wrote can then become the first prompt of a new session at this session's permission mode, and auto mode treats that prompt as your instruction."
+      {...appDefault(s, u, 'sessionToolsTaintGate')}
+      checked={s.sessionToolsTaintGate}
+      onChange={(v) => u({ sessionToolsTaintGate: v })}
+    />
+  )
+}
+
+const SESSION_AGENT_START_GATE: SettingItem = {
+  key: 'sessionToolsAgentStartGate',
+  label: 'Block starts from agent-started sessions',
+  keywords:
+    'session tools agent started created start hand off handoff chain proposal card overnight unattended',
+  render: (s, u) => (
+    <SettingsToggle
+      testid="SettingsSessionAgentStartGate"
+      label="Block starts from agent-started sessions"
+      description="A session another session started cannot start or hand off a session until you type into it. Off lets a chain of hand-offs continue without you."
+      {...appDefault(s, u, 'sessionToolsAgentStartGate')}
+      checked={s.sessionToolsAgentStartGate}
+      onChange={(v) => u({ sessionToolsAgentStartGate: v })}
+    />
+  )
+}
+
+/** A turn cap: a whole number, 0 = unlimited. An empty field resets to the default. */
+function turnCapRow(
+  key: 'sessionToolsAgentTurnBudget' | 'sessionToolsDispatchWakeCap',
+  testid: string,
+  label: string,
+  description: string
+): SettingItem['render'] {
+  function TurnCapRow(s: AppSettings, u: (p: Partial<AppSettings>) => void): React.JSX.Element {
+    return (
+      <SettingRow
+        testid={testid}
+        label={label}
+        description={description}
+        {...appDefault(s, u, key)}
+      >
+        <NumberField
+          testid={`${testid}.input`}
+          value={s[key]}
+          min={0}
+          unit={s[key] === 0 ? 'unlimited' : 'turns'}
+          onChange={(v) =>
+            u({
+              [key]: v === undefined ? DEFAULT_SETTINGS[key] : Math.max(0, Math.round(v))
+            } as Partial<AppSettings>)
+          }
+        />
+      </SettingRow>
+    )
+  }
+  return TurnCapRow
+}
+
+const SESSION_AGENT_TURN_BUDGET: SettingItem = {
+  key: 'sessionToolsAgentTurnBudget',
+  label: 'Turns other sessions may start',
+  keywords: 'session tools agent turn budget limit wake message other session held inbox unlimited',
+  render: turnCapRow(
+    'sessionToolsAgentTurnBudget',
+    'SettingsSessionAgentTurnBudget',
+    'Turns other sessions may start',
+    "How many turns other sessions' messages may start in an idle session since you last spoke; past it they wait for your next message. 0 is unlimited: two sessions can keep replying to each other with nobody watching."
+  )
+}
+
+const SESSION_DISPATCH_WAKE_CAP: SettingItem = {
+  key: 'sessionToolsDispatchWakeCap',
+  label: 'Turns X-Agent results may start',
+  keywords: 'session tools dispatch x-agent result wake cap limit held inbox unlimited',
+  render: turnCapRow(
+    'sessionToolsDispatchWakeCap',
+    'SettingsSessionDispatchWakeCap',
+    'Turns X-Agent results may start',
+    'How many turns X-Agent results may start in an idle session since you last spoke; past it they wait for your next message. 0 is unlimited.'
+  )
+}
+
+/**
  * Claude Code's `disableAutoMode`, edited in ~/.claude/settings.json (ADR-050). Self-contained:
  * the control owns its IPC and reads the replicated store value (ADR-009).
  */
@@ -545,6 +642,10 @@ export const PAGE_LOCAL_ITEMS: readonly SettingItem[] = [
   DISPATCH_TILE_COLOUR,
   CONTEXT_PRESSURE,
   SESSION_TOOLS,
+  SESSION_TAINT_GATE,
+  SESSION_AGENT_START_GATE,
+  SESSION_AGENT_TURN_BUDGET,
+  SESSION_DISPATCH_WAKE_CAP,
   START_IN_WORKTREE,
   CLAUDE_DISABLE_AUTO_MODE,
   MEDIA_ENGINES,
@@ -810,8 +911,14 @@ export const PAGES: SettingsPage[] = [
       {
         id: 'session-tools',
         label: 'Session tools',
-        note: 'Read when a session starts, so a change applies to sessions started after it.',
-        items: [SESSION_TOOLS]
+        note: 'The switch is read when a session starts; the rules and limits below at every check.',
+        items: [
+          SESSION_TOOLS,
+          SESSION_TAINT_GATE,
+          SESSION_AGENT_START_GATE,
+          SESSION_AGENT_TURN_BUDGET,
+          SESSION_DISPATCH_WAKE_CAP
+        ]
       },
       {
         // The user's threshold for continuing a long session in a new one (session tools,

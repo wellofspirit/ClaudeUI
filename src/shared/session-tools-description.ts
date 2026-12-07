@@ -110,9 +110,31 @@ const SESSION_REFS =
   'Sessions are named by a short ref like `s-k3m9qx` (shown by session_list); `self` and `origin` ' +
   '(the session that started this one) also work, and so does an exact, unique session title.'
 
+/** Which switchable start-gate rules are on (`sessionToolsTaintGate`, `sessionToolsAgentStartGate`). */
+export interface StartGateSwitches {
+  taint: boolean
+  agentCreated: boolean
+}
+
+/** The conditions under which a start becomes a proposal, as the description lists them. */
+function proposalConditions(gates: StartGateSwitches): string {
+  const conditions = [
+    ...(gates.taint ? ['this turn took in text from another session or an agent'] : []),
+    ...(gates.agentCreated
+      ? ['this session was itself started by another session and the user has not typed into it']
+      : []),
+    'the cwd is outside your tree'
+  ]
+  return conditions.length === 1
+    ? conditions[0]
+    : `${conditions.slice(0, -1).join(', ')}, or ${conditions[conditions.length - 1]}`
+}
+
 export function sessionToolDescriptions(opts: {
   /** The calling engine's own subagent/teammate messaging tool, if it has one. */
   ownMessageTool?: string
+  /** The start-gate switches when the session spawns; both on when absent. */
+  startGates?: StartGateSwitches
 }): Record<SessionToolName, string> {
   const own = opts.ownMessageTool
     ? ` Your own subagents and teammates are reached with ${opts.ownMessageTool}, not with this tool.`
@@ -159,9 +181,8 @@ export function sessionToolDescriptions(opts: {
       'to you. Start one only when the user ' +
       'asked for it. With `mode: "propose"` nothing starts: the user sees a card in this ' +
       'conversation and starts it with a click (use this for follow-up work worth doing later). A ' +
-      'start that cannot run now — this turn took in text from another session or an agent, or ' +
-      'this session was itself started by another session and the user has not typed into it, or ' +
-      'the cwd is outside your tree — becomes a proposal the same way and the result says so. ' +
+      `start that cannot run now — ${proposalConditions(opts.startGates ?? { taint: true, agentCreated: true })} — ` +
+      'becomes a proposal the same way and the result says so. ' +
       `prompt and background are at most ${L.proposalTextChars} characters each. ` +
       'After the user tells you in chat to start a proposal, call this with `proposal_id` alone.',
     session_dismiss_proposal:

@@ -8000,6 +8000,20 @@ describe('PiSession — host-run subagents (ADR-089)', () => {
     session.dispose()
   })
 
+  it('S1a-3b: a queued message taints the ledger only when pi puts it in the conversation (taintsOnRead)', async () => {
+    const win = new MockWindow()
+    const { session } = await parent('rid-1a-p3b', win)
+    expect(session.taintsOnRead).toBe(true)
+    session.originLedger.userPrompt()
+    const before = parentDeliveries().length
+    expect(await session.deliverNonUser(SESSION_MSG)).toBe('queued')
+    expect(session.originLedger.userOriginClean).toBe(true)
+    const [p] = parentDeliveries().slice(before)
+    lastEventHandler()(deliveredEvent(p))
+    expect(session.originLedger.userOriginClean).toBe(false)
+    session.dispose()
+  })
+
   it('S1a-4: with no pi process, or a command pi refuses, it is unavailable (the caller holds it) and a wake is undone', async () => {
     const win = new MockWindow()
     const { session } = await parent('rid-1a-p4', win)

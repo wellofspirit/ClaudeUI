@@ -15,7 +15,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   ChatMessage,
   DirectoryGroup,
@@ -46,7 +46,7 @@ import {
   transitionSessionProposal
 } from '../db'
 import { dispatchLedger } from '../dispatch-target-ledger'
-import { HELD_INBOX_CAP } from '../session-delivery'
+import { HELD_INBOX_CAP, forwardHandOffHold } from '../session-delivery'
 import { emitEvent, syncCore } from '../sync-host'
 import {
   CommandRegistry,
@@ -81,6 +81,7 @@ import {
   withSessionCards
 } from '../session-links'
 import {
+  describeDelivery,
   configureSessionTools,
   handoffFileName,
   handoffsDir,
@@ -106,14 +107,19 @@ import {
   type SessionToolCaller
 } from '../session-tools'
 import { createWorktree } from '../worktree'
-import { noteHandedOff } from '../context-pressure'
+import { handOffPending, noteHandedOff } from '../context-pressure'
 
 vi.mock('../logger', () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
 }))
 vi.mock('../context-pressure', () => ({
+  handOffPending: vi.fn(() => false),
   noteHandedOff: vi.fn(),
   noteTurnStopped: vi.fn()
+}))
+vi.mock('../session-delivery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../session-delivery')>()),
+  forwardHandOffHold: vi.fn(() => Promise.resolve(0))
 }))
 // Counts reads of the whole link table: a listing or a gate decision must make one.
 const linkTableReads = vi.hoisted(() => ({ allSessionLinks: vi.fn() }))
@@ -1397,6 +1403,39 @@ describe('sessionHandOff', () => {
     expect(noteHandedOff).toHaveBeenCalledExactlyOnceWith(p.caller.routingId)
   })
 
+  it('forwards what the hold kept back only when the hand-off settles one ClaudeUI asked for', async () => {
+    const asked = born('hand-forward')
+    vi.mocked(handOffPending).mockImplementation((id) => id === asked.caller.routingId)
+    try {
+      expect(
+        (await sessionHandOff(asked.caller, { title: 'Next', handoff: HANDOFF })).isError
+      ).toBe(undefined)
+      const childId = created[0].routingId
+      expect(forwardHandOffHold).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        asked.caller.routingId,
+        childId,
+        expect.any(Promise),
+        expect.any(Function)
+      )
+      const frame = vi.mocked(forwardHandOffHold).mock.calls[0][4]
+      expect(frame({ body: 'hello' } as never)).toMatch(
+        new RegExp(
+          `^\\[Forwarded by ClaudeUI: this was sent to session ${asked.ref} .*\\]\\nhello$`
+        )
+      )
+    } finally {
+      vi.mocked(handOffPending).mockImplementation(() => false)
+    }
+    // An agent's own hand-off (nothing asked for) forwards nothing.
+    vi.mocked(forwardHandOffHold).mockClear()
+    const own = born('hand-own')
+    expect((await sessionHandOff(own.caller, { title: 'Next', handoff: HANDOFF })).isError).toBe(
+      undefined
+    )
+    expect(forwardHandOffHold).not.toHaveBeenCalled()
+  })
+
   it('names the file <ref>-<yyyymmdd-hhmm>.md', () => {
     expect(handoffFileName('s-abc234', new Date(2026, 9, 18, 3, 7))).toBe(
       's-abc234-20261018-0307.md'
@@ -2286,6 +2325,82 @@ describe('the host-wide Session tools setting', () => {
     }
     expect(sessionToolsAvailable()).toBe(true)
     expect((await runSessionTool(p.caller, 'session_list', {})).isError).toBeUndefined()
+  })
+})
+
+describe('describeDelivery', () => {
+  it('tells the sender a message is held because the session is handing off', () => {
+    expect(describeDelivery({ result: 'held', why: 'handoff-pending' })).toMatch(
+      /^held \(the session is handing off to a new session; if it does, the message goes to the new session/
+    )
+  })
+})
+
+describe('the start-gate switches (sessionToolsTaintGate, sessionToolsAgentStartGate)', () => {
+  const HANDOFF = 'Goal: carry on overnight.\nState: halfway.\nRemaining: the rest.'
+  const off = (patch: Record<string, unknown>): void => syncCore.setAppState({ settings: patch })
+  afterEach(() => syncCore.setAppState({ settings: {} }))
+
+  it('taint off: a tainted turn starts and hands off, and the audit row says a switch let it through', async () => {
+    off({ sessionToolsTaintGate: false })
+    const p = born('switch-taint')
+    p.fake.originLedger.nonUserDelivered()
+    expect(
+      sessionToolsGate(p.caller, 'session_hand_off', { title: 't', handoff: 'h' }, {}).behavior
+    ).toBe('allow')
+    expect((await sessionStart(p.caller, start())).text).toMatch(/^started s-/)
+    expect((await sessionHandOff(p.caller, { title: 'Next', handoff: HANDOFF })).isError).toBe(
+      undefined
+    )
+    expect(created).toHaveLength(2)
+    const rows = auditFor(p.ref)
+    expect(rows.map((r) => r.detail).filter((d) => d?.endsWith('; gate-off: taint'))).toHaveLength(
+      2
+    )
+  })
+
+  it('taint off leaves the agent-created rule on', async () => {
+    off({ sessionToolsTaintGate: false })
+    const p = born('switch-taint-only')
+    p.fake.originLedger.markAgentCreated()
+    p.fake.originLedger.userPrompt({ agentBrief: true })
+    expect((await sessionHandOff(p.caller, { title: 'Next', handoff: HANDOFF })).text).toMatch(
+      /^Refused: this session was started by another session/
+    )
+    expect(created).toHaveLength(0)
+  })
+
+  it('agent-created off: a session nobody typed into hands off again (a chain carries on), and starts', async () => {
+    off({ sessionToolsAgentStartGate: false })
+    const p = born('switch-agent')
+    p.fake.originLedger.markAgentCreated()
+    p.fake.originLedger.userPrompt({ agentBrief: true })
+    expect(
+      sessionToolsGate(p.caller, 'session_hand_off', { title: 't', handoff: 'h' }, {}).behavior
+    ).toBe('allow')
+    expect((await sessionHandOff(p.caller, { title: 'Next', handoff: HANDOFF })).isError).toBe(
+      undefined
+    )
+    expect((await sessionStart(p.caller, start())).text).toMatch(/^started s-/)
+    expect(auditFor(p.ref).every((r) => r.detail?.endsWith('; gate-off: agent-created'))).toBe(true)
+    // ...while a tainted turn of the same session is still refused.
+    p.fake.originLedger.nonUserDelivered()
+    expect((await sessionHandOff(p.caller, { title: 'Next', handoff: HANDOFF })).text).toMatch(
+      /^Refused: this turn includes text/
+    )
+  })
+
+  it('both off: the starts cap still holds, and a clean turn writes no gate-off note', async () => {
+    off({ sessionToolsTaintGate: false, sessionToolsAgentStartGate: false })
+    const p = born('switch-both')
+    expect((await sessionStart(p.caller, start())).text).toMatch(/^started s-/)
+    expect(auditFor(p.ref)[0].detail).not.toMatch(/gate-off/)
+    p.fake.originLedger.nonUserDelivered()
+    p.fake.originLedger.markAgentCreated()
+    for (let i = 1; i < STARTS_PER_USER_TURN; i++) p.fake.originLedger.sessionStarted()
+    expect((await sessionStart(p.caller, start())).text).toMatch(
+      /^converted to a proposal: this turn has already started 10/
+    )
   })
 })
 

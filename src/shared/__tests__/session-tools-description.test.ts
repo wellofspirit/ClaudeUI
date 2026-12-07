@@ -102,3 +102,17 @@ describe('sessionToolsGuidance', () => {
     expect(g).toMatch(/supersedes any general advice not to wrap up early or hand off/)
   })
 })
+
+describe('session_start names only the start-gate rules that are on', () => {
+  it('lists every condition by default, and drops a switched-off rule', () => {
+    const on = sessionToolDescriptions({}).session_start
+    expect(on).toMatch(/took in text from another session/)
+    expect(on).toMatch(/started by another session and the user has not typed/)
+    const off = sessionToolDescriptions({
+      startGates: { taint: false, agentCreated: false }
+    }).session_start
+    expect(off).not.toMatch(/took in text from another session/)
+    expect(off).not.toMatch(/has not typed/)
+    expect(off).toMatch(/— the cwd is outside your tree — becomes a proposal/)
+  })
+})

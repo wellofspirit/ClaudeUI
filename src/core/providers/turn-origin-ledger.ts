@@ -8,12 +8,14 @@
  *    Slice 1c's start gate reads it: a session that has taken in agent text since
  *    the user last spoke cannot start another session on its own say-so.
  *  - `agentTurnStartsSinceUser` — turns a non-user item started since the user
- *    last spoke. Past {@link AGENT_TURN_BUDGET}, an idle session is not woken
- *    again: the item is held until the user (or a busy turn) takes it.
+ *    last spoke. Past the budget (the `sessionToolsAgentTurnBudget` setting, read
+ *    by the delivery rule and passed to {@link TurnOriginLedger.budgetLeft}), an idle
+ *    session is not woken again: the item is held until the user (or a busy turn)
+ *    takes it.
  *
  * A third counter belongs to X-Agent results (`dispatch-result`, ADR-105 §3):
  *  - `dispatchWakesSinceUser` — turns an X-Agent's result started since the user last spoke,
- *    with its own cap ({@link DISPATCH_WAKE_CAP}) and outside the agent-turn budget above. A
+ *    with its own cap (`sessionToolsDispatchWakeCap`) and outside the agent-turn budget above. A
  *    result is the parent's own work coming back, not another session speaking; the cap only
  *    stops a parent that dispatches again on every result. It still taints.
  *
@@ -26,11 +28,13 @@
  * session. Memory only, like the other per-process guards (`BlockedCallLedger`).
  */
 
-/** Default cap on agent-started turns between two user prompts. */
-export const AGENT_TURN_BUDGET = 10
+import { DEFAULT_SETTINGS } from '../../shared/app-settings'
 
-/** Most turns X-Agent results may start between two user prompts. */
-export const DISPATCH_WAKE_CAP = 25
+/** Default cap on agent-started turns between two user prompts (the setting's default). */
+export const AGENT_TURN_BUDGET = DEFAULT_SETTINGS.sessionToolsAgentTurnBudget
+
+/** Default cap on turns X-Agent results may start between two user prompts (the setting's default). */
+export const DISPATCH_WAKE_CAP = DEFAULT_SETTINGS.sessionToolsDispatchWakeCap
 
 /** Most sessions one user turn may start (session tools, spec §7.1). */
 export const STARTS_PER_USER_TURN = 10
@@ -57,8 +61,6 @@ export class TurnOriginLedger {
   private sessionStarts = 0
   private proposalCount = 0
 
-  constructor(readonly cap: number = AGENT_TURN_BUDGET) {}
-
   get userOriginClean(): boolean {
     return this.clean
   }
@@ -67,9 +69,9 @@ export class TurnOriginLedger {
     return this.starts
   }
 
-  /** May another non-user item start a turn? */
-  get budgetLeft(): boolean {
-    return this.starts < this.cap
+  /** May another non-user item start a turn, under a budget of `cap` turns (`Infinity`: unlimited)? */
+  budgetLeft(cap: number): boolean {
+    return this.starts < cap
   }
 
   /** Turns X-Agent results have started since the user last spoke. */
@@ -77,9 +79,9 @@ export class TurnOriginLedger {
     return this.dispatchWakes
   }
 
-  /** May another X-Agent result start a turn? */
-  get dispatchWakesLeft(): boolean {
-    return this.dispatchWakes < DISPATCH_WAKE_CAP
+  /** May another X-Agent result start a turn, under a cap of `cap` wakes (`Infinity`: unlimited)? */
+  dispatchWakesLeft(cap: number): boolean {
+    return this.dispatchWakes < cap
   }
 
   /** Is the current turn the host's own instruction rather than something the user typed? */

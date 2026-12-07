@@ -9,7 +9,11 @@ import {
   type SessionToolName
 } from '../../shared/session-tools-description'
 import { runSessionTool, type SessionToolCaller } from './session-tools'
-import { SESSION_TOOL_SHAPES, X_AGENT_SESSION_MESSAGE_SHAPE } from './session-tool-specs'
+import {
+  SESSION_TOOL_SHAPES,
+  X_AGENT_SESSION_MESSAGE_SHAPE,
+  currentStartGates
+} from './session-tool-specs'
 import { X_AGENT_SESSION_MESSAGE_DESCRIPTION } from '../../shared/x-agent-message'
 import type { SdkToolExtra } from '../sdk'
 
@@ -40,7 +44,10 @@ export interface SessionToolsServerContext {
  * that has never searched would not know they exist.
  */
 export function createSessionToolsServer(ctx: SessionToolsServerContext): SdkMcpServer {
-  const d = sessionToolDescriptions({ ownMessageTool: OWN_TEAMMATE_MESSAGE_TOOL.claude })
+  const d = sessionToolDescriptions({
+    ownMessageTool: OWN_TEAMMATE_MESSAGE_TOOL.claude,
+    startGates: currentStartGates()
+  })
   const names: readonly SessionToolName[] = ctx.xAgent ? ['session_message'] : SESSION_TOOL_NAMES
   const description = (name: SessionToolName): string =>
     ctx.xAgent ? X_AGENT_SESSION_MESSAGE_DESCRIPTION : d[name]

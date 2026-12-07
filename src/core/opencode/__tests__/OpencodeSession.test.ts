@@ -1432,6 +1432,20 @@ describe('non-user delivery (slice 1a)', () => {
     expect(await session.deliverNonUser(ITEM)).toBe('unavailable')
   })
 
+  it('a queued steer is not read yet: the session stays clean until opencode delivers it (taintsOnRead)', async () => {
+    session = makeSession()
+    await startTurn()
+    expect(session.taintsOnRead).toBe(true)
+    session.originLedger.userPrompt()
+    await session.deliverNonUser(ITEM)
+    const inboxID = h.client.prompt.mock.calls.at(-1)![1].id as string
+    expect(session.originLedger.userOriginClean).toBe(true)
+    // `delivered` alone taints (the row may never come if a reconnect catch-up fails).
+    h.feed.push(deliveredFeed(inboxID, WRAPPED)[0], deliveredFeed(inboxID, WRAPPED)[1])
+    await flush()
+    expect(session.originLedger.userOriginClean).toBe(false)
+  })
+
   it('the delivered row is a note from the sender — never a user row, live or for the judge', async () => {
     session = makeSession()
     await startTurn()

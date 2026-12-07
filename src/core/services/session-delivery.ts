@@ -22,14 +22,15 @@
  * per-session state of its own except the per-target work chain. The session
  * tools (`session-tools.ts`), context pressure and the prompt path call it.
  */
-import type { ISession, NonUserItem } from '../providers/ISession'
+import type { ISession, NonUserItem, NonUserOutcome } from '../providers/ISession'
 import {
   X_AGENT_KEY_PREFIX,
   X_AGENT_MESSAGE_KEY_PREFIX,
   isXAgentMessageSender,
   wrapperSender
 } from '../../shared/session-message-wrapper'
-import { DISPATCH_WAKE_CAP } from '../providers/turn-origin-ledger'
+import { turnCap } from '../../shared/app-settings'
+import { appSetting } from './app-settings'
 import type { SessionManager } from './session-manager'
 import {
   addInboxItem,
@@ -58,6 +59,7 @@ export type HeldWhy =
   | 'budget-exhausted'
   | 'dispatch-cap'
   | 'engine-unavailable'
+  | 'handoff-pending'
 
 export type DeliveryResult =
   | { result: 'delivered' }
@@ -72,15 +74,42 @@ export interface OriginState {
   agentTurnBudget: number
 }
 
+/** The agent-turn budget now (`sessionToolsAgentTurnBudget`; `Infinity` for 0, unlimited). */
+function agentTurnBudget(): number {
+  return turnCap('sessionToolsAgentTurnBudget', appSetting('sessionToolsAgentTurnBudget'))
+}
+
+/** The dispatch-wake cap now (`sessionToolsDispatchWakeCap`; `Infinity` for 0, unlimited). */
+function dispatchWakeCap(): number {
+  return turnCap('sessionToolsDispatchWakeCap', appSetting('sessionToolsDispatchWakeCap'))
+}
+
 export function sessionOriginState(manager: SessionManager, routingId: string): OriginState | null {
   const ledger = manager.get(routingId)?.originLedger
   if (!ledger) return null
   return {
     userOriginClean: ledger.userOriginClean,
     agentTurnStartsSinceUser: ledger.agentTurnStartsSinceUser,
-    agentTurnBudget: ledger.cap
+    agentTurnBudget: agentTurnBudget()
   }
 }
+
+/**
+ * Is this session in a context-pressure hand-off right now (ClaudeUI told it to hand off and the
+ * ask has not settled)? Injected by the session IPC registration (`handOffPending` in
+ * `context-pressure.ts`): importing that module here would pull its host observer into every
+ * importer of the session base class. While true, every non-user item is held
+ * (`'handoff-pending'`) and no flush runs but the settle release, so nothing can taint the turn
+ * that must call `session_hand_off`.
+ */
+let handOffProbe: (routingId: string) => boolean = () => false
+
+export function setHandOffProbe(probe: ((routingId: string) => boolean) | null): void {
+  handOffProbe = probe ?? (() => false)
+}
+
+/** Inbox row ids held as `'handoff-pending'`, per target: the rows a successful hand-off forwards. */
+const handOffHeld = new Map<string, Set<number>>()
 
 /**
  * One chain of work per target. A delivery and a flush both read the held rows,
@@ -140,6 +169,7 @@ async function deliverNow(
 ): Promise<DeliveryResult> {
   const session = manager.get(target)
   if (!session?.deliverNonUser) return hold(manager, target, item, 'no-live-session')
+  if (handOffProbe(target)) return hold(manager, target, item, 'handoff-pending')
   const ledger = session.originLedger
 
   let leadStarted = false
@@ -153,21 +183,21 @@ async function deliverNow(
     if (item.origin === 'dispatch-result') {
       // Its own cap, not the agent-turn budget: an X-Agent's result is the session's own
       // work coming back. Past the cap it waits for the user's next prompt.
-      if (ledger && !ledger.dispatchWakesLeft) {
+      if (ledger && !ledger.dispatchWakesLeft(dispatchWakeCap())) {
         if (ledger.noteDispatchCapReached()) {
           logger.warn(
             LOG,
-            `dispatch-result cap (${DISPATCH_WAKE_CAP} wakes since the user last spoke) reached for ${target}: holding ${item.from.key}`
+            `dispatch-result cap (${dispatchWakeCap()} wakes since the user last spoke) reached for ${target}: holding ${item.from.key}`
           )
         }
         return hold(manager, target, item, 'dispatch-cap')
       }
-    } else if (ledger && !ledger.budgetLeft) {
+    } else if (ledger && !ledger.budgetLeft(agentTurnBudget())) {
       if (ledger.noteBudgetExhausted()) {
         // The audited form (method `agent`) comes with the session tools.
         logger.warn(
           LOG,
-          `agent-turn budget (${ledger.cap} turns since the user last spoke) spent for ${target}: holding ${item.origin} from ${item.from.key}`
+          `agent-turn budget (${agentTurnBudget()} turns since the user last spoke) spent for ${target}: holding ${item.origin} from ${item.from.key}`
         )
       }
       return hold(manager, target, item, 'budget-exhausted')
@@ -183,12 +213,22 @@ async function deliverNow(
 
   const outcome = await session.deliverNonUser(item)
   if (outcome === 'unavailable') return hold(manager, target, item, 'engine-unavailable')
-  ledger?.nonUserDelivered()
+  taintIfRead(session, outcome)
   if (outcome === 'started') {
     countStart(ledger, item.origin)
     return { result: 'delivered' }
   }
   return { result: leadStarted ? 'delivered' : 'queued' }
+}
+
+/**
+ * Taint the session's ledger for an item the engine took. A turn it started reads it now; a
+ * queued item is read at the engine's next boundary, and a session that reports that moment
+ * itself (`taintsOnRead`) taints then. Until it does, a call the model is already making (a
+ * `session_hand_off` being drafted) does not count as having read it.
+ */
+function taintIfRead(session: ISession, outcome: Exclude<NonUserOutcome, 'unavailable'>): void {
+  if (outcome === 'started' || !session.taintsOnRead) session.originLedger?.nonUserDelivered()
 }
 
 /**
@@ -204,6 +244,99 @@ export function flushHeld(manager: SessionManager, routingId: string): Promise<b
   return serialized(routingId, () => flushNow(manager, routingId))
 }
 
+/** How long a forward waits for the new session to be busy with its brief before delivering anyway. */
+const FORWARD_WAIT_MS = 30_000
+
+/** Resolve once `ready()` is true, or after `limitMs`, checking every 100 ms. */
+async function until(ready: () => boolean, limitMs: number): Promise<void> {
+  const deadline = Date.now() + limitMs
+  while (!ready() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+/**
+ * Settle a context-pressure hand-off that did not happen (the instruction failed, was recalled, was
+ * never taken in, the turn ended without a hand-off, or the time limit passed): deliver what the
+ * hold kept back to this session, oldest first, within its turn caps.
+ */
+export function releaseHandOffHold(manager: SessionManager, routingId: string): Promise<boolean> {
+  const ids = handOffHeld.get(routingId)
+  handOffHeld.delete(routingId)
+  if (!ids || ids.size === 0) return Promise.resolve(false)
+  return serialized(routingId, () =>
+    flushNow(manager, routingId, { respectCap: true, countStart: true, release: true, ids })
+  )
+}
+
+/** Forget the hold's row ids without delivering (the user stopped the turn: the rows wait for their prompt). */
+export function forgetHandOffHold(routingId: string): void {
+  handOffHeld.delete(routingId)
+}
+
+/**
+ * A context-pressure hand-off happened: the messages held during it were meant for the work, which
+ * has moved. Take them off the old session's inbox at once (on its chain, so no flush can deliver
+ * them there first) and, once `after` settles (the new session's brief has been handed to its
+ * engine), deliver each to the new session framed by `frame`. X-Agent results and messages stay:
+ * the X-Agent belongs to the old session (ADR-105 §4), and are released to it within its caps.
+ * Returns how many were forwarded.
+ */
+export function forwardHandOffHold(
+  manager: SessionManager,
+  from: string,
+  to: string,
+  after: Promise<unknown>,
+  frame: (row: InboxItem) => string
+): Promise<number> {
+  const ids = handOffHeld.get(from) ?? new Set<number>()
+  handOffHeld.delete(from)
+  const taken = serialized(from, async () => {
+    const session = manager.get(from)
+    const held = session ? heldFor(session, from) : heldInboxItems(from)
+    const rows = held.filter(
+      (row) =>
+        ids.has(row.id) && row.origin !== 'dispatch-result' && !isXAgentMessageSender(row.fromKey)
+    )
+    // Marked first: a crash before the new session takes them loses them rather than
+    // delivering them twice into two sessions doing the same work.
+    for (const row of rows) {
+      markInboxDelivered(row.id)
+      ids.delete(row.id)
+    }
+    if (session) emitHeldCount(from, session)
+    return rows
+  })
+  // What stays (the X-Agent's own rows) goes back to the old session, within its caps.
+  void taken
+    .then(() =>
+      ids.size === 0
+        ? false
+        : serialized(from, () =>
+            flushNow(manager, from, { respectCap: true, countStart: true, release: true, ids })
+          )
+    )
+    .catch((err) =>
+      logger.warn(LOG, `releasing ${from} after its hand-off failed: ${errText(err)}`)
+    )
+  return taken.then(async (rows) => {
+    await after.catch(() => {})
+    // The brief must be the new session's first turn: wait until it is busy with it (pi is still
+    // spawning when its `run` returns), else a forwarded message would lead or be held unseen.
+    await until(() => manager.get(to)?.willQueue === true, FORWARD_WAIT_MS)
+    for (const row of rows) {
+      await deliver(manager, to, {
+        origin: row.origin,
+        text: frame(row),
+        from: { key: row.fromKey, title: row.fromTitle },
+        wake: row.origin === 'session-message',
+        ...(row.senderModeClass ? { senderModeClass: row.senderModeClass } : {})
+      })
+    }
+    return rows.length
+  })
+}
+
 /** A turn a non-user item started: an X-Agent's result counts against its own cap, the rest against the budget. */
 function countStart(ledger: ISession['originLedger'], origin: NonUserItem['origin']): void {
   if (origin === 'dispatch-result') ledger?.dispatchWakeStarted()
@@ -217,6 +350,10 @@ interface FlushOptions {
   only?: NonUserItem['origin']
   /** Stop before a row the session's cap would not let start a turn (an X-Agent result flush). */
   respectCap?: boolean
+  /** The release that settles a context-pressure hand-off: the only flush that runs while one is pending. */
+  release?: boolean
+  /** Deliver only these inbox rows (the ones a hand-off hold kept back); the rest stay held. */
+  ids?: ReadonlySet<number>
 }
 
 async function flushNow(
@@ -226,6 +363,10 @@ async function flushNow(
 ): Promise<boolean> {
   const session = manager.get(routingId)
   if (!session?.deliverNonUser) return false
+  if (!options.release && handOffProbe(routingId)) return false
+  // A release is not the user speaking: it never brings back an engine that has gone (a delete,
+  // a cancel, a crash). The rows wait for the user's next prompt, as a delivery's would.
+  if (options.release && session.isEngineLive && !session.isEngineLive()) return false
   let started = false
   try {
     const held = heldFor(session, routingId)
@@ -233,6 +374,7 @@ async function flushNow(
       ? messagesBeforeResults(session, held, options.only)
       : new Set<number>()
     for (const row of held) {
+      if (options.ids && !options.ids.has(row.id)) continue
       if (options.only && row.origin !== options.only && !carried.has(row.id)) continue
       // A row that would start a turn past its cap stays held: the cap resets with the
       // user's next prompt, and that prompt's own flush then takes it.
@@ -248,7 +390,7 @@ async function flushNow(
       if (outcome === 'unavailable') break
       markInboxDelivered(row.id)
       if (row.origin === 'dispatch-result') stampReportDelivered(row)
-      session.originLedger?.nonUserDelivered()
+      taintIfRead(session, outcome)
       if (outcome === 'started') {
         started = true
         if (options.countStart) countStart(session.originLedger, row.origin)
@@ -308,7 +450,9 @@ function stampReportDelivered(row: InboxItem): void {
 function capLeft(session: ISession, origin: NonUserItem['origin']): boolean {
   const ledger = session.originLedger
   if (!ledger) return true
-  return origin === 'dispatch-result' ? ledger.dispatchWakesLeft : ledger.budgetLeft
+  return origin === 'dispatch-result'
+    ? ledger.dispatchWakesLeft(dispatchWakeCap())
+    : ledger.budgetLeft(agentTurnBudget())
 }
 
 /**
@@ -390,7 +534,12 @@ function hold(
     )
     return { result: 'refused', why: 'inbox-full' }
   }
-  addInboxItem(inboxRow(target, item))
+  const id = addInboxItem(inboxRow(target, item))
+  if (why === 'handoff-pending') {
+    const ids = handOffHeld.get(target) ?? new Set<number>()
+    ids.add(id)
+    handOffHeld.set(target, ids)
+  }
   emitHeldCount(target, manager.get(target))
   return { result: 'held', why }
 }

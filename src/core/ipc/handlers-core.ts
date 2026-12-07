@@ -181,6 +181,11 @@ export interface SendPromptOptions {
    * start sessions itself) until a client prompt arrives.
    */
   agentBrief?: boolean
+  /**
+   * Do not deliver the held inbox ahead of this prompt: context pressure's hand-off instruction,
+   * whose turn must not read other sessions' messages (they are held until the hand-off settles).
+   */
+  keepInboxHeld?: boolean
 }
 
 /**
@@ -234,7 +239,7 @@ function deliverPrompt(
   // (`sendNow`, idle) or the engine takes it off the queue (`SessionQueue.
   // onConsumed`): a prompt that merely queues behind an agent-started turn leaves
   // that turn tainted.
-  if (!session.willQueue && hasHeld(session, routingId)) {
+  if (!session.willQueue && !options.keepInboxHeld && hasHeld(session, routingId)) {
     return flushHeld(manager, routingId).then(() =>
       sendNow(manager, routingId, prompt, attachments, options)
     )
