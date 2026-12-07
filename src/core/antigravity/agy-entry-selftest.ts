@@ -80,7 +80,8 @@ async function check(
   const result = await run(cmdExe(env), ['/s', '/c', `"${input.command}"`], {
     timeoutMs: AGY_ENTRY_SELFTEST_TIMEOUT_MS,
     env: entryEnv(env, extra),
-    cwd: path.dirname(input.script),
+    // Windows-only test: the script's folder in Windows path terms, whatever host runs the tests.
+    cwd: path.win32.dirname(input.script),
     maxStdoutBytes: 4096,
     windowsVerbatimArguments: true
   })

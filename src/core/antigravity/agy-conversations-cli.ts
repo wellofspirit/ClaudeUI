@@ -262,7 +262,7 @@ export function agyCleanSpawnSpec(
   } else {
     const homeKey = win32 ? /^userprofile$/i : /^HOME$/
     const home = env[Object.keys(env).find((k) => homeKey.test(k)) ?? '']
-    const wanted = home ? path.join(home, '.gemini') : undefined
+    const wanted = home ? (win32 ? path.win32 : path).join(home, '.gemini') : undefined
     const same = (a: string, b: string): boolean =>
       win32 ? a.toLowerCase() === b.toLowerCase() : a === b
     if (!wanted || !same(wanted, target.geminiDir)) {
