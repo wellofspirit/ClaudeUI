@@ -196,7 +196,10 @@ In plan mode edits/writes and non-read-only commands are refused regardless of a
 allows, on opencode and pi; allow rules still apply to read-only tools; a user deny stays first (more specific reason).
 One oracle for every engine, `isPlanReadOnlyCommand` = the UNION of pi's plan-safe list and ADR-084's read-only checker
 (so PowerShell readers work on Windows); the checker's scope is cwd + additionalDirectories + the user's deny rules
-only. On opencode a non-plan-safe command is refused even with no allow rule, and a plan-safe command a user allow
+only. The plan-safe list refuses what its chain split does not know: a lone `&` (a background job), a bare CR and
+`( ) { }`, on top of backticks, `$(`, `<(` and newlines. `agy` on Windows runs `run_command` in PowerShell, which the
+bash list does not understand (`echo (rm x)`, `ls & rm x` on pwsh 7, a bare CR, `ls \\host\share`): there the oracle is
+the read-only checker alone (`planBashList: false`, set by the agy adapter on win32). On opencode a non-plan-safe command is refused even with no allow rule, and a plan-safe command a user allow
 covers is answered `once` host-side. On pi the plan rung sits right after the deny rung. The opencode refusal carries
 `source: 'mode'` and `TaskCard` renders it.
 
@@ -323,8 +326,8 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   session. `agy` offers only allow-once and deny; "allow for this session" and "always allow" are ClaudeUI's
   (session allows kept on the session object, the shared rule store).
 - **Fail closed (updated 2026-12-05 for 1.5.25).** `agy` now runs the call on hook errors; an empty answer still
-  defers, and `{}` denies without a reason. ClaudeUI's wrapper instead drains stdin and exits zero with an explicit
-  decision. The script writes one serialized decision and a completion marker separated by a raw newline (impossible
+  defers, and `{}` denies without a reason. ClaudeUI's POSIX wrapper (agy runs it with `sh -c`; Windows below) instead drains stdin and exits zero with an
+  explicit decision. The script writes one serialized decision and a completion marker separated by a raw newline (impossible
   inside serialized JSON). The wrapper strips the marker; incomplete, missing or unknown answers become an explicit
   denial. The script answers within 15 s of its process start under normal scheduling, well before the entry's 60 s timeout.
 - **A runtime tripwire.** `agy` re-reads `hooks.json` on every call and runs no hook at all when the file does not
@@ -363,7 +366,7 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   or an argument it cannot read is asked about, a shell command is always checked against the Bash rules.
 - **Hook runtime.** The desktop runs the hook with Electron as Node (`ELECTRON_RUN_AS_NODE` set on the hook's own
   exec only); the headless server needs a Node 22.19 or later (its own binary under Node, else one on `PATH`), or
-  the session does not start.
+  the session does not start. The Windows entry is in the subsection below.
 - **Accepted residuals.** If `agy` kills the wrapper at 60 s or cannot spawn it (for example, the process limit is
   exhausted, which an agent can provoke), the call can run. A root call unseen by the gate trips, subject to the
   other-hook-denial and user-stop exceptions above. A tool the gate denied that runs and then reports `failed`
@@ -421,6 +424,53 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   the root conversation's call to ClaudeUI's hosted server; `session_message` goes through the deny rules first. The
   folder is removed only when the X-Agent ends for good, after its process exit is confirmed; a boot sweep removes
   folders with no row that are over an hour old.
+
+### Windows (agy 1.5.25, probed on x64)
+
+- **How agy runs a hook.** As `cmd /s /c "<command>"`, without `/d`: a Command Processor `AutoRun` runs first and
+  prints into the hook's stdout, and `/s` makes the command run exactly as written. The payload carries Windows
+  paths. A decision printed by `echo` (CRLF-terminated) is honoured, a deny reason reaches the model verbatim, and a
+  failing hook (exit 1, no stdout) fails open as on POSIX. A hook that never reads stdin works with a 24 KB payload,
+  so the Windows entry has no drain (`more` is none: it pauses at 65,534 lines). `cmd /s /c` waits for a
+  GUI-subsystem runtime, so Electron as Node behaves as `node.exe`. A second PreToolUse handler that errors does not
+  defeat a deny.
+- **The entries** (`AGY_HOOK_COMMAND_WIN32` in `agy-hook-source.ts`, `agyRecordEntry` in `agy-record-source.ts`) are
+  chosen by platform; the POSIX entries are unchanged byte for byte, so their key versions stand. The decision
+  entry is `(if defined <switch> (set "ELECTRON_RUN_AS_NODE=1" & set "NODE_OPTIONS=" & "%CLAUDEUI_AGY_NODE%" "%<switch>%"
+|| echo <deny>) else (echo {"decision":"allow"})) & exit /b 0`. The switch-off branch runs only `cmd` built-ins,
+  so no file in agy's working directory can be run there. `ELECTRON_RUN_AS_NODE` is set on the hook's own exec
+  only. `|| echo <deny>` turns any nonzero exit of the runtime (a crash, a missing script or runtime, an unset
+  variable) into the deny. `exit /b 0` ends every branch: a nonzero hook exit is a hook error and fails open. The
+  deny's text holds none of `" ( ) & | < > ^ % !`, because it sits unquoted in a `cmd` block (a test asserts it).
+  The script prints the bare JSON on win32 and writes it once before exiting 0: `cmd` cannot check a marker, and
+  trailing text makes agy reject the answer and fail open. The record entry has the same shape, discards its
+  output, and its timeout is 10 s (3 s on POSIX).
+- **The `cmd.bat` hijack.** agy (Go) will not run a bare command that resolves to a file in its working directory,
+  so a `cmd.bat` in the workspace made the hook fail to start, and the call ran. `NoDefaultCurrentDirectoryInExePath=1`
+  in agy's environment makes `cmd` skip the working directory too, and the deny holds again. Every agy ClaudeUI
+  spawns on win32 carries it (`agySpawnEnv`, `withoutAgyEnv` in `agy-data-dirs.ts`: sessions, the auxiliary
+  reader, sign-in, `conversations clean`). Trade-off: a command agy runs through `cmd` no longer finds a program in
+  the current folder without `.\`; agy's agent runs commands in PowerShell, which never did. On win32 the same two
+  functions strip `ANTIGRAVITY_*` and the hook switch in any case (Windows environment names ignore it); POSIX matches
+  the exact case.
+- **The entry self-test** (`agy-entry-selftest.ts`, run by `AgyGate.start()` after the entry is written and before
+  the gate reports ready, win32 only). It runs the entry as agy does: `%SystemRoot%\System32\cmd.exe` by absolute
+  path, `/s /c` with verbatim arguments, the hook script's folder as cwd (never the workspace), empty stdin, agy's
+  spawn environment without the gate address and token, 10 s per run with a tree kill (a timeout is reported as
+  the runtime, or `cmd.exe` for the first run, not answering within 10 s). With the switch off the
+  output must be exactly `{"decision":"allow"}`; with the switch on, the real script and runtime and no gate
+  address, exactly the script's "payload is not JSON" deny; both exit 0. A mismatch refuses the session, naming
+  what was seen and the likely causes (a Command Processor `AutoRun`, a blocked `cmd`, a runtime that does not run
+  as Node). The switch-off run (`cmd` built-ins only) runs at every gate start, so an `AutoRun` added mid-run
+  refuses the next session; only the switch-on pass is cached for the app run, per runtime, script and command.
+- **Paths.** `isExactPath` in `agy-ladder-adapter.ts` treats only a canonical `C:\…` backslash spelling that is
+  not `suspiciousWindowsPath` as exact; a `/` spelling is one pi's resolution rewrites, so it asks. The plan-artifact
+  allowance and a `Cwd` argument inside the workspace use that test.
+- **Cost.** The user's own `agy` runs ClaudeUI's entry on every tool call (its switch-off branch: built-ins only).
+- **Residuals.** The script writes its answer and the process crashes before exit (two answers, invalid, fails
+  open); a hang past agy's 60 s (the script's own deadline is 15 s); intermittent `AutoRun` output after the
+  self-test passed. The tripwire is the backstop, and issue #313 tracks its gap: a `deny` record whose call ends
+  `failed` without agy's `tool call denied by pre-tool hook:` text is not tripped.
 
 Revisit when `agy` enforces its own rules over ACP: the hook may then shrink to what `agy` cannot express (path
 containment, agent-control paths).

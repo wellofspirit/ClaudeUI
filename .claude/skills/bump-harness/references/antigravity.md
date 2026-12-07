@@ -19,9 +19,10 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   `EQHXZ8M8AV` (`src/core/harness/install/macos-codesign.ts`). The installer makes this check
   for an untested version, **not** after that version becomes the tested pin.
 - `src/shared/harness-manifests/antigravity.json`: move `tested` and `floor` together. Review the
-  release's four macOS/Linux asset names and `archiveSha256` values against the GitHub release
+  release's six asset names (macOS and Linux tarballs, Windows zips; arm64 and x64) and `archiveSha256` values against the GitHub release
   API's `assets[].digest` for `google-antigravity/antigravity-cli` (tag `<version>`, no `v`),
-  checking each downloaded archive. No `SHA256SUMS` file. Windows remains disabled. Live sessions
+  checking each downloaded archive, the Windows zips too (the installer does no Authenticode check, so the
+  digest is the only proof there). No `SHA256SUMS` file. Live sessions
   and dispatch targets check `initialize.agentInfo.version` against the manifest floor before
   new/resume; an older or unreadable version is refused. The H4 table assumes that floor.
 - Update the tested-version stamps in `docs/protocol-agy/README.md`. Separate behaviour verified
@@ -56,9 +57,21 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   until the original question is answered. If it changes, revisit the matcher in
   `src/core/antigravity/agy-runner.ts` and the fixture in `src/core/antigravity/__tests__/AntigravitySession.test.ts`.
 
+- Windows: re-run the Windows hook probe on the new binary, in an isolated profile (`HOME` and `USERPROFILE`
+  both pointing at a scratch folder, `--model gemini-4-hydrogen-low`). Check that agy still runs a hook as
+  `cmd /s /c "<command>"` without `/d`; that a printed decision with CRLF is honoured and a deny's reason
+  reaches the model; that a hook error and a second erroring handler still behave as ADR-126's Windows
+  subsection records; that a `cmd.bat` in the workspace defeats the hook without
+  `NoDefaultCurrentDirectoryInExePath=1` and not with it; that a 24 KB payload needs no stdin drain; and the
+  entry matrix (switch off, runtime ok, crash, missing script, missing runtime, unset variable, a path with
+  spaces, `&`, `%`, parentheses and a non-ASCII segment) against the real entry strings. Also confirm
+  `session/list` still answers `/C:/…` cwds and `conversations clean` still reads `USERPROFILE`. The entry
+  self-test (`agy-entry-selftest.ts`) must pass on the new binary.
+
 ## Gates
 
-- `postinstall` and `bun run ensure` install the tested managed copy on supported hosts (Windows skips).
+- `postinstall` and `bun run ensure` install the tested managed copy on every host with a manifest asset
+  (macOS, Linux and Windows).
   `bun run update-antigravity` reinstalls it after a bump. The suite does not select that
   copy automatically: set `CLAUDEUI_ANTIGRAVITY_CLI` to the executable just installed.
 - `AGY_INTEGRATION_TESTS=1 bun run test:integration src/integration/antigravity`. Check that

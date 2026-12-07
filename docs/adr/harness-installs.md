@@ -39,8 +39,7 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
   a saved `bundled` for any unbundled harness reads as that default.
 - **Resolution order**: on a supported host, the per-harness environment override (`CLAUDEUI_CLAUDE_CLI`,
   `CLAUDEUI_OPENCODE_CLI`, `CLAUDEUI_PI_CLI`, `CLAUDEUI_ANTIGRAVITY_CLI`; no UI; must name a file or it is ignored
-  with one warning), then the selection, then (Claude Code only) the bundled copy. Antigravity is disabled on
-  Windows even with an override. For the unbundled engines a selection that cannot be honoured resolves to nothing with
+  with one warning), then the selection, then (Claude Code only) the bundled copy. For the unbundled engines a selection that cannot be honoured resolves to nothing with
   the reason ("<Label> <version> is not installed", "No version of <Label> is installed", or the System reason):
   there is no fallback to a vendored copy and an unusable System choice does not fall back to ClaudeUI's copy.
   The answer is cached per harness and recomputed on an install, a selection change or a finished detection, so
@@ -67,7 +66,8 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
 ### §3 Detection classifies, it does not just list
 
 Resolver and detection together (§2-3) mean spawns never wait on a probe. Detection searches PATH, the npm global
-prefix and each harness's own install directories (on macOS and Linux also the login shell's PATH, read once). A
+prefix and each harness's own install directories (Antigravity's native installers: `~/.local/bin/agy` and, on Windows,
+`%LOCALAPPDATA%\agy\bin\agy.exe`; on macOS and Linux also the login shell's PATH, read once). A
 Windows npm `.cmd` shim resolves to the real executable (for pi, its `cli.js`). Each candidate runs `--version` in an
 isolated environment and gets one label:
 
@@ -98,7 +98,8 @@ no override.
   metadata names the tarball, which must itself be on `https://registry.npmjs.org/`; only
   `package/bin/opencode[.exe]` is kept); pi and Antigravity from GitHub release assets, whose redirects may go only to
   `release-assets.githubusercontent.com`. Antigravity's asset comes from `google-antigravity/antigravity-cli`,
-  tag `<version>` (no `v`). Both version lists and **untested** Antigravity asset digests come from `api.github.com`. HTTPS only,
+  tag `<version>` (no `v`): `agy_cli_<mac|linux|windows>_<arm64|x64>`, a `.tar.gz` on macOS and Linux (glibc) and a
+  `.zip` on Windows, whose executable is `antigravity.exe` (`antigravity` elsewhere), kept flat. Both version lists and **untested** Antigravity asset digests come from `api.github.com`. HTTPS only,
   redirects followed by hand and checked hop by hop, any other host fails the install. Requests use the proxy-aware
   `fetch` of the judge (`services/net-fetch.ts`).
 - **Verification**: a tested version is checked against SHA-256 digests reviewed into this repo (the manifest,
@@ -106,7 +107,8 @@ no override.
   `binarySha256`; pi: `archiveSha256` and its `SHA256SUMS` entry; Antigravity: the archive SHA-256 must match
   the reviewed `archiveSha256`, with no API request). For an untested version
   the publisher hash (npm `integrity`, pi `SHA256SUMS`, Antigravity's API asset digest) checks for corruption, not a
-  compromised release. For Antigravity on macOS the signature check below also applies. An untested install is
+  compromised release. For Antigravity on macOS the signature check below also applies; on Windows an untested
+  version is verified by that digest alone (no Authenticode check). An untested install is
   recorded `publisher` and labelled untested. A version outside [floor, ceiling) is refused before any download.
   After verification the staged executable's isolated `--version` must print the version being installed.
 - **Antigravity on macOS**: a version other than the tested pin must also carry a valid Developer ID signature from
@@ -193,13 +195,13 @@ needs no loose native addon (voice-capture is in the renderer, ADR-098).
   failing, changing nothing, only when the move is refused; close sessions first (a running pi loads assets relative
   to its executable). `ensure-*` skips a harness `harnessInstallable` says no to (no release for this platform).
   `postinstall` runs the same four-member group as `bun run ensure`: Claude Code plus the tested opencode, pi and
-  Antigravity (added 2026-12-05; skipped on Windows). No packaging target runs the three managed installs. The opencode and
+  Antigravity (added 2026-12-05; on Windows since 2026-12-07). No packaging target runs the three managed installs. The opencode and
   pi integration suites use the real store; Antigravity's uses `CLAUDEUI_ANTIGRAVITY_CLI` or `~/.local/bin/agy`.
   Each skips when its executable is missing. pi's version-exact docs are read from `vendor/pi-src/`.
 - **`claudeui-server` gets no special path**: a fresh server has no managed opencode, pi or Antigravity until an
   admin installs them from Settings › Harnesses › Installed in its web UI.
 - **Installable** (`harnessInstallable`): opencode and pi when the manifest has a release for the host's platform
-  key; Antigravity on macOS or Linux, x64 or arm64, when the manifest has that asset; Claude Code never.
+  key; Antigravity on macOS, Linux or Windows, x64 or arm64, when the manifest has that asset; Claude Code never.
 - **Upgrade from a bundled release**: on the first launch without bundled engines one sheet lists the harnesses
   this profile has used, with one Install for their Tested versions. "Used" means a `session_meta` row for that
   engine (past sessions only; a sign-in or config file does not count). A harness is offered only when nothing

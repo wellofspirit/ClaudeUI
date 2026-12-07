@@ -11,16 +11,50 @@ sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use
 
 - Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.25**;
   the floor is the pin and the exclusive ceiling is **2.0.0**.
-- The managed assets are the macOS and Linux (glibc) tarballs for arm64 and x64. Windows is
-  disabled, including system installs and executable overrides. Development `postinstall` and
-  `bun run ensure` install the tested copy on supported hosts and skip it on Windows.
+- The managed assets are the macOS and Linux (glibc) tarballs and the Windows zips, for arm64 and
+  x64 (the Windows executable in the zip is `antigravity.exe`). Development `postinstall` and
+  `bun run ensure` install the tested copy on every one of these hosts. See [Windows](#windows).
 - The tested archive comes directly from the release URL and must match the reviewed manifest
   digest; it needs no GitHub API quota. For an untested version the installer checks the named
   asset's SHA-256 in the GitHub release API. On macOS an untested
   download must pass `codesign --verify --strict` for Google's Developer ID team `EQHXZ8M8AV`
-  before the staged executable is run. See [ADR-082](../adr/harness-installs.md).
+  before the staged executable is run; on Windows the digest is the only check (no Authenticode).
+  See [ADR-082](../adr/harness-installs.md).
 - Managed launches carry `AGY_CLI_DISABLE_AUTO_UPDATE=true`: replacing the executable in place
   would break the pin. ClaudeUI does not manage updates of a system install.
+
+## Windows
+
+Probed on 1.5.25, Windows x64 (`antigravity.exe`). The policy is in ADR-126's Windows subsection
+([permissions](../adr/permissions.md)); these are the observations it rests on.
+
+- **Install.** The official installer puts `agy.exe` at `%LOCALAPPDATA%\agy\bin\agy.exe`; detection
+  searches it besides PATH, and the version floor refuses an older copy there. The managed copy is
+  `<store>/antigravity/<version>/antigravity.exe`.
+- **Hook invocation.** agy runs a hook as `cmd /s /c "<command>"` (read from `%CMDCMDLINE%`), without
+  `/d`: a Command Processor `AutoRun` runs first and prints into the same stdout, and `/s` makes the
+  command run exactly as written. A `PreToolUse` payload carries Windows paths, `toolCall.name`
+  (for example `read_file`) and `lastUserInput`.
+- **Answers.** A decision printed by `echo` (CRLF-terminated) is honoured; a deny's reason reaches
+  the model verbatim. A hook error (exit 1, no stdout) fails open, as on POSIX. A hook that never
+  reads stdin works with a 24 KB payload, so no drain is needed (`more` pauses at 65,534 lines).
+  `cmd /s /c` waits for a GUI-subsystem runtime (Electron with `ELECTRON_RUN_AS_NODE`) as for
+  `node.exe`. A second `PreToolUse` handler that errors does not defeat a deny.
+- **A `cmd.bat` in agy's working directory defeats the hook**: agy (Go) refuses to run a bare command
+  that resolves to a file in its working directory, the hook fails to start and fails open. With
+  `NoDefaultCurrentDirectoryInExePath=1` in agy's environment the deny holds again. The cost: a
+  command agy runs through `cmd` no longer finds a program in the current folder without `.\`.
+  agy's agent runs its commands in PowerShell.
+- **Sessions.** `session/list` answers a row's `cwd` as a URI path, `/C:/Users/me/ws`; ClaudeUI
+  reads it as `C:\Users\me\ws` (`agyRowCwd` in `src/core/services/antigravity-session-list.ts`).
+- **Delete and homes.** agy finds its home through `USERPROFILE` (not `HOME`), so a clean private
+  home sets both. `agy --gemini-dir` is an `acp` flag only: print mode and `conversations clean` are
+  isolated by the home folder. The private home's `.gemini` is a directory symlink, with a junction
+  when the symlink needs privileges the user lacks. The sign-in is in the per-user Windows
+  Credential Manager whatever the home folder.
+- **Brain reads.** Windows has no `O_NOFOLLOW`: the reader of a child's brain folder relies on its
+  `lstat` (a link is not a file), the inode and link-count comparison after the open and the
+  directory-chain recheck (`agy-brain.ts`).
 
 ## Sign-in loss: upstream #1959
 
@@ -163,7 +197,8 @@ is not the end of the UI turn while another remains outstanding.
 
 ## Sessions: list, replay, resume and delete
 
-- `session/list` returns `sessions` rows with `sessionId`, `cwd`, `title`, `updatedAt`. The pin
+- `session/list` returns `sessions` rows with `sessionId`, `cwd` (on Windows `/C:/…`, see
+  [Windows](#windows)), `title`, `updatedAt`. The pin
   ignored the `cwd` filter and cursor and returned no `nextCursor`. The list spans workspaces;
   child conversations and new sessions without prompts did not appear. ClaudeUI groups by cwd.
 - `session/load` streams the replay **before its response**: user text, thoughts if the turn had
@@ -185,7 +220,7 @@ for child conversations. Neither the sidebar nor the history reader decodes the 
 **Delete is not an ACP method.** ClaudeUI uses `agy conversations clean`. It takes **no**
 `--gemini-dir`. When targeting a non-default directory, use a private `HOME` whose `.gemini`
 points to the isolated data directory. Dry-run the isolated id before a real delete. This HOME
-isolation was probed on macOS, **not Linux**.
+isolation was probed on macOS and Windows (there with `USERPROFILE` as well), **not Linux**.
 
 - A dry run names the main conversation and subagents it would delete. ClaudeUI admits full,
   lowercase ids, not CLI prefixes, locks the conversations and quiesces its holders before the
@@ -227,8 +262,10 @@ The running hook asks its session's gate for the shared ladder's verdict over lo
   rules and session grants can authorize the call: agy otherwise asks natively even in auto.
   For a card, the gate evaluates the actual request again and rechecks path facts on answer.
 - From 1.5.25 a hook error (nonzero exit, timeout, missing runtime, invalid JSON or unknown decision) **fails open**.
-  Empty stdout defers; `{}` denies with no reason. ClaudeUI drains stdin and returns an explicit decision with exit
-  zero, denying unless the script returned a recognized decision with its completion marker. The script's deadline
+  Empty stdout defers; `{}` denies with no reason. agy runs the entry with `sh -c` (on Windows `cmd /s /c`,
+  see [Windows](#windows)). The POSIX wrapper drains stdin and returns an explicit decision with exit
+  zero, denying unless the script returned a recognized decision with its completion marker; the
+  Windows entry drains nothing, prints the script's bare JSON (no marker) or the deny, and always exits zero. The script's deadline
   is 15 s from process start. If agy cannot spawn the wrapper or kills it at its 60 s timeout, the call can run.
 - The file itself can fail open in agy. Valid JSON isn't enough: one malformed sibling can
   prevent **all** hooks in that file from loading. For example, `timeout` must be an integer

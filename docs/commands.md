@@ -20,7 +20,7 @@ source file, incremental typecheck) is in the root `CLAUDE.md`, "Fast loop".
 
 - `bun run ensure` — the Claude Code binary and the tested opencode, pi and Antigravity, together; `postinstall` runs it after the native rebuild
 - `bun run ensure-cli` / `update-cli` — (re)build the patched `bun-claude` binary and boot-probe it; version pinned by `package.json#claudeCliVersion`, which must equal `src/shared/harness-manifests/claude.json#tested`
-- `bun run ensure-opencode` / `ensure-pi` / `ensure-antigravity` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it. Antigravity installs on supported macOS and Linux hosts and skips on Windows
+- `bun run ensure-opencode` / `ensure-pi` / `ensure-antigravity` — install the tested version (`src/shared/harness-manifests/<id>.json#tested`) into the managed store through the app's own installer (`CLAUDEUI_HARNESS_STORE` moves the store); `update-*` reinstalls it. Antigravity installs on macOS, Linux and Windows hosts (x64 and arm64)
 - `bun run rebuild:native` — rebuild native modules (node-pty) for the Electron ABI; `postinstall` already does this
 
 Only Claude Code is vendored (`vendor/claude-cli`). opencode, pi and Antigravity install into ClaudeUI's managed store
