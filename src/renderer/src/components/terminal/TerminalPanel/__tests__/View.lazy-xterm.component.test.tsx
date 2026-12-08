@@ -75,6 +75,13 @@ vi.mock('@xterm/xterm/css/xterm.css', () => ({}))
 
 const TAB: TerminalTab = { id: 'term-1', title: 'Terminal', cwd: '/d/repo' }
 
+/**
+ * The lazy chunk resolves through a fresh module registry, so its first import transforms
+ * XTermInstance and its imports on demand. Under a full parallel suite that alone passed
+ * `waitFor`'s 1 s default; what is asserted is that it mounts, not how fast.
+ */
+const LAZY_CHUNK_WAIT = { timeout: 10_000 }
+
 function viewProps(tabs: TerminalTab[], activeId: string | null): TerminalPanelViewProps {
   return {
     style: {},
@@ -145,7 +152,10 @@ describe('TerminalPanelView — lazy XTermInstance', () => {
     expect(rtl.screen.getByText('Loading terminal…')).toBeInTheDocument()
     expect(rtl.screen.queryByTestId('XTermInstance')).toBeNull()
 
-    await rtl.waitFor(() => expect(rtl.screen.getByTestId('XTermInstance')).toBeInTheDocument())
+    await rtl.waitFor(
+      () => expect(rtl.screen.getByTestId('XTermInstance')).toBeInTheDocument(),
+      LAZY_CHUNK_WAIT
+    )
 
     expect(xtermLoaded.current).toBe(true)
     expect(rtl.screen.queryByText('Loading terminal…')).toBeNull()
@@ -156,7 +166,10 @@ describe('TerminalPanelView — lazy XTermInstance', () => {
     // mean the desktop had stopped fitting its width to the panel, which is the
     // behavior every other surface's shell is sized from.
     rtl.render(<TerminalPanelView {...viewProps([TAB], TAB.id)} />)
-    await rtl.waitFor(() => expect(rtl.screen.getByTestId('XTermInstance')).toBeInTheDocument())
+    await rtl.waitFor(
+      () => expect(rtl.screen.getByTestId('XTermInstance')).toBeInTheDocument(),
+      LAZY_CHUNK_WAIT
+    )
     expect(rtl.screen.queryByTestId('XTermInstance.panWrapper')).toBeNull()
   })
 })
