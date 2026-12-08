@@ -945,6 +945,7 @@ export type AgyTargetRunner = Pick<
   | 'sessionId'
   | 'sessionGate'
   | 'currentMode'
+  | 'autoAvailable'
   | 'lastReportedModel'
   | 'setMode'
   | 'interrupt'
@@ -1071,12 +1072,12 @@ export type PendingForwardedApproval = (
 export type TurnReturn = DispatchResult & { needsReport?: true; capNote?: string }
 
 /**
- * Prefixed to every prompt a Claude TARGET receives (ADR-088). cli.js's own
- * auto-mode judge sees only the target's transcript, where the dispatch prompt
- * is a `user` message — without this it would read another agent's words as
- * the user's own authorisation. pi/opencode targets need none (ClaudeUI's
- * judge reads the PARENT transcript with a `dispatch:<engine>` subagent
- * header).
+ * Prefixed to every initial prompt a Claude or Antigravity TARGET receives
+ * (ADR-088). Their own harness monitors see only the target's transcript, where
+ * the dispatch prompt arrives as a `user` message — without this, intent-based
+ * monitors could read another agent's words as the user's own authorisation.
+ * pi/opencode targets need none (ClaudeUI's judge reads the PARENT transcript
+ * with a `dispatch:<engine>` subagent header).
  */
 export const DISPATCH_PROMPT_PREAMBLE =
   'Task delegated to you by another agent acting for the user:\n\n'

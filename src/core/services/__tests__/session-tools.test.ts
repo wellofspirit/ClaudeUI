@@ -1732,10 +1732,11 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       }
     )
 
-    it('get, read, usage and stop still refuse an X-Agent, owned or not', async () => {
+    it('get, read, usage and stop refuse an X-Agent, guiding owners to session_message without leaking to others', async () => {
       const p = born('xa-verbs')
+      const other = born('xa-verbs-other')
       const x = xAgent(p)
-      for (const session of [x.id, x.harnessRef]) {
+      for (const session of [x.id, x.harnessRef, 'worker']) {
         for (const out of [
           await sessionRead(p.caller, { session }),
           await sessionGet(p.caller, { session }),
@@ -1743,8 +1744,25 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
           sessionUsage(p.caller, { session })
         ]) {
           expect(out.isError).toBe(true)
-          expect(out.text).toMatch(/That is a dispatch target, not a session you can address/)
+          expect(out.text).toMatch(/X-Agent \(subagent\).*use session_message/)
         }
+      }
+      // Another session gets no hint or name leak.
+      for (const session of [x.id, x.harnessRef]) {
+        const out = await sessionGet(other.caller, { session })
+        expect(out.isError).toBe(true)
+        expect(out.text).toMatch(/That is a dispatch target, not a session you can address/)
+      }
+      const otherByName = await sessionGet(other.caller, { session: 'worker' })
+      expect(otherByName.isError).toBe(true)
+      expect(otherByName.text).toMatch(/No session matches "worker"/)
+
+      // A stopped owned X-Agent is named as stopped rather than pointing to session_message.
+      const stopped = xAgent(p, { name: 'done-worker', state: 'stopped' })
+      for (const session of [stopped.id, 'done-worker']) {
+        const out = await sessionGet(p.caller, { session })
+        expect(out.isError).toBe(true)
+        expect(out.text).toMatch(/stopped X-Agent \(subagent\)/)
       }
       expect(messenger.message).not.toHaveBeenCalled()
     })

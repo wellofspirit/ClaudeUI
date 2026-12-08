@@ -139,6 +139,23 @@ export function claudeAutoModeDisabled(
 }
 
 /**
+ * Whether Antigravity's 'auto' permission mode is usable given the cached model
+ * catalog. Negative gate before spawn (matching Claude's posture): returns false
+ * only when the catalog affirmatively reports `supportsAutoMode === false` on
+ * every Antigravity model (i.e. `agy` did not list `auto` in `availableModes`).
+ * Empty lists, cold caches, and older snapshots without the flag read as
+ * available; `AgyRunner.applyMode()` remains the authoritative safety net and
+ * degrades cleanly to `default` (Ask) if `agy` does not offer `auto` at spawn.
+ */
+export function antigravityAutoModeAvailable(
+  models: Pick<ModelInfo, 'engineId' | 'supportsAutoMode'>[]
+): boolean {
+  const agyModels = models.filter((m) => m.engineId === 'antigravity')
+  if (agyModels.length === 0) return true
+  return !agyModels.every((m) => m.supportsAutoMode === false)
+}
+
+/**
  * Whether a session on the given engine may be in 'auto' permission mode. The
  * engine is part of the question: Claude's gates are Claude's, Antigravity's
  * is agy's, and a session on opencode or pi, whose auto mode is ClaudeUI's own,
@@ -153,11 +170,13 @@ export function claudeAutoModeDisabled(
  *   the setting over and this function, not the caller, decides whom it binds.
  * - The account gate: `claudeAutoModeAvailable`'s model-fetch-derived answer.
  *
- * For an Antigravity session, one positive gate (ADR-125): its auto mode is
- * agy's own, which agy offers only on some accounts and platforms, so Auto is
- * available only when the live session reports it (`liveAutonomyModes`, the
- * session status's `capabilities.autonomyModes`, includes `full`). Before a
- * session has reported, nothing is known, and it starts in Ask.
+ * For an Antigravity session (ADR-125): its auto mode is agy's own, which agy
+ * offers only on some accounts and platforms. Once a live session has reported
+ * its capabilities (`liveAutonomyModes`), that live report is authoritative
+ * (`includes('full')`). Before spawn (`liveAutonomyModes` omitted), it uses
+ * `antigravityAutoModeAvailable(models)` so the user's default Auto mode is
+ * honoured unless the cached catalog affirmatively reports no auto support; if
+ * `agy` refuses `auto` on spawn, `AgyRunner.applyMode()` degrades to Ask.
  *
  * Every site that seeds or offers a mode asks this: the mode a run starts in
  * (`bootstrapPermissionMode`), the engine switch, the Shift+Tab cycle and the
@@ -170,7 +189,10 @@ export function autoModeAvailableForEngine(
   liveAutonomyModes?: readonly AutonomyMode[]
 ): boolean {
   const engine = engineId ?? 'claude'
-  if (engine === 'antigravity') return liveAutonomyModes?.includes('full') ?? false
+  if (engine === 'antigravity') {
+    if (liveAutonomyModes !== undefined) return liveAutonomyModes.includes('full')
+    return antigravityAutoModeAvailable(models)
+  }
   if (engine !== 'claude') return true
   return !claudeDisabledBySettings && claudeAutoModeAvailable(models)
 }

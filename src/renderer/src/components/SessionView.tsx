@@ -299,12 +299,17 @@ export function SessionView(): React.JSX.Element {
         // than step in and be bounced), or the launch-time model info reports that
         // no available model supports it. opencode's and pi's 'auto' is ClaudeUI's
         // own judged mode with neither gate, so it is always offered there.
-        // Antigravity's is agy's own: offered only once the session reports it (ADR-125).
+        // Antigravity's is agy's own: once live, the session's capabilities
+        // are authoritative; pre-spawn, the cached catalog decides (ADR-125).
+        const liveAutonomyModes =
+          session?.sdkActive && session?.status.sessionId
+            ? session.status.capabilities.autonomyModes
+            : undefined
         const autoAvailable = autoModeAvailableForEngine(
           session?.selectedEngineId,
           state.availableModels,
           state.autoModeDisabledBySettings,
-          session?.status.capabilities.autonomyModes
+          liveAutonomyModes
         )
         const next = nextPermissionMode(permissionMode, { canPlan, autoAvailable })
         state.changePermissionMode(activeSessionId, next)

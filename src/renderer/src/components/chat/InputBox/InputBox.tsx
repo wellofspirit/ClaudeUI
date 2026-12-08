@@ -1120,13 +1120,14 @@ export function InputBox(): React.JSX.Element {
         sessionEngineId ?? effectiveEngineId,
         models,
         autoModeDisabledBySettings,
-        capabilities.autonomyModes
+        liveBackend ? capabilities.autonomyModes : undefined
       ),
     [
       sessionEngineId,
       effectiveEngineId,
       models,
       autoModeDisabledBySettings,
+      liveBackend,
       capabilities.autonomyModes
     ]
   )

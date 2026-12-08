@@ -156,4 +156,29 @@ describe('InputBox and auto mode turned off in Claude settings', () => {
       expect(lastProps?.permissionMode).toBe('auto')
     }
   )
+
+  it('antigravity: pre-spawn offers Auto, live session without full disables Auto', async () => {
+    activeSessionOn('antigravity')
+    await mount()
+    expect(lastProps?.autoAvailable).toBe(true)
+
+    await act(async () => {
+      seedSession(ROUTE, {
+        cwd: '/test/cwd',
+        selectedEngineId: 'antigravity',
+        permissionMode: 'default',
+        sdkActive: true,
+        status: {
+          ...useSessionStore.getState().sessions[ROUTE].status,
+          engineId: 'antigravity',
+          sessionId: 'agy-live-1',
+          capabilities: {
+            ...useSessionStore.getState().sessions[ROUTE].status.capabilities,
+            autonomyModes: ['plan', 'ask', 'autoEdit']
+          }
+        }
+      })
+    })
+    expect(lastProps?.autoAvailable).toBe(false)
+  })
 })
