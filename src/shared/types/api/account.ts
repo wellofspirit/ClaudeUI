@@ -27,6 +27,12 @@ export interface AccountAPI {
    * read them from the ChatGPT backend first; without it the last known map comes back.
    */
   fetchChatgptLimits(refresh?: boolean): Promise<ChatgptRateLimits>
+  /**
+   * Antigravity's quota windows (ADR-071 §6), read through agy's own `agy usage`. `refresh` asks
+   * agy again (at most once a minute); without it the last reading comes back. Null when agy is
+   * not installed or not signed in.
+   */
+  fetchAgyLimits(refresh?: boolean): Promise<AccountLimits | null>
   fetchBlockUsage(): Promise<BlockUsageData>
   /** Filter usage analytics to one account email (null = all accounts) */
   setUsageAccountFilter(account: string | null): Promise<void>

@@ -6,6 +6,7 @@
 import { usageFetcher } from '../services/usage-fetcher'
 import { chatgptRateLimits } from '../shared-providers/chatgpt-rate-limits'
 import { readAccountLimits } from '../services/usage-provider'
+import { agyQuota } from '../antigravity/agy-quota'
 import { sanitizeUsageWindowQuery, usageWindowSummary } from '../services/usage-window-ledger'
 import {
   buildUsageDashboard,
@@ -45,6 +46,19 @@ export function usageMeteringCommands(): Array<Omit<CommandRegistration, 'transp
       handler: async (refresh?: boolean) => {
         if (refresh) await chatgptRateLimits.refresh()
         return chatgptRateLimits.snapshot()
+      }
+    },
+    /**
+     * Antigravity's quota windows (ADR-071 §6), for the sidebar popup. Its own channel because
+     * `usage:limits` with `refresh` spends Claude refresh grants and has one caller in the app;
+     * this one spawns only `agy usage`, under the reader's floor and single flight.
+     */
+    {
+      channel: 'usage:agy-limits',
+      capability: 'config',
+      kind: 'query',
+      handler: async (refresh?: boolean) => {
+        return agyQuota.read({ refresh: !!refresh })
       }
     },
     /**

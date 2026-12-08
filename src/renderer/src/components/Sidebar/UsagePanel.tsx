@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useSessionStore } from '../../stores/session-store'
 import type {
+  AccountLimits,
   AccountUsage,
   ChatgptAccountLimits,
   ExtraUsage,
@@ -129,9 +130,56 @@ export function ExtraUsageBar({ extra }: { extra: ExtraUsage }): React.JSX.Eleme
  * rows (orchestrator ruling, round 2).
  */
 function chatgptWindowLabel(kind: string): string {
-  return windowKindLabel(kind).replace(
-    /(^|[\s-])([a-z])/g,
-    (_, before, first) => `${before}${first.toUpperCase()}`
+  return titleCaseLength(windowKindLabel(kind))
+}
+
+/** `5-hour` → `5-Hour`, `limit` → `Limit`: the panel's title case, for a window's length. */
+function titleCaseLength(text: string): string {
+  return text.replace(/(^|[\s-])([a-z])/g, (_, before, first) => `${before}${first.toUpperCase()}`)
+}
+
+/**
+ * Antigravity's quota (ADR-071 §6), read through agy's own `agy usage`: one native Google
+ * account whose model groups each have a 5-hour and a weekly limit, so the bars are named by
+ * length AND group (`5-Hour Gemini`, `7-Day Claude and GPT`). Only the length is title-cased:
+ * the group is agy's own name.
+ *
+ * A reading that could not be taken says so (sign in, or the reason) rather than drawing 0 %
+ * bars; a refresh that failed after a good reading keeps the bars and says they are old.
+ */
+export function AgyUsageBlock({ limits }: { limits: AccountLimits }): React.JSX.Element {
+  const { state, windows } = limits
+  return (
+    <div data-testid="UsagePanel.googleAccount" data-id={limits.label} className="mb-2 last:mb-0">
+      <div className="text-[10px] text-text-secondary font-medium truncate mb-1">
+        {limits.label}
+      </div>
+      {state === 'needs-sign-in' ? (
+        <div className="text-[9px] text-text-muted">Sign in to Antigravity to see its quota</div>
+      ) : windows.length === 0 ? (
+        <div className="text-[9px] text-text-muted" title={limits.error}>
+          Quota unavailable
+        </div>
+      ) : (
+        <>
+          {windows.map((w) => {
+            const [length, ...rest] = w.label.split(' ')
+            return (
+              <UsageProgressBar
+                key={w.kind}
+                label={[titleCaseLength(length), ...rest].join(' ')}
+                window={w}
+              />
+            )
+          })}
+          {state === 'stale' && (
+            <div className="text-[9px] text-text-muted" title={limits.error}>
+              Last refresh failed; showing the previous reading
+            </div>
+          )}
+        </>
+      )}
+    </div>
   )
 }
 
@@ -255,6 +303,26 @@ export function UsagePanel({
     void loadChatgptLimits(true)
   }, [loadChatgptLimits])
   const chatgptAccounts = Object.entries(chatgptLimits ?? {})
+  // Antigravity's quota: popup-local, like the dashboard's limits (nothing else reads it). The
+  // cached reading first, so the bars show at once, then a refresh, which agy-quota floors to
+  // once a minute (each read is a six-second agy process).
+  const [agyLimits, setAgyLimits] = useState<AccountLimits | null>(null)
+  const mounted = useRef(true)
+  const loadAgyLimits = useCallback(async (refresh: boolean) => {
+    try {
+      const reading = await window.api.fetchAgyLimits(refresh)
+      if (mounted.current) setAgyLimits(reading)
+    } catch {
+      // Keep what is on screen: a failed read is not evidence the last reading is wrong.
+    }
+  }, [])
+  useEffect(() => {
+    mounted.current = true
+    void loadAgyLimits(false).then(() => loadAgyLimits(true))
+    return () => {
+      mounted.current = false
+    }
+  }, [loadAgyLimits])
 
   const currentBlock = blockUsage?.currentBlock
 
@@ -350,6 +418,12 @@ export function UsagePanel({
           ))}
         </div>
       )}
+      {agyLimits && (
+        <div data-testid="UsagePanel.google" className="mt-2 pt-1.5 border-t border-border/30">
+          <div className="text-[9px] text-text-muted mb-1">Google (Antigravity)</div>
+          <AgyUsageBlock limits={agyLimits} />
+        </div>
+      )}
       {/* Block usage summary */}
       {blockSummary && (
         <div className="mt-2 pt-1.5 border-t border-border/30">
@@ -378,13 +452,14 @@ export function UsagePanel({
           >
             Details →
           </button>
-          {usage && (
+          {(usage || agyLimits) && (
             <button
               data-testid="UsagePanel.refresh"
               onClick={(e) => {
                 e.stopPropagation()
                 onRefresh()
                 void loadChatgptLimits(true)
+                void loadAgyLimits(true)
               }}
               className="flex items-center justify-center w-5 h-5 rounded hover:bg-bg-hover transition-colors cursor-default"
               title="Refresh usage"

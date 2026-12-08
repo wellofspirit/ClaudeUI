@@ -53,6 +53,7 @@ import {
   type RemoteLimitRow
 } from './db'
 import { chatgptRateLimits } from '../shared-providers/chatgpt-rate-limits'
+import { agyQuota } from '../antigravity/agy-quota'
 import { credentialSync } from '../auth/vault/CredentialSync'
 import { buildClaudeAccountRef, hostAccountsDir } from '../host'
 import { getSecurestorageEnv } from '../sdk/securestorage-env'
@@ -449,9 +450,25 @@ const chatgptLimitsProvider: LimitsProvider = {
   }
 }
 
+/**
+ * Antigravity's one native Google account (ADR-071 §3: `antigravity:google:native`), read through
+ * agy's own `agy usage` — ClaudeUI never holds that credential. No refresh grant is involved, so
+ * the reader's own floor and single flight are the whole cost control (`agy-quota.ts`).
+ */
+const googleLimitsProvider: LimitsProvider = {
+  vendorId: 'google',
+  async read({ refresh }) {
+    // Never waited for: a six-second agy run must not hold Claude's and ChatGPT's bars (the
+    // single-flighted dashboard Refresh). The reading lands with a `usage:limits-changed` nudge.
+    if (refresh) agyQuota.refreshInBackground()
+    const reading = await agyQuota.read({ refresh: false })
+    return reading ? [reading] : []
+  }
+}
+
 /** Every limits provider, in display order. */
 export function limitsProviders(): LimitsProvider[] {
-  return [claudeLimitsProvider, chatgptLimitsProvider]
+  return [claudeLimitsProvider, chatgptLimitsProvider, googleLimitsProvider]
 }
 
 /** The refreshing read in flight, if any — see {@link readAccountLimits}. */

@@ -215,6 +215,7 @@ const SESSION_IPC_CHANNELS = [
   'usage:fetch',
   'usage:fetch-block',
   'usage:chatgpt-limits',
+  'usage:agy-limits',
   'usage:limits',
   'usage:windows',
   'usage:dashboard',

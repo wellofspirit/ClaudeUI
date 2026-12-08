@@ -17,6 +17,13 @@ import type { EngineModelGroup } from '../../../shared/types'
 let root: string
 let home: string
 let project: string
+/**
+ * The two cap tests write about 2,500 fixture files before the code under test runs. On a Windows
+ * runner (slow disk, Defender scanning each new file) that alone passed the default 5 s; the cap
+ * itself is not timed, so only the fixture gets the room.
+ */
+const FIXTURE_HEAVY_TIMEOUT_MS = 60_000
+
 const saved: Record<string, string | undefined> = {}
 
 function write(file: string, text: string): void {
@@ -121,31 +128,39 @@ describe('Claude Code', () => {
     })
   })
 
-  it('stops reading a tree after MAX_DIR_ENTRIES entries of any kind', () => {
-    const dir = path.join(project, '.claude', 'agents')
-    write(path.join(dir, '0-first.md'), '---\nname: first\n---\n')
-    // Far more junk than the cap, then an agent sorted after all of it.
-    fs.mkdirSync(dir, { recursive: true })
-    for (let i = 0; i < MAX_DIR_ENTRIES + 500; i++) {
-      fs.writeFileSync(path.join(dir, `a-${String(i).padStart(5, '0')}.txt`), '')
-    }
-    write(path.join(dir, 'z-last.md'), '---\nname: last\n---\n')
-    const names = listAgentTypes('claude', project).map((t) => t.type)
-    expect(names).toContain('first')
-    expect(names).not.toContain('last')
-  })
-
-  it('counts entries across the whole tree, not per directory', () => {
-    const dir = path.join(project, '.claude', 'agents')
-    for (let d = 0; d < 5; d++) {
-      fs.mkdirSync(path.join(dir, `d${d}`), { recursive: true })
-      for (let i = 0; i < MAX_DIR_ENTRIES / 4; i++) {
-        fs.writeFileSync(path.join(dir, `d${d}`, `n-${i}.txt`), '')
+  it(
+    'stops reading a tree after MAX_DIR_ENTRIES entries of any kind',
+    () => {
+      const dir = path.join(project, '.claude', 'agents')
+      write(path.join(dir, '0-first.md'), '---\nname: first\n---\n')
+      // Far more junk than the cap, then an agent sorted after all of it.
+      fs.mkdirSync(dir, { recursive: true })
+      for (let i = 0; i < MAX_DIR_ENTRIES + 500; i++) {
+        fs.writeFileSync(path.join(dir, `a-${String(i).padStart(5, '0')}.txt`), '')
       }
-    }
-    write(path.join(dir, 'z-last.md'), '---\nname: last\n---\n')
-    expect(listAgentTypes('claude', project).map((t) => t.type)).not.toContain('last')
-  })
+      write(path.join(dir, 'z-last.md'), '---\nname: last\n---\n')
+      const names = listAgentTypes('claude', project).map((t) => t.type)
+      expect(names).toContain('first')
+      expect(names).not.toContain('last')
+    },
+    FIXTURE_HEAVY_TIMEOUT_MS
+  )
+
+  it(
+    'counts entries across the whole tree, not per directory',
+    () => {
+      const dir = path.join(project, '.claude', 'agents')
+      for (let d = 0; d < 5; d++) {
+        fs.mkdirSync(path.join(dir, `d${d}`), { recursive: true })
+        for (let i = 0; i < MAX_DIR_ENTRIES / 4; i++) {
+          fs.writeFileSync(path.join(dir, `d${d}`, `n-${i}.txt`), '')
+        }
+      }
+      write(path.join(dir, 'z-last.md'), '---\nname: last\n---\n')
+      expect(listAgentTypes('claude', project).map((t) => t.type)).not.toContain('last')
+    },
+    FIXTURE_HEAVY_TIMEOUT_MS
+  )
 
   it('still reads a linked agents root, under the same cap, and never follows a link inside', () => {
     const elsewhere = path.join(root, 'elsewhere')
