@@ -105,8 +105,11 @@ function resetsAtOf(value: unknown): string | null {
   return new Date(ms).toISOString()
 }
 
-/** No stored sign-in, in agy's words (`not authenticated: no stored credentials found`). */
-const SIGNED_OUT = /not authenticated|no stored credentials/i
+/**
+ * No sign-in, in agy's words. 1.5.25 signed out (live): exit 1, empty stdout, stderr
+ * `Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.`
+ */
+const SIGNED_OUT = /please sign in|not authenticated|no stored credentials/i
 
 /** One bucket as a window, or null when it has no usable fraction. */
 function windowOf(group: AgyUsageGroup, bucket: AgyUsageBucket): AccountLimitWindow | null {
@@ -334,7 +337,9 @@ export class AgyQuota {
         env: composed.env,
         // The neutral folder every auxiliary agy runs in: no TCC prompt, no workspace config.
         cwd: PERSISTED_SESSIONS_DIR,
-        maxStdoutBytes: STDOUT_CAP
+        maxStdoutBytes: STDOUT_CAP,
+        // agy says why it failed on stderr (a sign-in it lacks, above all).
+        captureStderr: true
       })
       if (result.timedOut) {
         return {
@@ -347,10 +352,18 @@ export class AgyQuota {
         return { ok: false, error: `agy usage could not start: ${result.error}`, signedOut: false }
       }
       const parsed = parseAgyUsage(result.stdout)
-      if (!parsed.ok && result.code !== 0) {
-        return { ...parsed, error: `${parsed.error} (exit ${result.code})` }
+      if (parsed.ok) return parsed
+      const stderr = (result.stderr ?? '').trim().slice(0, 200)
+      if (result.code !== 0 && stderr) {
+        return {
+          ok: false,
+          error: `agy usage: ${stderr} (exit ${result.code})`,
+          signedOut: SIGNED_OUT.test(stderr)
+        }
       }
-      return parsed
+      return result.code !== 0
+        ? { ...parsed, error: `${parsed.error} (exit ${result.code})` }
+        : parsed
     } catch (err) {
       return {
         ok: false,

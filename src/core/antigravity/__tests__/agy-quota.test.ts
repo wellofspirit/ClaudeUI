@@ -250,12 +250,19 @@ describe('AgyQuota', () => {
       windows: [],
       error: 'agy usage could not start: ENOENT'
     })
+    // agy 1.5.25 signed out, captured live: exit 1, nothing on stdout, the reason on stderr.
     run.mockImplementation(async () => ({
-      stdout: 'Error: not authenticated: no stored credentials found',
+      stdout: '',
+      stderr:
+        'Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n',
       code: 1,
       timedOut: false
     }))
-    expect((await quota.read({ refresh: true }))?.state).toBe('needs-sign-in')
+    expect(await quota.read({ refresh: true })).toMatchObject({
+      state: 'needs-sign-in',
+      error: expect.stringContaining('Please sign in')
+    })
+    expect(run.mock.calls.at(-1)?.[2]).toMatchObject({ captureStderr: true })
   })
 
   it('answers nothing, and spawns nothing, without agy or while it is signed out', async () => {

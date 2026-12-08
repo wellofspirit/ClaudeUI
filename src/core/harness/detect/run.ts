@@ -4,7 +4,7 @@
  * probes all go through here.
  *
  * - `shell: false`, `windowsHide`, stdin closed (a login shell's rc files may
- *   prompt), stderr discarded.
+ *   prompt), stderr discarded unless `captureStderr`.
  * - stdout is capped; bytes past the cap are dropped.
  * - On timeout the whole process tree is killed (`killProcessTree`).
  * - Never rejects: a spawn error, a timeout or a non-zero exit is in the result.
@@ -21,6 +21,8 @@ export interface RunOptions {
   cwd?: string
   /** Windows: pass `args` to the child as one command line, unquoted (`cmd /s /c "…"`). */
   windowsVerbatimArguments?: boolean
+  /** Keep stderr too (capped like stdout) instead of discarding it: a CLI that reports why on stderr. */
+  captureStderr?: boolean
 }
 
 export interface RunResult {
@@ -30,6 +32,8 @@ export interface RunResult {
   timedOut: boolean
   /** The spawn error's message, when the process could not be started. */
   error?: string
+  /** stderr, only with {@link RunOptions.captureStderr}. */
+  stderr?: string
 }
 
 export type RunFn = (
@@ -49,6 +53,8 @@ export function makeRun(spawnFn: SpawnFn = realSpawn): RunFn {
       const max = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT
       const chunks: Buffer[] = []
       let size = 0
+      const errChunks: Buffer[] = []
+      let errSize = 0
       let timedOut = false
       let settled = false
       let child: ReturnType<SpawnFn> | undefined
@@ -57,7 +63,12 @@ export function makeRun(spawnFn: SpawnFn = realSpawn): RunFn {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        resolve({ stdout: Buffer.concat(chunks).toString('utf-8'), timedOut, ...result })
+        resolve({
+          stdout: Buffer.concat(chunks).toString('utf-8'),
+          timedOut,
+          ...(options.captureStderr ? { stderr: Buffer.concat(errChunks).toString('utf-8') } : {}),
+          ...result
+        })
       }
 
       const timer = setTimeout(() => {
@@ -74,7 +85,7 @@ export function makeRun(spawnFn: SpawnFn = realSpawn): RunFn {
         child = spawnFn(command, [...args], {
           shell: false,
           windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
+          stdio: ['ignore', 'pipe', options.captureStderr ? 'pipe' : 'ignore'],
           ...(options.env ? { env: options.env } : {}),
           ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
           ...(options.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {})
@@ -90,6 +101,12 @@ export function makeRun(spawnFn: SpawnFn = realSpawn): RunFn {
         const part = chunk.length > room ? chunk.subarray(0, room) : chunk
         chunks.push(part)
         size += part.length
+      })
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (errSize >= max) return
+        const part = chunk.subarray(0, max - errSize)
+        errChunks.push(part)
+        errSize += part.length
       })
       child.on('error', (err: Error) => finish({ code: null, error: err.message }))
       child.on('close', (code: number | null) => finish({ code: timedOut ? null : code }))
