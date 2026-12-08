@@ -7,7 +7,8 @@
  *
  * Everything goes through agy's own ACP answers, in ClaudeUI's one auxiliary `agy acp` process
  * (`../antigravity/agy-aux.ts`: a deny-all gate, no turn ever, the neutral cwd). Nothing here
- * reads agy's files.
+ * reads agy's files. The one file read: an image a replayed read showed, which agy stores no
+ * bytes for, is read from the user's disk under `attachAgyReplayImages`' cold policy.
  *
  * The list. `session/list {}` is GLOBAL (every cwd; agy ignores the `cwd` filter, P-L1), so the
  * sidebar groups the rows by cwd as it does pi's and opencode's. It is served from the LAST
@@ -66,6 +67,7 @@ import { noteAgyAuthMethods, noteAgySignedIn, noteAgySignedOut } from '../antigr
 import { noteAgyCatalogFromSession } from '../antigravity/model-discovery'
 import { AGY_ZERO_TOTALS, agyStatusLine } from '../antigravity/agy-status-line'
 import { convertAgyReplay } from '../antigravity/history'
+import { attachAgyReplayImages } from '../antigravity/agy-read-image'
 import { getAgyConversationMeta, getSessionMeta } from './db'
 import { isDispatchTargetSession } from './dispatch-target-ledger'
 import { dispatchedCostEntriesFor } from './dispatched-cost-entries'
@@ -773,13 +775,29 @@ async function readThroughReader(sessionId: string, afterLive = false): Promise<
   // The answer carries the account's catalog, as `session/new` does (review minor 4).
   noteAgyCatalogFromSession(read.answer)
   const baseTimestamp = updatedAt !== null && updatedAt > 0 ? updatedAt : Date.now()
-  const { messages, context } = convertAgyReplay(read.updates, { baseTimestamp })
+  const converted = convertAgyReplay(read.updates, { baseTimestamp })
+  const { context } = converted
+  // agy stores no image bytes: an image read's file is read again now, under the cold policy
+  // (any path for a conversation ClaudeUI ran, else only inside its working folder).
+  const messages = await attachAgyReplayImages(read.updates, converted.messages, {
+    ranHere: ranHere(sessionId),
+    cwd: row?.cwd ?? null
+  })
   const statusLine = coldStatusLine(sessionId, context)
   // The load reports agy's default model, not the conversation's (the model-switch bug): no seed.
   const load: EngineHistoryLoad = { messages, statusLine, lastModel: null, lastReasoning: null }
   // A change that came while it read (a turn's end, a delete) makes it stale: not kept.
   if (loadGeneration(sessionId) === generation) cacheLoad(sessionId, load, updatedAt)
   return load
+}
+
+/** ClaudeUI ran this conversation (its interactive sessions write the meta row; a TUI one has none). */
+function ranHere(sessionId: string): boolean {
+  try {
+    return getAgyConversationMeta(sessionId) !== undefined
+  } catch {
+    return false
+  }
 }
 
 /** agy replays the context meter but not usage. A new routing id still owns the same totals;

@@ -866,7 +866,8 @@ export class AntigravitySession extends BaseSession {
               toolResultToolUseId: output.toolUseId,
               result: output.result,
               isError: output.isError,
-              ...(output.fileDiffs ? { fileDiffs: output.fileDiffs } : {})
+              ...(output.fileDiffs ? { fileDiffs: output.fileDiffs } : {}),
+              ...(output.images ? { images: output.images } : {})
             })
           )
           break
@@ -878,7 +879,8 @@ export class AntigravitySession extends BaseSession {
           toolUseId: output.toolUseId,
           result: output.result,
           isError: output.isError,
-          ...(output.fileDiffs ? { fileDiffs: output.fileDiffs } : {})
+          ...(output.fileDiffs ? { fileDiffs: output.fileDiffs } : {}),
+          ...(output.images ? { images: output.images } : {})
         })
         // The call is over: its card (if still open) answers nothing now.
         this.withdrawApprovalsFor(output.toolUseId)

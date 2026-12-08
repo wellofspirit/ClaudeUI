@@ -24,7 +24,13 @@
  */
 import { v4 as uuid } from 'uuid'
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff'
-import type { ChatMessage, ContentBlock, FileDiff, SlashCommandInfo } from '../../shared/types'
+import type {
+  ChatMessage,
+  ContentBlock,
+  FileDiff,
+  SlashCommandInfo,
+  ToolResultImage
+} from '../../shared/types'
 import type { ItemStreamTarget } from '../shared/sync/item-stream'
 import {
   isKnownSessionUpdate,
@@ -76,6 +82,8 @@ export type AcpMapperOutput =
       result: string
       isError: boolean
       fileDiffs?: FileDiff[]
+      /** Images the result showed (an engine's own wrapper fills it: agy's `mapAgyUpdate`). */
+      images?: ToolResultImage[]
     }
   /** `usage_update`: the context window, `used` of `size` tokens. */
   | { kind: 'context'; used: number; size: number }

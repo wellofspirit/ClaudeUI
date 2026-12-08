@@ -83,6 +83,9 @@ export function agyCommandOutput(text: string): string {
 const READ_HEADER = /^Showing lines (\d+)-(\d+) of (\d+)\n?/
 const NUMBERED_LINE = /^(\d+): ?/
 
+/** agy's whole answer for an image file (`agy-read-image.ts` loads the image itself). */
+const AGY_BINARY_IMAGE = /^Showing binary file of type image\/[A-Za-z0-9.+-]+$/
+
 /**
  * A file read's text without agy's "Showing lines A-B of N" header, and whether that range is
  * not the whole file. agy's `N: ` prefixes become the `N→` ones every engine's read content
@@ -191,7 +194,10 @@ function antigravityNormalize(
     }
 
     case 'fileRead': {
-      const read = agyReadContent(result?.toolResult ?? '')
+      // agy's own line for an image it showed the model; with the image on the card it says nothing.
+      const shownImage =
+        !!result?.images?.length && AGY_BINARY_IMAGE.test((result.toolResult ?? '').trim())
+      const read = agyReadContent(shownImage ? '' : (result?.toolResult ?? ''))
       return {
         kind: 'fileRead',
         path: field(inp, 'Path', 'AbsolutePath', 'path'),

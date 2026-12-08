@@ -313,6 +313,22 @@ describe('Antigravity target — approval forwarding', () => {
   )
 })
 
+it("mirrors an image read's image onto the parent's subagent card", async () => {
+  const f = fixture(),
+    run = f.launch()
+  await f.ready()
+  const image = { mediaType: 'image/png' as const, blobId: 'b', bytes: 1, fileName: 'red.png' }
+  f.opt().onOutputs!([
+    { kind: 'tool_result', toolUseId: 'call_1', result: 'shown', isError: false, images: [image] }
+  ])
+  expect(f.ctx.emit).toHaveBeenCalledWith(
+    'session:subagent-tool-result',
+    expect.objectContaining({ toolResultToolUseId: `${ROOT}:call_1`, images: [image] })
+  )
+  f.opt().onTurnEnd!('end_turn')
+  await run
+})
+
 it('records before prompting, meters each answer once under its parent, releases and continues the same isolated folder, then ends for good', async () => {
   const f = fixture(true)
   let exit!: () => void

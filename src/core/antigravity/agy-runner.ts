@@ -46,6 +46,7 @@ import {
   type AcpMapperOutput
 } from '../acp/acp-event-mapper'
 import { harnessUnavailableMessage } from '../harness/resolve'
+import { mapAgyUpdate } from './agy-read-image'
 import { logger } from '../services/logger'
 import { locateAgy, type AgyLocation } from './agy-locate'
 import { noteAgyAuthMethods, noteAgySignedIn } from './agy-probe'
@@ -838,7 +839,9 @@ export class AgyRunner {
           this.calls.observe(update as AcpToolCallUpdate, update.sessionUpdate === 'tool_call')
       }
       const id = 'toolCallId' in update ? update.toolCallId : null
-      this.dispatchOutputs(mapAcpUpdate(update, this.mapperFor(id)))
+      // `mapAgyUpdate` reads an image read's file: only here, after the tripwire passed this
+      // frame (a call the hook never saw or denied has ended the session above).
+      this.dispatchOutputs((this.gate ? mapAgyUpdate : mapAcpUpdate)(update, this.mapperFor(id)))
       this.retryHeld()
     })
     client.onPermissionRequest((request, ctx) => this.askPermission(conn, request, ctx))

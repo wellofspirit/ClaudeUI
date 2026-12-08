@@ -10,7 +10,9 @@
  */
 import { AGY_HOOK_ENV, AGY_NO_CWD_IN_PATH_ENV } from '../agy-hook-source'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 
 const emitEvent = vi.hoisted(() => vi.fn())
 const logger = vi.hoisted(() => ({
@@ -1385,6 +1387,48 @@ describe('AntigravitySession — the level recorded for a reopen', () => {
 })
 
 describe('AntigravitySession — a turn', () => {
+  it("carries the image of an image read on the call's tool result (agy-read-image.ts)", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-session-image-')))
+    try {
+      const file = join(dir, 'red.png')
+      writeFileSync(
+        file,
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+          'base64'
+        )
+      )
+      const h = makeSession()
+      const { agent } = await startTurn(h)
+      const call = {
+        toolCallId: 'call_img',
+        name: 'read_file',
+        kind: 'read',
+        rawInput: { Path: file },
+        locations: [{ path: file }]
+      }
+      update(agent, { sessionUpdate: 'tool_call', ...call, status: 'in_progress' })
+      update(agent, {
+        sessionUpdate: 'tool_call_update',
+        ...call,
+        status: 'completed',
+        content: [
+          {
+            type: 'content',
+            content: { type: 'text', text: 'Showing binary file of type image/png' }
+          }
+        ]
+      })
+      await settle()
+      expect(of('session:tool-result').at(-1)).toMatchObject({
+        toolUseId: 'call_img',
+        images: [{ mediaType: 'image/png', fileName: 'red.png' }]
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('streams text, a tool call and its result, then ends on the prompt’s answer', async () => {
     const h = makeSession()
     const { agent, prompt } = await startTurn(h)

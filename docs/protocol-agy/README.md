@@ -157,6 +157,18 @@ is for display: the gate uses the actual tool and arguments. `write_file` and `e
 supply diff content; `oldText` need not exist for a new file. `run_command` can carry output
 and exit code in `rawOutput`. MCP tools have flattened names, not separate server/tool ids.
 
+**Image reads send no bytes** (live probe, 1.5.25). A completed `read_file` / `view_file` on an
+image answers only the text `Showing binary file of type image/png`, with the file in `locations`
+and the input; the image goes to the model alone. `src/core/antigravity/agy-read-image.ts` reads
+the file itself for the card:
+
+- Live: only for a frame that passed the gate's tripwire, never the permission request's
+  announcement.
+- Cold load: any path in a conversation ClaudeUI has opened (new or resumed); otherwise only
+  inside the conversation's working folder (never the home folder or a root).
+- The file must be a regular file of at most 10 MiB, opened without following a link (POSIX),
+  whose bytes are a PNG, JPEG, GIF or WebP.
+
 For a gated call the observed order is:
 
 1. `tool_call` with `in_progress` — an **announcement**, not evidence the tool ran.

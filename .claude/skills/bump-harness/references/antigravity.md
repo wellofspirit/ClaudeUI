@@ -68,6 +68,11 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   `session/list` still answers `/C:/…` cwds and `conversations clean` still reads `USERPROFILE`. The entry
   self-test (`agy-entry-selftest.ts`) must pass on the new binary.
 
+- Re-probe an image read (`read_file` on a PNG, isolated `--gemini-dir`). Check that the completed update still
+  answers `Showing binary file of type image/png` with the path in `locations` and `rawInput.Path`, or whether
+  agy now sends image content itself. `src/core/antigravity/agy-read-image.ts` depends on the marker and
+  `IMAGE_READ_TOOLS`.
+  
 - Re-capture `agy usage --json` (the quota the usage popup and dashboard show, `src/core/antigravity/agy-quota.ts`).
   Check `status`, `command.data.groups[].buckets[]` with `id`, `window`, `remaining_fraction` and
   `reset_time` (the epoch for an untouched bucket), that it still takes no `--gemini-dir`, and replace
