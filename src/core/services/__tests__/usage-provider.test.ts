@@ -40,7 +40,9 @@ const {
   mockListRemoteLimits,
   mockListRemoteCredits,
   mockLatestAccountLabels,
-  mockListRemoteDevices
+  mockListRemoteDevices,
+  mockAgyQuotaRead,
+  mockAgyRefreshInBackground
 } = vi.hoisted(() => ({
   mockFetch: vi.fn(),
   mockGetLastUsage: vi.fn(),
@@ -58,7 +60,9 @@ const {
   mockListRemoteLimits: vi.fn(),
   mockListRemoteCredits: vi.fn(),
   mockLatestAccountLabels: vi.fn(),
-  mockListRemoteDevices: vi.fn()
+  mockListRemoteDevices: vi.fn(),
+  mockAgyQuotaRead: vi.fn(),
+  mockAgyRefreshInBackground: vi.fn()
 }))
 
 vi.mock('../usage-fetcher', () => ({
@@ -102,6 +106,10 @@ vi.mock('../../shared-providers/chatgpt-rate-limits', () => ({
 
 vi.mock('../../auth/vault/CredentialSync', () => ({
   credentialSync: { accountIdentity: mockAccountIdentity }
+}))
+
+vi.mock('../../antigravity/agy-quota', () => ({
+  agyQuota: { read: mockAgyQuotaRead, refreshInBackground: mockAgyRefreshInBackground }
 }))
 
 vi.mock('../sync-host', () => ({ emitEvent: mockEmitEvent }))
@@ -197,6 +205,7 @@ beforeEach(async () => {
   mockListRemoteCredits.mockReturnValue([])
   mockLatestAccountLabels.mockReturnValue(new Map())
   mockListRemoteDevices.mockReturnValue([])
+  mockAgyQuotaRead.mockResolvedValue(null)
 })
 
 afterEach(async () => {
@@ -207,7 +216,39 @@ afterEach(async () => {
 
 describe('the provider set', () => {
   it('is one provider per vendor', () => {
-    expect(limitsProviders().map((p) => p.vendorId)).toEqual(['anthropic', 'openai'])
+    expect(limitsProviders().map((p) => p.vendorId)).toEqual(['anthropic', 'openai', 'google'])
+  })
+})
+
+describe('the Antigravity account', () => {
+  it('lists the cached reading after the other vendors, never waiting on agy', async () => {
+    const reading = {
+      accountKey: 'antigravity:google:native',
+      label: 'Google AI Pro',
+      vendorId: 'google',
+      plan: 'Google AI Pro',
+      windows: [],
+      observedAt: 1,
+      source: 'local' as const,
+      state: 'ok' as const
+    }
+    mockAgyQuotaRead.mockResolvedValue(reading)
+    const rows = await readAccountLimits({ refresh: false, relayed: false })
+    expect(rows.at(-1)).toEqual(reading)
+    expect(mockAgyQuotaRead).toHaveBeenLastCalledWith({ refresh: false })
+    expect(mockAgyRefreshInBackground).not.toHaveBeenCalled()
+  })
+
+  it('a refreshing read starts agy in the background and answers from the cache', async () => {
+    mockAgyRefreshInBackground.mockClear()
+    await readAccountLimits({ refresh: true, relayed: false })
+    expect(mockAgyRefreshInBackground).toHaveBeenCalledTimes(1)
+    expect(mockAgyQuotaRead).toHaveBeenLastCalledWith({ refresh: false })
+  })
+
+  it('a machine without agy lists no Google account', async () => {
+    const rows = await readAccountLimits({ refresh: false, relayed: false })
+    expect(rows.filter((row) => row.vendorId === 'google')).toEqual([])
   })
 })
 

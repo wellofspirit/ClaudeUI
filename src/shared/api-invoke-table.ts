@@ -431,6 +431,12 @@ export const API_INVOKES = {
     mode: 'invoke',
     wire: (a) => [a[0] ?? false]
   },
+  fetchAgyLimits: {
+    channel: 'usage:agy-limits',
+    arity: 1,
+    mode: 'invoke',
+    wire: (a) => [a[0] ?? false]
+  },
   fetchUsageDashboard: {
     channel: 'usage:dashboard',
     arity: 2,

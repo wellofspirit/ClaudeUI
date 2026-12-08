@@ -238,6 +238,7 @@
 {"channel":"usage-hub:set-secret","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"usage-hub:status","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"usage-hub:sync-now","capability":"config","kind":"command","sessionIdArg":null,"withConnection":false,"withProgress":false}
+{"channel":"usage:agy-limits","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"usage:chatgpt-limits","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"usage:dashboard","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
 {"channel":"usage:fetch","capability":"config","kind":"query","sessionIdArg":null,"withConnection":false,"withProgress":false}
