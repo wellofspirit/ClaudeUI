@@ -32,6 +32,7 @@ import {
   turnTimeoutText
 } from './dispatch-target-shared'
 import {
+  DISPATCH_PROMPT_PREAMBLE,
   XENG_REQUEST_PREFIX,
   type AgyTargetEntry,
   type DispatchRequest,
@@ -47,13 +48,23 @@ const ENGINE = 'antigravity'
 const REPORT = 'mcp_claudeui_hand_back'
 const EXIT_WAIT_MS = 10_000
 
-/** Never hand an agent's brief or steers to agy's auto monitors as user consent. */
+/**
+ * Map the dispatching parent's live mode to agy's mode. `auto` and `full` run
+ * agy's own `auto` mode: agy's command reversibility adjudicator explicitly
+ * ignores `USER_INPUT`, ClaudeUI's PreToolUse gate still enforces the target's
+ * deny/ask rules and human-only path containment in front, and initial dispatch
+ * prompts carry `DISPATCH_PROMPT_PREAMBLE`. If agy does not offer `auto` on
+ * this account/platform, `AgyRunner.applyMode` degrades cleanly to `default`.
+ */
 function requestedMode(ctx: RunContext): string {
   const mode = liveMode(ctx)
+  if (mode === 'auto' || mode === 'full') return 'auto'
   return mode === 'plan' || mode === 'acceptEdits' ? mode : 'default'
 }
 export function agyTargetMode(entry: AgyTargetEntry): string {
-  return entry.runner.currentMode === 'plan' ? 'plan' : requestedMode(entry.ctx)
+  if (entry.runner.currentMode === 'plan') return 'plan'
+  const wanted = requestedMode(entry.ctx)
+  return wanted === 'auto' && entry.runner.currentMode !== 'auto' ? 'default' : wanted
 }
 export function agyTargetDead(entry: AgyTargetEntry): boolean {
   return entry.released || entry.failure !== null || entry.runner.isDisposed
@@ -164,7 +175,7 @@ export class AntigravityTargets {
           cumulativeCostUsd: () => entry.cumulativeCostUsd
         },
         this.host.taskText(entry, ctx, req.prompt, REPORT),
-        (prompt) => this.turn(entry, prompt, cfg)
+        (prompt, nudge) => this.turn(entry, prompt, cfg, !nudge && !req.message)
       )
     } catch (err) {
       return errorResult(`Antigravity dispatch failed: ${errText(err)}`, req.sessionId)
@@ -243,7 +254,7 @@ export class AntigravityTargets {
         mcp: () => servers,
         gateLive: ({ mode }) => ({
           mode: mode === 'plan' ? 'plan' : requestedMode(entry?.ctx ?? ctx),
-          nonUserInput: true,
+          nonUserInput: false,
           target: { handBack, canMessage },
           mcpServers: [
             ...globals.map((name) => ({ name, origin: 'agy' as const })),
@@ -292,7 +303,7 @@ export class AntigravityTargets {
         onClose: () => fail('Antigravity target process closed'),
         onError: fail,
         onMode: (mode) => {
-          if (mode === 'auto' || mode === 'full') {
+          if ((mode === 'auto' || mode === 'full') && requestedMode(entry?.ctx ?? ctx) !== 'auto') {
             fail('Unexpected auto mode on an Antigravity target')
             entry?.runner.dispose()
           }
@@ -557,7 +568,8 @@ export class AntigravityTargets {
   private async turn(
     entry: AgyTargetEntry,
     prompt: string | null,
-    cfg: DispatchConfig | undefined
+    cfg: DispatchConfig | undefined,
+    preamble = false
   ): Promise<TurnReturn> {
     const { ctx, sessionId } = entry
     if (prompt === null || agyTargetDead(entry) || stopped(ctx))
@@ -584,14 +596,21 @@ export class AntigravityTargets {
     let failed = true
     try {
       const mode = requestedMode(ctx)
-      if (entry.runner.currentMode !== mode) await entry.runner.setMode(mode)
-      if (agyTargetDead(entry) || stopped(ctx) || entry.runner.currentMode !== mode)
+      const degradedAuto = () =>
+        mode === 'auto' && !entry.runner.autoAvailable && entry.runner.currentMode === 'default'
+      if (entry.runner.currentMode !== mode && !degradedAuto()) await entry.runner.setMode(mode)
+      if (
+        agyTargetDead(entry) ||
+        stopped(ctx) ||
+        (entry.runner.currentMode !== mode && !degradedAuto())
+      )
         throw new Error(entry.failure ?? 'Antigravity target stopped or mode not confirmed')
       // The submission-only API silently resolves for a dropped prompt. Take the
       // acknowledgement instead, bound to THIS turn, even across a later nudge.
       const settle = entry.settled
+      const text = preamble ? DISPATCH_PROMPT_PREAMBLE + prompt : prompt
       void entry.runner
-        .prompt([{ type: 'text', text: prompt }], undefined, { nonWake: false })
+        .prompt([{ type: 'text', text }], undefined, { nonWake: false })
         .then((ok) => {
           if (!ok && !ctx.run.report) settle?.('Antigravity did not accept the prompt')
         })

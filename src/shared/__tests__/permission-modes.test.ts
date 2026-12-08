@@ -156,24 +156,48 @@ describe('autoModeAvailableForEngine', () => {
 
   // ADR-125: Antigravity's auto mode is agy's own, offered only where agy lists it.
   describe('for an Antigravity session', () => {
-    it('is true only when the live session reports full autonomy', () => {
+    it('is governed by liveAutonomyModes once the session is live', () => {
       expect(
         autoModeAvailableForEngine('antigravity', [], false, ['plan', 'ask', 'autoEdit', 'full'])
       ).toBe(true)
       expect(
         autoModeAvailableForEngine('antigravity', [], false, ['plan', 'ask', 'autoEdit'])
       ).toBe(false)
-    })
-
-    it('is false before a session has reported, whatever Claude settings and models say', () => {
-      expect(autoModeAvailableForEngine('antigravity', [], false)).toBe(false)
+      // Live report overrides cached model flags in either direction.
       expect(
         autoModeAvailableForEngine(
           'antigravity',
-          [{ engineId: 'claude', supportsAutoMode: true }],
+          [{ engineId: 'antigravity', supportsAutoMode: true }],
+          false,
+          ['plan', 'ask', 'autoEdit']
+        )
+      ).toBe(false)
+    })
+
+    it('defaults to available pre-spawn unless Antigravity models report supportsAutoMode: false', () => {
+      expect(autoModeAvailableForEngine('antigravity', [], false)).toBe(true)
+      expect(
+        autoModeAvailableForEngine(
+          'antigravity',
+          [{ engineId: 'antigravity', supportsAutoMode: true }],
+          true
+        )
+      ).toBe(true)
+      expect(
+        autoModeAvailableForEngine(
+          'antigravity',
+          [{ engineId: 'antigravity', supportsAutoMode: false }],
           false
         )
       ).toBe(false)
+      // Claude's model flags and disableAutoMode setting do not bind Antigravity.
+      expect(
+        autoModeAvailableForEngine(
+          'antigravity',
+          [{ engineId: 'claude', supportsAutoMode: false }],
+          true
+        )
+      ).toBe(true)
     })
 
     it('leaves the other engines alone: the live modes are read for Antigravity only', () => {

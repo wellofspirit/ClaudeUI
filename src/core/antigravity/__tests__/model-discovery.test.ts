@@ -216,6 +216,7 @@ describe('flattening (spec §6.2)', () => {
       vendorId: 'google',
       supportsEffort: true,
       supportedEffortLevels: ['low', 'medium', 'high', 'xhigh'],
+      supportsAutoMode: true,
       supportsAdaptiveThinking: false,
       vision: true,
       toolCalling: true
@@ -227,6 +228,26 @@ describe('flattening (spec §6.2)', () => {
     for (const value of modelValues(groups)) {
       expect(agyModelValue(agyModelId(value))).toBe(value)
     }
+  })
+
+  it('records autoAvailable from modes.availableModes and reflects it in supportsAutoMode', () => {
+    const withAuto = agyCatalogFromState(sessionNewAnswer())!
+    expect(withAuto.autoAvailable).toBe(true)
+    expect(agyModelGroups(withAuto)[0].models[0].supportsAutoMode).toBe(true)
+
+    const noAutoAnswer = sessionNewAnswer()
+    noAutoAnswer.modes!.availableModes = noAutoAnswer.modes!.availableModes.filter(
+      (m) => m.id !== 'auto'
+    )
+    const withoutAuto = agyCatalogFromState(noAutoAnswer)!
+    expect(withoutAuto.autoAvailable).toBe(false)
+    expect(agyModelGroups(withoutAuto)[0].models[0].supportsAutoMode).toBe(false)
+
+    const noModesAnswer = sessionNewAnswer()
+    delete noModesAnswer.modes
+    const unknownAuto = agyCatalogFromState(noModesAnswer)!
+    expect(unknownAuto.autoAvailable).toBeUndefined()
+    expect(agyModelGroups(unknownAuto)[0].models[0]).not.toHaveProperty('supportsAutoMode')
   })
 })
 
@@ -254,10 +275,11 @@ describe('the persisted catalog a live session feeds', () => {
   it('survives a restart: the file is read back, and a same-version agy needs no probe', async () => {
     noteAgyCatalogFromSession(sessionNewAnswer(), '1.5.22')
     const saved = JSON.parse(readFileSync(agyModelCachePath(), 'utf8'))
-    expect(saved).toMatchObject({ schema: 1, agyVersion: '1.5.22' })
+    expect(saved).toMatchObject({ schema: 1, agyVersion: '1.5.22', autoAvailable: true })
     expect(saved.models).toHaveLength(8)
     resetAgyModelDiscoveryForTests()
     expect(modelValues(await discoverAgyModels())).toHaveLength(8)
+    expect(peekAgyModels()![0].models[0].supportsAutoMode).toBe(true)
     expect(aux.run).not.toHaveBeenCalled()
   })
 

@@ -419,7 +419,10 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
 - **`agy` as a dispatch target.** Each X-Agent runs its own `agy acp` with `--gemini-dir` set to a folder ClaudeUI
   owns, `~/.claude/ui/dispatch/antigravity/<ref>` (the config root is resolved once; everything beneath it must be a
   real directory), with the gate installed in that folder's hooks file. The gate decides every call with the target
-  rules (the parent's deny and ask rules, no allows, no judge); `auto` and `full` run as `default`, plan stays plan.
+  rules (the parent's deny and ask rules, no allows, no ClaudeUI judge); `auto` and `full` run `agy`'s own `auto` mode
+  (whose command reversibility adjudicator explicitly ignores `USER_INPUT`, degrading cleanly to `default` when `agy`
+  does not offer `auto`), with `DISPATCH_PROMPT_PREAMBLE` ahead of initial dispatch prompts and human-only path
+  containment / sensitive-path `force_ask` still enforced in front; plan stays plan.
   Its asks become forwarded cards on the parent (allow once or deny). `hand_back` is answered `auto_approve` only for
   the root conversation's call to ClaudeUI's hosted server; `session_message` goes through the deny rules first. The
   folder is removed only when the X-Agent ends for good, after its process exit is confirmed; a boot sweep removes

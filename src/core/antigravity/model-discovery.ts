@@ -104,6 +104,8 @@ export interface AgyCatalogModel {
 export interface AgyCatalog {
   models: AgyCatalogModel[]
   tier: AgyTier | null
+  /** Whether `modes.availableModes` included `auto` (omitted when `modes` was absent). */
+  autoAvailable?: boolean
 }
 
 interface AgyCatalogSnapshot extends AgyCatalog {
@@ -219,7 +221,15 @@ export function agyCatalogFromState(
       levels
     }
   })
-  return { models, tier: tierOf(state?._meta) }
+  const availableModes = state?.modes?.availableModes
+  const autoAvailable = Array.isArray(availableModes)
+    ? availableModes.some((mode) => mode?.id === 'auto')
+    : undefined
+  return {
+    models,
+    tier: tierOf(state?._meta),
+    ...(autoAvailable !== undefined ? { autoAvailable } : {})
+  }
 }
 
 /** The picker rows of a catalog: one group per vendor, in first-seen order. */
@@ -238,6 +248,7 @@ export function agyModelGroups(catalog: AgyCatalog): EngineModelGroup[] {
       // Explicit flags, so no Claude id heuristic paints a control agy does not take.
       supportsEffort: levels.length > 0,
       ...(levels.length > 0 ? { supportedEffortLevels: [...levels] } : {}),
+      ...(catalog.autoAvailable !== undefined ? { supportsAutoMode: catalog.autoAvailable } : {}),
       supportsAdaptiveThinking: false,
       // agy takes image prompts (`promptCapabilities.image`), and every model it offers calls tools.
       vision: true,
@@ -305,7 +316,8 @@ function sanitizeSnapshot(value: unknown): AgyCatalogSnapshot | null {
     agyVersion: raw.agyVersion,
     capturedAt: raw.capturedAt,
     models,
-    tier: tierOf({ antigravity: { tier: raw.tier } })
+    tier: tierOf({ antigravity: { tier: raw.tier } }),
+    ...(typeof raw.autoAvailable === 'boolean' ? { autoAvailable: raw.autoAvailable } : {})
   }
 }
 
@@ -345,7 +357,9 @@ function isStale(snap: AgyCatalogSnapshot): boolean {
 }
 
 const sameCatalog = (a: AgyCatalog | null, b: AgyCatalog): boolean =>
-  !!a && JSON.stringify([a.models, a.tier]) === JSON.stringify([b.models, b.tier])
+  !!a &&
+  JSON.stringify([a.models, a.tier, a.autoAvailable ?? null]) ===
+    JSON.stringify([b.models, b.tier, b.autoAvailable ?? null])
 
 /** A catalog agy stated is the truth now: kept, persisted when it changed, clients told. */
 function commit(catalog: AgyCatalog, agyVersion: string | null): void {
@@ -356,7 +370,8 @@ function commit(catalog: AgyCatalog, agyVersion: string | null): void {
     agyVersion,
     capturedAt: unchanged && previous ? previous.capturedAt : Date.now(),
     models: catalog.models.map((m) => ({ ...m, levels: m.levels ? [...m.levels] : null })),
-    tier: catalog.tier ? { ...catalog.tier } : null
+    tier: catalog.tier ? { ...catalog.tier } : null,
+    ...(catalog.autoAvailable !== undefined ? { autoAvailable: catalog.autoAvailable } : {})
   }
   snapshot = next
   groups = null

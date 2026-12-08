@@ -42,17 +42,18 @@ const MODELS = ENGINES.map(
 
 /**
  * Every engine with both values of the setting, and the mode a run must start
- * in: only Claude with the setting on is kept out of auto, and Antigravity,
- * whose auto mode is agy's own, starts in Ask until a live session reports it
- * (ADR-125).
+ * in: only Claude with the setting on is kept out of auto. Antigravity ignores
+ * Claude's setting and honours the user's default Auto mode pre-spawn (degrading
+ * on spawn via `AgyRunner.applyMode` if agy does not offer auto, or pre-spawn
+ * when the cached catalog affirmatively reports `supportsAutoMode: false`).
  */
 const CASES = ENGINES.flatMap((engineId) => [
   {
     engineId,
     disabled: true,
-    mode: engineId === 'claude' || engineId === 'antigravity' ? 'default' : 'auto'
+    mode: engineId === 'claude' ? 'default' : 'auto'
   },
-  { engineId, disabled: false, mode: engineId === 'antigravity' ? 'default' : 'auto' }
+  { engineId, disabled: false, mode: 'auto' }
 ])
 
 /**
@@ -221,17 +222,29 @@ describe('switching the engine of a session that has not started', () => {
     expect(store().sessions['rid-switch'].permissionMode).toBe('auto')
   })
 
-  // ADR-125: before a session runs, nothing says agy offers its auto mode.
   it.each(['claude', 'opencode', 'pi'] as const)(
-    '%s to antigravity drops auto, whatever the setting',
+    '%s to antigravity keeps auto unless Antigravity models report supportsAutoMode: false',
     (from) => {
       staged('rid-switch', from, 'auto')
       useSessionStore.setState({ activeSessionId: 'rid-switch' })
       store().setSelectedEngine('antigravity')
       expect(store().sessions['rid-switch'].selectedEngineId).toBe('antigravity')
-      expect(store().sessions['rid-switch'].permissionMode).toBe('default')
+      expect(store().sessions['rid-switch'].permissionMode).toBe('auto')
     }
   )
+
+  it('switching to antigravity drops auto when Antigravity models report supportsAutoMode: false', () => {
+    staged('rid-switch', 'claude', 'auto')
+    useSessionStore.setState({
+      activeSessionId: 'rid-switch',
+      availableModels: MODELS.map((m) =>
+        m.engineId === 'antigravity' ? { ...m, supportsAutoMode: false } : m
+      )
+    })
+    store().setSelectedEngine('antigravity')
+    expect(store().sessions['rid-switch'].selectedEngineId).toBe('antigravity')
+    expect(store().sessions['rid-switch'].permissionMode).toBe('default')
+  })
 
   it.each([
     { from: 'claude', to: 'opencode' },

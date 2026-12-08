@@ -470,5 +470,69 @@ describe('SessionView — mobile task takeover', () => {
       await shiftTab()
       expect(modeNow()).toBe('default')
     })
+
+    it('antigravity: pre-spawn Plan steps to Auto, and a live session uses live autonomyModes', async () => {
+      const setPermissionMode = vi.spyOn(window.api, 'setPermissionMode')
+      seedSession(ROUTE, {
+        selectedEngineId: 'antigravity',
+        permissionMode: 'plan',
+        sdkActive: false,
+        status: {
+          ...useSessionStore.getState().sessions[ROUTE]?.status,
+          engineId: 'antigravity',
+          sessionId: null,
+          capabilities: {
+            ...useSessionStore.getState().sessions[ROUTE]?.status?.capabilities,
+            plan: true,
+            autonomyModes: ['plan', 'ask', 'autoEdit']
+          }
+        } as any
+      })
+      await renderSessionView()
+      await shiftTab()
+      expect(modeNow()).toBe('auto')
+
+      // Once live with a reported sessionId, capabilities.autonomyModes is authoritative
+      // (and live changePermissionMode forwards via IPC without optimistic local mutation).
+      await act(async () => {
+        seedSession(ROUTE, {
+          selectedEngineId: 'antigravity',
+          permissionMode: 'plan',
+          sdkActive: true,
+          status: {
+            ...useSessionStore.getState().sessions[ROUTE].status,
+            engineId: 'antigravity',
+            sessionId: 'agy-live-1',
+            capabilities: {
+              ...useSessionStore.getState().sessions[ROUTE].status.capabilities,
+              plan: true,
+              autonomyModes: ['plan', 'ask', 'autoEdit']
+            }
+          }
+        })
+      })
+      await shiftTab()
+      expect(setPermissionMode).toHaveBeenLastCalledWith(ROUTE, 'default')
+
+      await act(async () => {
+        seedSession(ROUTE, {
+          selectedEngineId: 'antigravity',
+          permissionMode: 'plan',
+          sdkActive: true,
+          status: {
+            ...useSessionStore.getState().sessions[ROUTE].status,
+            engineId: 'antigravity',
+            sessionId: 'agy-live-1',
+            capabilities: {
+              ...useSessionStore.getState().sessions[ROUTE].status.capabilities,
+              plan: true,
+              autonomyModes: ['plan', 'ask', 'autoEdit', 'full']
+            }
+          }
+        })
+      })
+      await shiftTab()
+      expect(setPermissionMode).toHaveBeenLastCalledWith(ROUTE, 'auto')
+    })
   })
 })

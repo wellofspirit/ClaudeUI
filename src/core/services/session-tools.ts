@@ -344,15 +344,28 @@ function xAgentResolution(row: DispatchTargetRow): TargetResolution {
   return { ...base, ok: true, xAgent: row }
 }
 
-/** The X-Agents of `caller` that can still be messaged (any state but stopped), newest first. */
-function ownXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
+/** All X-Agents of `caller` (including stopped), newest first. */
+function allOwnXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
   if (caller.xAgent) return []
   try {
-    return dispatchLedger.byParent(caller.routingId).filter((row) => row.state !== 'stopped')
+    return dispatchLedger.byParent(caller.routingId)
   } catch (err) {
     logger.warn(LOG, `could not list the dispatch ledger: ${errText(err)}`)
     return []
   }
+}
+
+/** The X-Agents of `caller` that can still be messaged (any state but stopped), newest first. */
+function ownXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
+  return allOwnXAgents(caller).filter((row) => row.state !== 'stopped')
+}
+
+/** Helpful refusal when a non-message session tool (`session_get`, etc.) targets the caller's X-Agent. */
+function xAgentUseMessageHint(row: DispatchTargetRow): string {
+  const label = JSON.stringify(row.name ?? row.id)
+  return row.state === 'stopped'
+    ? `${label} is a stopped X-Agent (subagent), not a sidebar session.`
+    : `${label} is an X-Agent (subagent), not a sidebar session; use session_message to message it (or session_list to check its status).`
 }
 
 /**
@@ -390,15 +403,19 @@ export function resolveTarget(
   const found = resolveRef(ref)
   if (found.ok) {
     if (isDispatchTarget(found.id)) {
-      const row = opts.xAgents ? xAgentRow(found.ref) : undefined
-      if (row && row.state !== 'stopped' && ownsXAgent(caller, row)) return xAgentResolution(row)
-      if (row) {
-        return {
-          ok: false,
-          message: ownsXAgent(caller, row)
-            ? `X-Agent ${row.name ?? row.id} was stopped; it cannot be messaged.`
-            : 'That X-Agent belongs to another session; you can message only the X-Agents you launched.'
+      const row = xAgentRow(found.ref)
+      if (opts.xAgents) {
+        if (row && row.state !== 'stopped' && ownsXAgent(caller, row)) return xAgentResolution(row)
+        if (row) {
+          return {
+            ok: false,
+            message: ownsXAgent(caller, row)
+              ? `X-Agent ${row.name ?? row.id} was stopped; it cannot be messaged.`
+              : 'That X-Agent belongs to another session; you can message only the X-Agents you launched.'
+          }
         }
+      } else if (row && ownsXAgent(caller, row)) {
+        return { ok: false, message: xAgentUseMessageHint(row) }
       }
       return { ok: false, message: 'That is a dispatch target, not a session you can address.' }
     }
@@ -409,6 +426,13 @@ export function resolveTarget(
     return {
       ok: false,
       message: `More than one session is titled ${JSON.stringify(text)}; use a ref: ${lines.join('; ')}`
+    }
+  }
+  if (!opts.xAgents && !isReservedXAgentName(text)) {
+    const own = allOwnXAgents(caller).filter((row) => row.name === text)
+    if (own.length > 0) {
+      const active = own.find((row) => row.state !== 'stopped') ?? own[0]
+      return { ok: false, message: xAgentUseMessageHint(active) }
     }
   }
   return { ok: false, message: `No session matches ${JSON.stringify(text)}.` }

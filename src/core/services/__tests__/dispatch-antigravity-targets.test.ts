@@ -10,7 +10,11 @@ import { answerApproval } from '../../ipc/approval-response'
 import { AgyHostedRecords, argsHash } from '../../antigravity/agy-hosted-records'
 import type { AgyRunnerOptions } from '../../antigravity/agy-runner'
 import { CrossEngineDispatcher, crossEngineDispatcher } from '../cross-engine-dispatcher'
-import type { AgyTargetRunner, DispatchContext } from '../dispatch-target-types'
+import {
+  DISPATCH_PROMPT_PREAMBLE,
+  type AgyTargetRunner,
+  type DispatchContext
+} from '../dispatch-target-types'
 import { getAgyConversationMeta } from '../db'
 
 const catalog = vi.hoisted(() => ({ names: ['echo'] }))
@@ -47,7 +51,13 @@ afterEach(() => {
   vi.restoreAllMocks()
   rmSync(home, { recursive: true, force: true })
 })
-function fixture(requireHandBack = false) {
+function fixture(
+  requireHandBack = false,
+  {
+    autonomyMode = 'full',
+    autoAvailable = true
+  }: { autonomyMode?: string; autoAvailable?: boolean } = {}
+) {
   const ledger = makeFakeDispatchLedger(),
     recordUsageEvent = vi.fn(),
     records = new AgyHostedRecords()
@@ -67,7 +77,7 @@ function fixture(requireHandBack = false) {
     fromEngine: 'pi',
     fromRoutingId: 'origin',
     cwd: home,
-    getAutonomyMode: () => 'full',
+    getAutonomyMode: () => autonomyMode,
     getMessages: () => [],
     emit: vi.fn(),
     toolUseId: 'outer',
@@ -107,7 +117,8 @@ function fixture(requireHandBack = false) {
         sessionId: actualId,
         isDisposed: false,
         lastReportedModel: reported,
-        currentMode: o.mode!(),
+        autoAvailable,
+        currentMode: o.mode!() === 'auto' && !autoAvailable ? 'default' : o.mode!(),
         exited: exit,
         start: async (id?: string) => {
           start(id, o.model!(), o.geminiDir)
@@ -252,14 +263,15 @@ describe('Antigravity target — approval forwarding', () => {
     expect(await stale).toMatchObject({ optionId: 'no' })
     expect(usesSession).not.toHaveBeenCalled()
     expect(
-      f
-        .opt()
-        .gateLive({ mode: 'default', agyMode: 'default', agyAuto: false, rootConversationId: ROOT })
+      f.opt().gateLive({ mode: 'auto', agyMode: 'auto', agyAuto: true, rootConversationId: ROOT })
     ).toMatchObject({
-      nonUserInput: true,
-      mode: 'default',
+      nonUserInput: false,
+      mode: 'auto',
       target: { handBack: false, canMessage: true }
     })
+    expect(f.prompted.mock.calls[0][0][0]).toEqual([
+      { type: 'text', text: DISPATCH_PROMPT_PREAMBLE + 'Work' }
+    ])
     expect(f.opt().rules()).toMatchObject({ allow: [], deny: ['Read(secrets)'], ask: ['Edit'] })
     f.opt().onTurnEnd!('end_turn')
     await run
@@ -452,16 +464,45 @@ it('rejects a resume with a model mismatch and never prompts the replacement', a
   expect(f.prompted).toHaveBeenCalledTimes(1)
 })
 
-it.each(['auto', 'full'])('rejects an unexpected %s mode report and disposes', async (mode) => {
-  const f = fixture(),
+it.each(['auto', 'full'])(
+  'rejects an unexpected %s mode report when parent is not in auto and disposes',
+  async (mode) => {
+    const f = fixture(false, { autonomyMode: 'default' }),
+      run = f.launch()
+    await f.ready()
+    f.opt().onMode!(mode)
+    expect(await run).toMatchObject({
+      isError: true,
+      text: expect.stringContaining('Unexpected auto mode')
+    })
+    expect(f.dispose).toHaveBeenCalled()
+  }
+)
+
+it('degrades gracefully to default when parent is in auto/full but agy does not offer auto', async () => {
+  const f = fixture(false, { autonomyMode: 'full', autoAvailable: false }),
     run = f.launch()
   await f.ready()
-  f.opt().onMode!(mode)
-  expect(await run).toMatchObject({
-    isError: true,
-    text: expect.stringContaining('Unexpected auto mode')
-  })
-  expect(f.dispose).toHaveBeenCalled()
+  expect(f.opt().mode!()).toBe('auto')
+  f.opt().onTurnEnd!('end_turn')
+  const out = await run
+  expect(out.isError).toBeFalsy()
+})
+
+it('does not add DISPATCH_PROMPT_PREAMBLE on session_message continuations', async () => {
+  const f = fixture(false, { autonomyMode: 'full' }),
+    first = f.launch()
+  await f.ready()
+  f.opt().onTurnEnd!('end_turn')
+  await first
+  const msg = f.dispatcher.dispatch(
+    { engine: 'antigravity', sessionId: ROOT, prompt: 'Follow up', message: { runIndex: 2 } },
+    f.ctx
+  )
+  await f.ready(2)
+  expect(f.prompted.mock.calls[1][0][0]).toEqual([{ type: 'text', text: 'Follow up' }])
+  f.opt().onTurnEnd!('end_turn')
+  expect((await msg).isError).toBeFalsy()
 })
 
 it('permanently closes a row whose resume folder is missing', async () => {
