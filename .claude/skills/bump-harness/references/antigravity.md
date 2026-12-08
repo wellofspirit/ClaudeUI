@@ -68,6 +68,11 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
   `session/list` still answers `/C:/…` cwds and `conversations clean` still reads `USERPROFILE`. The entry
   self-test (`agy-entry-selftest.ts`) must pass on the new binary.
 
+- Re-capture `agy usage --json` (the quota the usage popup and dashboard show, `src/core/antigravity/agy-quota.ts`).
+  Check `status`, `command.data.groups[].buckets[]` with `id`, `window`, `remaining_fraction` and
+  `reset_time` (the epoch for an untouched bucket), that it still takes no `--gemini-dir`, and replace
+  `src/core/antigravity/__tests__/fixtures/agy-usage-<version>.json` if the shape moved.
+
 ## Gates
 
 - `postinstall` and `bun run ensure` install the tested managed copy on every host with a manifest asset

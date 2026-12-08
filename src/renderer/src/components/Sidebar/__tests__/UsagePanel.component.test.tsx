@@ -443,3 +443,88 @@ describe('UsagePanel — the Claude account heading', () => {
     expect(screen.getAllByTestId('UsageProgressBar')).toHaveLength(2)
   })
 })
+
+/**
+ * Antigravity's quota (ADR-071 §6): one native Google account, read through `usage:agy-limits`
+ * into popup-local state — the cached reading first, then a refresh agy-quota floors.
+ */
+describe('UsagePanel — the Google (Antigravity) section', () => {
+  const reading = {
+    accountKey: 'antigravity:google:native',
+    label: 'Google AI Pro',
+    vendorId: 'google',
+    plan: 'Google AI Pro',
+    windows: [
+      {
+        kind: '5h:gemini',
+        label: '5-hour Gemini',
+        usedPercent: 43,
+        resetsAt: null,
+        windowMinutes: 300
+      },
+      {
+        kind: '7d:3p',
+        label: '7-day Claude and GPT',
+        usedPercent: 0,
+        resetsAt: null,
+        windowMinutes: 10_080
+      }
+    ],
+    observedAt: 0,
+    source: 'local' as const,
+    state: 'ok' as const
+  }
+  const fetchAgyLimits = vi.fn()
+
+  beforeEach(() => {
+    fetchAgyLimits.mockReset()
+    vi.stubGlobal('api', { fetchAgyLimits })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reads the cached quota, then asks for a refresh, and draws one bar per window', async () => {
+    fetchAgyLimits.mockResolvedValue(reading)
+    render(<UsagePanel usage={makeUsage()} onRefresh={vi.fn()} />)
+
+    const block = await screen.findByTestId('UsagePanel.googleAccount')
+    expect(block).toHaveAttribute('data-id', 'Google AI Pro')
+    expect(bar('5-Hour Gemini')).not.toBeNull()
+    // Only the length is title-cased: the group is agy's own name.
+    expect(bar('7-Day Claude and GPT')).not.toBeNull()
+    await vi.waitFor(() => expect(fetchAgyLimits.mock.calls).toEqual([[false], [true]]))
+  })
+
+  it('draws nothing for a machine without a signed-in agy', async () => {
+    fetchAgyLimits.mockResolvedValue(null)
+    render(<UsagePanel usage={makeUsage()} onRefresh={vi.fn()} />)
+    await vi.waitFor(() => expect(fetchAgyLimits).toHaveBeenCalledTimes(2))
+    expect(screen.queryByTestId('UsagePanel.google')).toBeNull()
+  })
+
+  it('says why there are no bars instead of drawing them at zero', async () => {
+    fetchAgyLimits.mockResolvedValue({ ...reading, windows: [], state: 'needs-sign-in' })
+    render(<UsagePanel usage={makeUsage()} onRefresh={vi.fn()} />)
+    expect(await screen.findByText('Sign in to Antigravity to see its quota')).toBeInTheDocument()
+    expect(bar('5-Hour Gemini')).toBeNull()
+  })
+
+  it('keeps the bars of a stale reading and says the refresh failed', async () => {
+    fetchAgyLimits.mockResolvedValue({ ...reading, state: 'stale', error: 'timed out' })
+    render(<UsagePanel usage={makeUsage()} onRefresh={vi.fn()} />)
+    expect(await screen.findByText(/Last refresh failed/)).toBeInTheDocument()
+    expect(bar('5-Hour Gemini')).not.toBeNull()
+  })
+
+  it('offers Refresh with no Claude account, and it re-reads agy', async () => {
+    fetchAgyLimits.mockResolvedValue(reading)
+    render(<UsagePanel usage={null} onRefresh={vi.fn()} />)
+    await screen.findByTestId('UsagePanel.googleAccount')
+    await vi.waitFor(() => expect(fetchAgyLimits).toHaveBeenCalledTimes(2))
+
+    fireEvent.click(screen.getByTestId('UsagePanel.refresh'))
+    await vi.waitFor(() => expect(fetchAgyLimits).toHaveBeenLastCalledWith(true))
+    expect(fetchAgyLimits).toHaveBeenCalledTimes(3)
+  })
+})

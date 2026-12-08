@@ -353,6 +353,15 @@ ClaudeUI stores the interactive conversation's cumulative counters in its **own*
 observed totals, not inferred spend for children or turns made outside ClaudeUI. The Usage hub
 heads the native account **Google (Antigravity)** even when the selected model is a Claude model.
 
+**Quota.** ACP reports no quota. `agy usage --json` (no conversation, no MCP server, about 4-6 s,
+safe beside a live `agy acp`) answers `command.data.groups[]`: per model group (`Gemini Models`,
+`Claude and GPT models`) a 5-hour and a weekly bucket with `remaining_fraction` and `reset_time`
+(`1970-01-01T00:00:00Z` for an untouched bucket). It takes no `--gemini-dir`, and its sign-in is not in
+the data folder. `src/core/antigravity/agy-quota.ts` reads it for the usage popup and the dashboard as
+windows `5h:<scope>` / `7d:<scope>`, cached, single-flighted and at most once a minute. They are not
+recorded as window samples: ledger spend cannot be split by model group, and the native key is the same
+on every machine.
+
 ## Cross-engine dispatch
 
 **As source.** The interactive profile exposes `dispatch_agent`. It always dispatches in the
