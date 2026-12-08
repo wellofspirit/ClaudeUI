@@ -285,7 +285,16 @@ describe('sanitizeReport — untrusted input costs linear time', () => {
     const big = textFor(MB)
     expect(frame(big).length).toBeGreaterThan(big.length)
     // 100 KB vs 400 KB: at a megabyte the cost is dominated by garbage collection, which load skews.
-    expect(growth((n) => frame(textFor(n)), 100_000)).toBeLessThan(MAX_RATIO)
+    // A ratio over the bound is measured again, up to twice, and the lowest kept: a load spike on a
+    // shared runner inflated one run to 12.2 (macOS CI); a quadratic pattern stays near 16 every time.
+    let ratio = growth((n) => frame(textFor(n)), 100_000)
+    for (let retry = 0; retry < 2 && ratio >= MAX_RATIO; retry++) {
+      ratio = Math.min(
+        ratio,
+        growth((n) => frame(textFor(n)), 100_000)
+      )
+    }
+    expect(ratio).toBeLessThan(MAX_RATIO)
   })
 })
 

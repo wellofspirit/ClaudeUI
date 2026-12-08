@@ -1533,17 +1533,27 @@ describe('programPositions', () => {
  * to catch a return of either, not to benchmark.
  */
 describe('cost', () => {
-  const timed = (fn: () => void): number => {
-    const t = performance.now()
-    fn()
-    return performance.now() - t
+  /**
+   * The fastest of up to three runs of `fn`, stopping at the first under `budget`. A healthy run
+   * costs one call; a one-off spike on a busy runner (a pipeline once took 519 ms against 500 on a
+   * macOS runner) gets two more chances. A real super-linear blow-up misses the budget on every run,
+   * so the guard still fails.
+   */
+  const fastest = (budget: number, fn: () => void): number => {
+    let best = Infinity
+    for (let run = 0; run < 3 && best >= budget; run++) {
+      const t = performance.now()
+      fn()
+      best = Math.min(best, performance.now() - t)
+    }
+    return best
   }
 
   it('a quoted string repeating the rule program stays linear', () => {
     const command = `echo "${'git push x '.repeat(20000)}"`
-    expect(timed(() => denyAskHit(command, RULES))).toBeLessThan(2000)
+    expect(fastest(2000, () => denyAskHit(command, RULES))).toBeLessThan(2000)
     const py = `python -c "${'git push x '.repeat(5000)}"`
-    expect(timed(() => denyAskHit(py, RULES))).toBeLessThan(2000)
+    expect(fastest(2000, () => denyAskHit(py, RULES))).toBeLessThan(2000)
   })
 
   it('a 100 KB command with every construct is cheap', () => {
@@ -1551,9 +1561,9 @@ describe('cost', () => {
       'for b in a; do sudo git -C . push "x $(ls)" \'q\' | sh; done && Start-Process git "x"\n'
     const command = unit.repeat(Math.ceil(100_000 / unit.length))
     expect(command.length).toBeGreaterThan(SHELL_RULES_MAX_ANALYSED_LENGTH)
-    expect(timed(() => denyAskHit(command, RULES))).toBeLessThan(500)
+    expect(fastest(500, () => denyAskHit(command, RULES))).toBeLessThan(500)
     const under = command.slice(0, SHELL_RULES_MAX_ANALYSED_LENGTH - 1)
-    expect(timed(() => denyAskHit(under, RULES))).toBeLessThan(3000)
+    expect(fastest(3000, () => denyAskHit(under, RULES))).toBeLessThan(3000)
   })
 
   it('per-candidate scans are shared across the segment (review r2 S25)', () => {
@@ -1567,24 +1577,26 @@ describe('cost', () => {
     ]) {
       const command = `find . ${under(unit)}`
       expect(
-        timed(() => denyAskHit(command, RULES)),
+        fastest(400, () => denyAskHit(command, RULES)),
         unit
       ).toBeLessThan(400)
     }
-    expect(timed(() => denyAskHit(`${'sudo -u a '.repeat(6000)}git push`, RULES))).toBeLessThan(400)
+    expect(
+      fastest(400, () => denyAskHit(`${'sudo -u a '.repeat(6000)}git push`, RULES))
+    ).toBeLessThan(400)
   })
 
   it('a long pipeline to executors stays linear (review r2 B6)', () => {
     const command = `echo "git push" ${'| sh '.repeat(12_000)}`
-    expect(timed(() => denyAskHit(command, RULES))).toBeLessThan(500)
+    expect(fastest(500, () => denyAskHit(command, RULES))).toBeLessThan(500)
     // Pipes into compounds, each widening the pipeline the next executor reads (review r3 B10).
     const groups = `echo "git push" ${'| (sh) '.repeat(7_000)}`
-    expect(timed(() => denyAskHit(groups, RULES))).toBeLessThan(500)
+    expect(fastest(500, () => denyAskHit(groups, RULES))).toBeLessThan(500)
   })
 
   it('multi-star glob words do not backtrack', () => {
     const deny = ['Bash(rm -rf ******x)']
     const token = 'a'.repeat(5000)
-    expect(timed(() => denyAskHit(`rm -rf ${token}`, { deny }))).toBeLessThan(500)
+    expect(fastest(500, () => denyAskHit(`rm -rf ${token}`, { deny }))).toBeLessThan(500)
   })
 })

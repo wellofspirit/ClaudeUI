@@ -155,6 +155,7 @@ const FORKS_ONLY: Record<string, string> = {
   // files' GC and vm-context overhead makes those measurements noisy.
   'src/core/automode/__tests__/ground-truth.test.ts': 'wall-clock CPU budget assertion',
   'src/core/permissions/__tests__/shell-rules.test.ts': 'wall-clock CPU budget assertion',
+  'src/shared/__tests__/handback-frame.test.ts': 'wall-clock CPU growth-ratio assertion',
   // Loads the real better-sqlite3 addon (N-API prebuilts load under plain Node); under vmForks the
   // guard refuses it and the suite's native arm would be skipped.
   'src/core/services/__tests__/sqlite-driver.test.ts': 'better-sqlite3 native addon'
