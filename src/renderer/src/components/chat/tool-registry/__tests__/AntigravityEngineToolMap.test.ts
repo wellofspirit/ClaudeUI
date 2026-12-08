@@ -124,6 +124,18 @@ describe('AntigravityEngineToolMap.normalize', () => {
       path: '/w/a.txt',
       content: ''
     })
+    // agy's answer for an image: with the image on the card (agy-read-image.ts) the line goes;
+    // without it the line stays, the only thing the read said.
+    const marker = 'Showing binary file of type image/png'
+    const image = { mediaType: 'image/png' as const, blobId: 'b', bytes: 1 }
+    expect(
+      map.normalize('fileRead', { Path: '/w/red.png' }, { ...result(marker), images: [image] })
+    ).toEqual({ kind: 'fileRead', path: '/w/red.png', content: '' })
+    expect(map.normalize('fileRead', { Path: '/w/red.png' }, result(marker))).toEqual({
+      kind: 'fileRead',
+      path: '/w/red.png',
+      content: marker
+    })
     expect(
       map.normalize('fileWrite', { Path: '/w/b.txt', Content: 'hi', Overwrite: true })
     ).toEqual({ kind: 'fileWrite', path: '/w/b.txt', content: 'hi' })

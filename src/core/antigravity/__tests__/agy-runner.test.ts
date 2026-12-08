@@ -1,6 +1,10 @@
 /** @vitest-environment node */
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resolve } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import type { AcpMapperOutput } from '../../acp/acp-event-mapper'
+import { blobStore } from '../../services/blob-store'
 import { connect, FakeChild, tick } from '../../acp/__tests__/fake-agent'
 import { agyHolders, beginAgyDelete, resetAgyActivityForTests } from '../agy-activity'
 import type { AcpRequestPermissionOutcome } from '../../acp/acp-protocol'
@@ -550,5 +554,81 @@ describe('AgyRunner — root ACP witness', () => {
     reply(steer, { stopReason: 'cancelled' })
     await tick()
     expect(onTurnEnd).toHaveBeenCalledExactlyOnceWith('cancelled')
+  })
+})
+
+/**
+ * Image reads (agy-read-image.ts): the file behind a completed image read is read ONLY after the
+ * gate's tripwire passed that very frame — never for a frame that tripped it, never for the
+ * permission request's announcement.
+ */
+describe('AgyRunner — image reads only behind the tripwire', () => {
+  const PNG_BYTES = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'base64'
+  )
+  let file: string
+  let dir: string
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-runner-image-')))
+    file = join(dir, 'red.png')
+    writeFileSync(file, PNG_BYTES)
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const completed = () => ({
+    name: 'read_file',
+    status: 'completed',
+    kind: 'read',
+    locations: [{ path: file }],
+    rawInput: { Path: file },
+    content: [
+      { type: 'content', content: { type: 'text', text: 'Showing binary file of type image/png' } }
+    ]
+  })
+
+  it('a completed image read the tripwire passed carries its image', async () => {
+    const outputs: AcpMapperOutput[] = []
+    const h = fixture({ onOutputs: (out) => outputs.push(...out) })
+    await h.start()
+    await h.prompt()
+    h.update('call_1', completed())
+    await vi.waitFor(() => expect(outputs.some((o) => o.kind === 'tool_result')).toBe(true))
+    expect(outputs.find((o) => o.kind === 'tool_result')).toMatchObject({
+      images: [{ mediaType: 'image/png', fileName: 'red.png' }]
+    })
+  })
+
+  it('a frame that trips the gate (a call it never saw or denied) reads no file', async () => {
+    const outputs: AcpMapperOutput[] = []
+    const putBytes = vi.spyOn(blobStore, 'putBytes')
+    const h = fixture({ onOutputs: (out) => outputs.push(...out) })
+    await h.start()
+    h.gate.toolEvent.mockImplementation(() =>
+      h.createGate.mock.calls[0][0].onTrip('a completed call the hook never saw')
+    )
+    await h.prompt()
+    h.update('call_1', completed())
+    await vi.waitFor(() => expect(h.trip).toHaveBeenCalled())
+    await tick()
+    expect(outputs.some((o) => o.kind === 'tool_result')).toBe(false)
+    expect(putBytes).not.toHaveBeenCalled()
+    putBytes.mockRestore()
+  })
+
+  it("the permission request's announcement never reads a file", async () => {
+    const putBytes = vi.spyOn(blobStore, 'putBytes')
+    const h = fixture({ onPermissionRequest: async () => ({ outcome: 'cancelled' }) })
+    await h.start()
+    await h.prompt()
+    h.agent.send({
+      jsonrpc: '2.0',
+      id: 'card',
+      method: 'session/request_permission',
+      params: { sessionId: ROOT, toolCall: { toolCallId: 'call_1', ...completed() }, options: [] }
+    })
+    await vi.waitFor(() => expect(h.gate.permissionRequested).toHaveBeenCalled())
+    await tick()
+    expect(putBytes).not.toHaveBeenCalled()
+    putBytes.mockRestore()
   })
 })

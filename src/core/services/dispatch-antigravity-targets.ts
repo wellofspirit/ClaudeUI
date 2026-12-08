@@ -482,7 +482,8 @@ export class AntigravityTargets {
           toolResultToolUseId: renderId(out.toolUseId),
           result: out.result,
           isError: out.isError,
-          fileDiffs: out.fileDiffs
+          fileDiffs: out.fileDiffs,
+          ...(out.images ? { images: out.images } : {})
         })
       if (entry.ctx.run.report?.callId === out.toolUseId)
         void entry.runner.interrupt().catch(() => {})

@@ -19,6 +19,9 @@
  *    the catalog fed from the answer (minor 4), the safety rules wired.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const mocks = vi.hoisted(() => ({
   available: vi.fn(() => true),
@@ -1334,5 +1337,88 @@ describe('loadAntigravitySessionHistory through the real auxiliary host', () => 
     const load = await loadAntigravitySessionHistory(ID_A)
     expect(load.messages.map((m) => m.id)).toEqual(['live-1', 'live-2'])
     expect(procs).toEqual([])
+  })
+})
+
+/**
+ * agy stores no image bytes: a replayed image read's file is read again at load, under the cold
+ * policy (agy-read-image.ts): any path for a conversation ClaudeUI ran (its meta row), otherwise
+ * only inside the conversation's working folder (no listed row here: nothing).
+ */
+describe('loadAntigravitySessionHistory — image reads', () => {
+  let dir: string
+  let file: string
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-cold-image-')))
+    file = join(dir, 'red.png')
+    writeFileSync(
+      file,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+        'base64'
+      )
+    )
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  function scriptImageRead(id: string): void {
+    const call = {
+      toolCallId: 'call_img',
+      name: 'read_file',
+      kind: 'read',
+      rawInput: { Path: file },
+      locations: [{ path: file }]
+    }
+    scripted.api.loadSession.mockImplementation(async (sessionId: string) => {
+      expect(sessionId).toBe(id)
+      scripted.emit(id, { sessionUpdate: 'tool_call', ...call, status: 'in_progress' } as never)
+      scripted.emit(id, {
+        sessionUpdate: 'tool_call_update',
+        ...call,
+        status: 'completed',
+        content: [
+          {
+            type: 'content',
+            content: { type: 'text', text: 'Showing binary file of type image/png' }
+          }
+        ]
+      } as never)
+      queueMicrotask(() => {
+        for (const update of TRAILING) scripted.emit(id, update)
+      })
+      return {}
+    })
+  }
+  const images = (load: { messages: { content: { type: string; images?: unknown[] }[] }[] }) =>
+    load.messages.flatMap((m) =>
+      m.content.flatMap((b) => (b.type === 'tool_result' ? (b.images ?? []) : []))
+    )
+
+  it('a conversation ClaudeUI ran shows the image', async () => {
+    mocks.agyMeta.mockReturnValue({
+      mcpNames: [],
+      totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thought: 0 }
+    })
+    scriptImageRead(ID_B)
+    const load = await loadAntigravitySessionHistory(ID_B)
+    expect(images(load)).toEqual([
+      expect.objectContaining({ mediaType: 'image/png', fileName: 'red.png' })
+    ])
+  })
+
+  it('a meta row that cannot be read counts as not opened here (the folder rule applies)', async () => {
+    // Once: the policy check reads it first (the status line's own read is not this change's).
+    mocks.agyMeta.mockImplementationOnce(() => {
+      throw new Error('Invalid stored Antigravity MCP names')
+    })
+    scriptImageRead(ID_B)
+    expect(images(await loadAntigravitySessionHistory(ID_B))).toEqual([])
+  })
+
+  it('a conversation from outside ClaudeUI with no known working folder shows none', async () => {
+    scriptImageRead(ID_C)
+    const load = await loadAntigravitySessionHistory(ID_C)
+    expect(load.messages.some((m) => m.content.some((b) => b.type === 'tool_result'))).toBe(true)
+    expect(images(load)).toEqual([])
   })
 })
