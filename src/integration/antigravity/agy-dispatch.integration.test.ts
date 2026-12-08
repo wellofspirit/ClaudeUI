@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { AgyRunner } from '../../core/antigravity/agy-runner'
 import {
@@ -59,7 +59,7 @@ function assertNoOAuth(dir: string) {
 }
 
 describe.skipIf(skipAgy)('dispatch — real agy', () => {
-  let target: LiveCase, source: LiveCase
+  let target: LiveCase, autoTarget: LiveCase, source: LiveCase
   let stop: (() => void) | undefined
   const runners: AgyRunner[] = []
   afterAll(async () => {
@@ -67,6 +67,7 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
     for (const r of runners) r.dispose()
     await Promise.all(runners.map((r) => r.exited))
     await target?.close()
+    await autoTarget?.close()
     await source?.close()
     vi.restoreAllMocks()
   })
@@ -194,6 +195,84 @@ describe.skipIf(skipAgy)('dispatch — real agy', () => {
       expect(existsSync(file)).toBe(true)
     },
     turnMs * 2 + 30_000
+  )
+  it(
+    'inherits auto mode on an Antigravity target and runs a reversible shell command without prompting',
+    async () => {
+      const c = (autoTarget = new LiveCase('dispatch-target-auto'))
+      const targetFile = join(c.cwd, 'needle.txt')
+      writeFileSync(targetFile, 'pub fn decode_mango() {}\n')
+      const cards: string[] = []
+      let liveAutoAvailable: boolean | undefined
+      let liveMode: string | undefined
+      const d = new CrossEngineDispatcher({
+        serverManager: {
+          acquire: async () => {
+            throw Error('Unexpected engine')
+          },
+          releaseIfCurrent: vi.fn(),
+          subscribeExit: () => () => {}
+        },
+        makeClient: () => {
+          throw Error('Unexpected engine')
+        },
+        loadEngineConfig: () => ({ dispatch: { defaultModel: model, allowedModels: [model] } }),
+        requireHandBack: true,
+        agyTargetHome: c.base,
+        makeAgyRunner: (opts) => {
+          const runner = new AgyRunner(
+            {
+              ...opts,
+              effort: () => 'low',
+              onReady() {
+                opts.onReady?.()
+                liveAutoAvailable = runner.autoAvailable
+                liveMode = runner.currentMode
+              }
+            },
+            { locate: launch }
+          )
+          runners.push(runner)
+          return runner
+        }
+      })
+      const parent = 'integration-parent-auto'
+      const ctx: DispatchContext = {
+        fromEngine: 'claude',
+        fromRoutingId: parent,
+        cwd: c.cwd,
+        getAutonomyMode: () => 'auto',
+        getMessages: () => [],
+        toolUseId: 'outer-auto',
+        addDispatchedCost: () => {},
+        emit: (channel, data) => {
+          if (channel !== 'session:approval-request') return
+          const card = data as import('../../shared/types').PendingApproval
+          cards.push(`${card.toolName}:${JSON.stringify(card.input)}`)
+          queueMicrotask(() => d.resolveApproval(card.requestId, 'deny'))
+        }
+      }
+      try {
+        const result = await d.dispatch(
+          {
+            engine: 'antigravity',
+            prompt:
+              'Use run_command to execute `grep -n "pub fn decode" needle.txt` in the workspace, then call mcp_claudeui_hand_back with the matching function name.',
+            description: 'Search in auto mode'
+          },
+          ctx
+        )
+        expect(liveAutoAvailable).toBe(true)
+        expect(liveMode).toBe('auto')
+        expect(cards).toEqual([])
+        expect(result.isError, `dispatch failed: ${result.text}`).not.toBe(true)
+        expect(result.text).toContain('decode_mango')
+      } finally {
+        d.stopDispatch('outer-auto', parent)
+        d.disposeFor(parent)
+      }
+    },
+    turnMs + 30_000
   )
   it(
     'source forces foreground requests to background, remembers a session grant in auto, and displays the fake target result as a note',
