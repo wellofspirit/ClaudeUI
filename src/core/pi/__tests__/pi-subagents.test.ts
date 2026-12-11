@@ -337,6 +337,8 @@ describe('buildPiSubagentChildEnv', () => {
   })
 })
 
+const ALL_MCP = 'mcp__*,list_mcp_resources,list_mcp_resource_templates,read_mcp_resource'
+
 describe('buildPiSubagentChildArgs', () => {
   const def = (over: Partial<PiAgentDefinition>): PiAgentDefinition => ({
     ...builtins().resolve('general-purpose')!,
@@ -364,7 +366,7 @@ describe('buildPiSubagentChildArgs', () => {
       '--tools',
       'read,agent,send_message,task_stop,list_models',
       '--exclude-tools',
-      'bash',
+      `bash,${ALL_MCP}`,
       '--thinking',
       'high'
     ])
@@ -374,7 +376,7 @@ describe('buildPiSubagentChildArgs', () => {
         definition: def({ tools: ['read', 'agent'] }),
         childCanSpawn: false
       }).slice(6)
-    ).toEqual(['--tools', 'read,send_message'])
+    ).toEqual(['--tools', 'read,send_message', '--exclude-tools', ALL_MCP])
   })
 
   it('spells MCP entries the way pi names MCP tools (ADR-096): Claude-form names, bare servers', () => {
@@ -507,17 +509,94 @@ describe('PiSubagentManager.run', () => {
     const byId = (id: string): FakeChild =>
       fake.children[['call-e', 'call-g', 'call-deep'].indexOf(id)]
     const explore = byId('call-e')
-    expect(explore.opts.args!.slice(6)).toEqual(['--tools', 'read,bash,grep,find,ls,send_message'])
+    expect(explore.opts.args!.slice(6)).toEqual([
+      '--tools',
+      'read,bash,grep,find,ls,send_message',
+      '--exclude-tools',
+      ALL_MCP
+    ])
+    for (const toolName of [
+      'mcp__fixture__demoted',
+      'list_mcp_resources',
+      'list_mcp_resource_templates',
+      'read_mcp_resource',
+      'write'
+    ]) {
+      expect(
+        await explore.opts.gateHandler({ toolName, toolCallId: toolName, input: {} })
+      ).toMatchObject({ behavior: 'deny' })
+    }
+    expect(log.host.gateChild).not.toHaveBeenCalled()
+    expect(
+      await explore.opts.gateHandler({ toolName: 'read', toolCallId: 'read', input: {} })
+    ).toEqual({ behavior: 'allow' })
     expect(explore.env.CLAUDEUI_PI_AGENT_TOOL).toBe('')
     const general = byId('call-g')
     expect(general.env.CLAUDEUI_PI_AGENT_TOOL).toBe('1')
     expect(general.env.CLAUDEUI_PI_AGENT_LISTING).toContain('- Explore:')
     expect(general.opts.args!.slice(6)).toEqual([])
+    expect(
+      await general.opts.gateHandler({
+        toolName: 'mcp__fixture__demoted',
+        toolCallId: 'nested',
+        input: {}
+      })
+    ).toEqual({ behavior: 'allow' })
     const deep = byId('call-deep')
     expect(deep.env.CLAUDEUI_PI_AGENT_TOOL).toBe('')
     expect(deep.opts.args!.slice(6)).toEqual(['--exclude-tools', 'agent,list_models'])
     for (const c of fake.children) await settle(c)
     await Promise.all(runs.map((r) => r.ended()))
+  })
+
+  it('reapplies sanitized server grants and explicit exclusions before the parent gate on cold resume', async () => {
+    const fake = makeFakeSpawn()
+    const { host } = makeHost()
+    const def: PiAgentDefinition = {
+      ...builtins().resolve('general-purpose')!,
+      name: 'limited',
+      tools: ['mcp__my-srv', 'mcp__other__get-issue', 'read', 'agent'],
+      disallowedTools: ['mcp__my-srv__delete-repo', 'send_message', 'agent']
+    }
+    const mgr = new PiSubagentManager(host, {
+      spawn: fake.spawn,
+      registry: registryWith([def]),
+      sessionsRoot: root
+    })
+    mgr.adoptRecord({
+      agentId: '77777777-7777-4777-8777-777777777777',
+      originToolUseId: 'old-call',
+      subagentType: def.name,
+      name: 'limited',
+      status: 'completed'
+    })
+    await mgr.sendMessage({ to: 'limited', message: 'go' }, null)
+    const child = fake.children[0]
+    const gate = (toolName: string) =>
+      child.opts.gateHandler({ toolName, toolCallId: toolName, input: {} })
+    for (const name of [
+      'mcp__my_srv__delete_repo',
+      'mcp__my_srv2__read',
+      'mcp__other__write',
+      'agent',
+      'send_message'
+    ]) {
+      expect(await gate(name)).toMatchObject({ behavior: 'deny' })
+    }
+    expect(host.gateChild).not.toHaveBeenCalled()
+    expect(
+      await child.opts.hostedToolHandler!({
+        toolName: 'send_message',
+        toolCallId: 'send_message',
+        input: {}
+      })
+    ).toMatchObject({ isError: true })
+    for (const name of ['mcp__my_srv__read', 'mcp__other__get_issue', 'read']) {
+      expect(await gate(name)).toEqual({ behavior: 'allow' })
+    }
+    child.push({ type: 'agent_start' })
+    child.push(deliveredEvent(deliveriesOn(child)[0]))
+    child.push({ type: 'agent_settled' })
   })
 
   it('T7: task-started → progress → task-notification (completed, with usage) BEFORE the owner delivery; the report reaches the owner; the runner is disposed', async () => {
@@ -652,6 +731,15 @@ describe('PiSubagentManager.run', () => {
     )
     expect(refused.isError).toBe(true)
     expect(refused.content[0].text).toContain('cannot be launched')
+    mgr.adoptRecord({
+      agentId: '77777777-7777-4777-8777-777777777777',
+      originToolUseId: 'old-call',
+      subagentType: 'refuser',
+      name: 'old',
+      status: 'completed'
+    })
+    const resumed = await mgr.sendMessage({ to: 'old', message: 'go' }, null)
+    expect(resumed.content[0].text).toContain('cannot be launched')
     const noPrompt = await mgr.run({ description: 'd', prompt: '  ' }, 'c3', null)
     expect(noPrompt.isError).toBe(true)
     expect(fake.spawn).not.toHaveBeenCalled()

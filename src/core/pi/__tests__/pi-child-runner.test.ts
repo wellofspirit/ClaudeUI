@@ -433,27 +433,42 @@ describe('PiChildRunner output handling', () => {
     expect(runner.trajectory.size).toBe(1)
   })
 
-  it('forwards an idle cache-warm entry to onUsage without entering turn totals', async () => {
-    const child = makeFakeChild()
-    const onUsage = vi.fn()
-    const emit = vi.fn()
-    const runner = await PiChildRunner.start(runnerOpts(child, { onUsage, emit: () => emit }))
-    child.push({
-      type: 'entry_appended',
-      entry: {
-        type: 'usage',
-        kind: 'cache_warm',
-        id: 'warm-1',
-        provider: 'anthropic',
-        model: 'claude-sonnet-4-6',
-        usage: { input: 1, output: 0, cacheRead: 900, cacheWrite: 0 }
+  it.each(['cache_warm', 'extension:summary', ''])(
+    'scopes pre-get_state usage entry %s once without entering turn totals',
+    async (kind) => {
+      const onUsage = vi.fn()
+      const emit = vi.fn()
+      const startup = {
+        type: 'entry_appended',
+        entry: {
+          type: 'usage',
+          kind,
+          id: 'warm-1',
+          provider: 'anthropic',
+          model: 'claude-sonnet-4-6',
+          usage: { input: 1, output: 0, cacheRead: 900, cacheWrite: 0 }
+        }
       }
-    })
-    expect(onUsage).toHaveBeenCalledTimes(1)
-    expect(onUsage.mock.calls[0][0]).toMatchObject({ kind: 'usage', cacheWarm: true })
-    expect(runner.turnTotalTokens).toBe(0)
-    expect(emit).not.toHaveBeenCalled()
-  })
+      const child = makeFakeChild((cmd) => {
+        if (cmd.type === 'get_state') {
+          child.push(startup)
+          expect(onUsage).not.toHaveBeenCalled()
+        }
+        return defaultHandler(cmd)
+      })
+      const runner = await PiChildRunner.start(runnerOpts(child, { onUsage, emit: () => emit }))
+      expect(onUsage).toHaveBeenCalledTimes(1)
+      child.push(startup)
+      expect(onUsage).toHaveBeenCalledTimes(1)
+      expect(onUsage.mock.calls[0][0]).toMatchObject({
+        kind: 'usage',
+        usageEntryKind: kind,
+        messageId: `${kind === 'cache_warm' ? 'pi-warm' : 'pi-usage'}:child-1:warm-1`
+      })
+      expect(runner.turnTotalTokens).toBe(0)
+      expect(emit).not.toHaveBeenCalled()
+    }
+  )
 
   it('records assistant messages only in the trajectory and fires onUsage/onToolResult', async () => {
     const child = makeFakeChild()

@@ -50,11 +50,10 @@ const STDERR_FLUSH_GRACE_MS = 250
 /**
  * How long dispose() waits for pi to exit on its own after stdin EOF before
  * tree-killing it. pi answers EOF with its normal shutdown (aborting the agent
- * and its tools) and exits in ~0.07s median / ~0.25s worst measured — the grace
- * only has to cover a shutdown that hangs (e.g. an extension's
- * `session_shutdown` handler).
+ * and its tools). Allow pi 1.9.1's ~2.5s stdio MCP shutdown timeout to
+ * finish before falling back to a tree kill.
  */
-export const PI_DISPOSE_GRACE_MS = 2_000
+export const PI_DISPOSE_GRACE_MS = 3_000
 
 export class PiRpcClient {
   private proc: ChildProcess | null = null

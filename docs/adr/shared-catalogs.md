@@ -98,8 +98,9 @@ same processes run as the same user and can read `.mcp.json` directly.
 
 A host-run child (ADR-089) registers its PARENT's snapshot (served by the child's own bridge host,
 `CLAUDEUI_PI_MCP=1`) and is gated by the parent's gate. Tool lists follow Claude's rule with pi's semantics:
-`tools: inherit` -> every MCP tool; an explicit list with no `mcp__` entry -> no MCP tool is declared (pi keeps them
-registered but never activates a `direct` one); `mcp__...` entries in `tools` / `disallowedTools` are spelled in pi's
+`tools: inherit` -> every MCP tool unless excluded; an explicit list with no `mcp__` entry -> explicitly exclude
+`mcp__*` and unlisted resource tools. The child bridge enforces the lists before the parent's gate, including for
+nested calls and resumes. `mcp__...` entries in `tools` / `disallowedTools` are spelled in pi's
 form (`mcp__my-srv__get-issue` -> `mcp__my_srv__get_issue`, a bare `mcp__github` -> `mcp__github__*`). The dispatcher's
 pi TARGET registers the catalog for the dispatch cwd too, gated by the target's gate (user deny/ask rules with
 `mcpRuleKey`, then the target judge); MCP tools are not a recursion path, a target still never gets `dispatch_agent`.

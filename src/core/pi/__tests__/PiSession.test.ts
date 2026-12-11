@@ -1091,7 +1091,10 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
     expect(resultPayload.totalCostUsd).toBeCloseTo(0.003)
   })
 
-  it('records an idle-time cache warm once and counts it in the headline, not the context meter', async () => {
+  it.each([
+    ['cache_warm', 'pi-warm'],
+    ['extension:summary', 'pi-usage']
+  ])('records idle %s once in the headline, not the context meter', async (kind, prefix) => {
     const win = new MockWindow()
     const session = new PiSession('rid-warm', win as never, '/cwd', {})
     await session.run('hi')
@@ -1103,11 +1106,11 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
     const messagesBefore = session.getMessages().length
     const statusBefore = session.status
 
-    handler({
+    const event = {
       type: 'entry_appended',
       entry: {
         type: 'usage',
-        kind: 'cache_warm',
+        kind,
         id: 'warm-1',
         provider: 'anthropic',
         model: 'claude-sonnet-4-6',
@@ -1119,7 +1122,9 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
           cost: { input: 0, output: 0, cacheRead: 0.0003, cacheWrite: 0, total: 0.0003 }
         }
       }
-    })
+    } as const
+    handler(event)
+    handler(event)
 
     expect(mockRecordUsageEvent).toHaveBeenCalledTimes(1)
     expect(mockRecordUsageEvent).toHaveBeenCalledWith(
@@ -1127,7 +1132,7 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
         engineId: 'pi',
         vendorId: 'anthropic',
         modelId: 'claude-sonnet-4-6',
-        messageId: expect.stringMatching(/^pi-warm:(?:.+:)?warm-1$/),
+        messageId: expect.stringMatching(new RegExp(`^${prefix}:(?:.+:)?warm-1$`)),
         origin: 'session',
         parentRoutingId: null,
         engineCostUsd: 0.0003,
@@ -1137,7 +1142,7 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
     // No transcript row, no processing flip.
     expect(session.getMessages().length).toBe(messagesBefore)
     expect(session.status.state).toBe(statusBefore.state)
-    // The headline moves: a fresh status line and status, each carrying the warm.
+    // A fresh status line and status, each carrying the spend.
     const sent = win.webContents.send.mock.calls.slice(sentBefore)
     expect(sent.map((c) => c[0])).toEqual(['session:status-line', 'session:status'])
     // send(channel, routingId, payload)
@@ -1148,7 +1153,7 @@ describe('PiSession — event dispatch (real mapper, mocked client)', () => {
     }
     expect(line.totalCostUsd ?? 0).toBeGreaterThan(statusBefore.totalCostUsd ?? 0)
     expect(line.cachedTokens).toBe(900)
-    // ...but a warm is not a conversation step: the context meter stays put.
+    // The context meter stays put.
     expect(line.contextWindow.used).toBe(0)
     expect((sent[1][2] as { totalCostUsd: number | null }).totalCostUsd).toBe(line.totalCostUsd)
   })
@@ -2158,6 +2163,53 @@ describe('PiSession — spawn-time effort (EngineSpawnOptions.effort, M2b)', () 
 })
 
 describe('PiSession resume', () => {
+  it('scopes pre-get_state extension usage once and does not add it to the resume seed twice', async () => {
+    mockLoadPiSessionHistory.mockResolvedValue({ messages: [], statusLine: null })
+    const startup: PiEvent = {
+      type: 'entry_appended',
+      entry: {
+        type: 'usage',
+        id: 'startup',
+        kind: 'extension:summary',
+        provider: 'anthropic',
+        model: 'claude-sonnet-4-6',
+        usage: { input: 50000, output: 0, cacheRead: 0, cacheWrite: 0, cost: { total: 0.15 } }
+      }
+    }
+    let rowsBeforeState: number | undefined
+    mockRequest.mockImplementation((cmd: { type: string }) => {
+      if (cmd.type === 'get_state') {
+        lastEventHandler()(startup)
+        rowsBeforeState = mockRecordUsageEvent.mock.calls.length
+      }
+      if (cmd.type !== 'get_session_stats') return defaultRequestImpl(cmd)
+      return Promise.resolve({
+        type: 'response',
+        command: cmd.type,
+        success: true,
+        data: {
+          cost: 1.25,
+          tokens: { input: 50000, output: 50, cacheRead: 0, cacheWrite: 0, total: 50050 }
+        }
+      })
+    })
+    const session = new PiSession('resume-ext', new MockWindow() as never, '/cwd', {
+      resumeSessionId: 'resume-ext'
+    })
+    await session.run(null)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(rowsBeforeState).toBe(0)
+    expect(mockRecordUsageEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'pi-sess-1',
+        messageId: 'pi-usage:pi-sess-1:startup'
+      })
+    )
+    lastEventHandler()(startup)
+    expect(mockRecordUsageEvent).toHaveBeenCalledTimes(1)
+    expect(session.status.totalCostUsd).toBeCloseTo(1.25)
+  })
+
   it('replays stored history (session:message + session:tool-result) and seeds costBaseUsd from get_session_stats', async () => {
     mockLoadPiSessionHistory.mockResolvedValue({
       messages: [
@@ -6980,7 +7032,7 @@ describe('PiSession — host-run subagents (ADR-089)', () => {
     session.dispose()
   })
 
-  it('T5: an Explore child under an AUTO parent is gated as plan — an edit is refused with the plan reason and zero judge calls', async () => {
+  it('T5: an Explore child under an AUTO parent is gated as plan — a shell write is refused with the plan reason and zero judge calls', async () => {
     enableAutoMode()
     judgeScript.replies = ['<block>no</block>'] // the parent's own agent call
     const win = new MockWindow()
@@ -6990,12 +7042,13 @@ describe('PiSession — host-run subagents (ADR-089)', () => {
       subagent_type: 'Explore'
     })
     expect(judgeCalls).toHaveLength(1)
-    const edit = await child.opts.gateHandler({
-      toolCallId: 'explore-edit',
-      toolName: 'edit',
-      input: { path: '/cwd/a.ts', edits: [{ oldText: 'a', newText: 'b' }] }
+    // Use a tool Explore actually has: an edit is refused before the mode ladder.
+    const write = await child.opts.gateHandler({
+      toolCallId: 'explore-write',
+      toolName: 'bash',
+      input: { command: 'echo b > a.ts' }
     })
-    expect(edit).toEqual({ behavior: 'deny', reason: PLAN_MODE_DENY_REASON })
+    expect(write).toEqual({ behavior: 'deny', reason: PLAN_MODE_DENY_REASON })
     const read = await child.opts.gateHandler({
       toolCallId: 'explore-read',
       toolName: 'read',

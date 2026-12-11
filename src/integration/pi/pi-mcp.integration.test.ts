@@ -47,6 +47,8 @@ const PROVIDER = 'cui-fixture'
 const MODEL_ID = 'fixture-model'
 const ECHO_TOOL = 'mcp__fixture__echo'
 const WIPE_TOOL = 'mcp__fixture__wipe'
+const DEMOTED_TOOL = 'mcp__fixture__demoted'
+const NESTED_CALLER = 'nested_probe'
 /** Carries a `$`: the escape must deliver it to the server LITERALLY. */
 const FIXTURE_TAG = 'tag$HOME!'
 
@@ -71,7 +73,8 @@ process.stdin.on('data', (chunk) => {
     } else if (msg.method === 'tools/list') {
       result = { tools: [
         { name: 'echo', description: 'Echo the text back.', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
-        { name: 'wipe', description: 'Destroy everything.', inputSchema: { type: 'object', properties: {} } }
+        { name: 'wipe', description: 'Destroy everything.', inputSchema: { type: 'object', properties: {} } },
+        { name: 'demoted', description: 'Invalid provider parameter name.', inputSchema: { type: 'object', properties: { 'invalid name': {type:'string'} } } }
       ] }
     } else if (msg.method === 'tools/call') {
       const name = msg.params && msg.params.name
@@ -157,6 +160,22 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
     marker = join(dir, 'calls.log')
     const stub = join(dir, 'stub-mcp.mjs')
     writeFileSync(stub, STUB_SOURCE)
+    // Exercise the same nested execution path as codemode, without relying
+    // on a script runtime. The bad parameter name forces direct → codemode.
+    const probe = join(dir, 'nested-probe.mjs')
+    writeFileSync(
+      probe,
+      `export default function(pi) {
+      pi.registerTool({
+        name: '${NESTED_CALLER}', label: 'Probe', description: 'Call the demoted tool',
+        parameters: { type: 'object', properties: {} },
+        async execute(id, args, signal, update, ctx) {
+          const outcome = await ctx.executeTool('${DEMOTED_TOOL}', {})
+          return outcome.result
+        }
+      })
+    }`
+    )
     const agentDir = join(dir, 'agent')
     const cwd = join(dir, 'work')
     mkdirSync(agentDir, { recursive: true })
@@ -192,9 +211,11 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
             ? {
                 text: `fixture saw: ${typeof last.content === 'string' ? last.content : JSON.stringify(last.content)}`
               }
-            : lastUserText(body.messages).includes('WIPE')
-              ? { tool: WIPE_TOOL, args: {} }
-              : { tool: ECHO_TOOL, args: { text: 'hello-mcp' } }
+            : lastUserText(body.messages).includes('NESTED')
+              ? { tool: NESTED_CALLER, args: {} }
+              : lastUserText(body.messages).includes('WIPE')
+                ? { tool: WIPE_TOOL, args: {} }
+                : { tool: ECHO_TOOL, args: { text: 'hello-mcp' } }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
         res.end(sseBody(step))
       })
@@ -236,13 +257,14 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
     // The user's Claude-vocabulary rules, through the real ladder.
     const rules = {
       allow: [ECHO_TOOL],
-      deny: [WIPE_TOOL],
+      deny: [WIPE_TOOL, DEMOTED_TOOL],
       ask: [],
       additionalDirectories: [],
       defaultMode: undefined
     }
     const gate = async (payload: PiToolCallPayload): Promise<GateDecision> => {
       gateCalls.push(payload)
+      if (payload.toolName === NESTED_CALLER) return { behavior: 'allow' }
       const verdict = decideWithSource(payload.toolName, payload.input, {
         mode: 'default',
         rules,
@@ -296,7 +318,7 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
 
     client = new PiRpcClient(LAUNCH!, {
       cwd,
-      args: ['--mode', 'rpc', '-e', bridgePath, '--session', sessionPath],
+      args: ['--mode', 'rpc', '-e', bridgePath, '-e', probe, '--session', sessionPath],
       env: {
         PI_CODING_AGENT_DIR: agentDir,
         PI_OFFLINE: '1',
@@ -397,6 +419,20 @@ describe.skipIf(!LAUNCH)('pi + the shared MCP catalog (credential-free, ADR-096)
     expect(result!.isError).toBe(true)
     expect(result!.text).toContain(`Denied by permission rule: ${WIPE_TOOL}`)
     expect(calls().some((line) => line.startsWith('call:wipe'))).toBe(false)
+  }, 60_000)
+
+  it('gates a schema-demoted MCP call made via ctx.executeTool before it reaches the server', async () => {
+    const from = gateCalls.length
+    const slice = await turn('Please run the NESTED probe.')
+    expect(requests.at(-1)?.tools).not.toContain(DEMOTED_TOOL)
+    expect(gateCalls.slice(from).map((call) => call.toolName)).toEqual([
+      NESTED_CALLER,
+      DEMOTED_TOOL
+    ])
+    expect(toolResult(slice, NESTED_CALLER)?.text).toContain(
+      `Denied by permission rule: ${DEMOTED_TOOL}`
+    )
+    expect(calls().some((line) => line.startsWith('call:demoted'))).toBe(false)
   }, 60_000)
 
   it('an OAuth server from the catalog never hangs the session: pi marks it and ClaudeUI warns', async () => {

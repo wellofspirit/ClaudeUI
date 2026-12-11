@@ -1804,7 +1804,7 @@ describe('mapPiEvent — the model a message ran on', () => {
     expect(state.currentMessageModel).toBe('anthropic/claude-haiku-4-5')
   })
 
-  describe('entry_appended usage entries (pi 1.5.1 cache warming)', () => {
+  describe('entry_appended usage entries', () => {
     const warm = (over: Record<string, unknown> = {}): PiEvent => ({
       type: 'entry_appended',
       entry: {
@@ -1826,8 +1826,9 @@ describe('mapPiEvent — the model a message ran on', () => {
       }
     })
 
-    it('maps a usage entry to a cacheWarm usage output without touching mapper state', () => {
+    it('maps a warm without charging the turn', () => {
       const state = createPiMapperState()
+      state.sessionId = 'sess-a'
       expect(mapPiEvent(warm(), state)).toEqual([
         {
           kind: 'usage',
@@ -1835,8 +1836,8 @@ describe('mapPiEvent — the model a message ran on', () => {
           modelId: 'claude-sonnet-4-6',
           tokens: { input: 1, output: 0, cacheRead: 900, cacheWrite: 0 },
           cost: { input: 0, output: 0, cacheRead: 0.0003, cacheWrite: 0, total: 0.0003 },
-          messageId: 'pi-warm:warm-1',
-          cacheWarm: true
+          messageId: 'pi-warm:sess-a:warm-1',
+          usageEntryKind: 'cache_warm'
         }
       ])
       expect(state.totalCostUsd).toBe(0)
@@ -1847,6 +1848,23 @@ describe('mapPiEvent — the model a message ran on', () => {
       state.sessionId = 'sess-a'
       const [out] = mapPiEvent(warm(), state)
       expect(out).toMatchObject({ kind: 'usage', messageId: 'pi-warm:sess-a:warm-1' })
+    })
+
+    it('counts an arbitrary extension kind once per session and keeps it out of turn spend', () => {
+      const state = createPiMapperState()
+      const event = warm({ kind: 'extension:summary', id: '12345678' })
+      state.sessionId = 'a'
+      expect(mapPiEvent(event, state)).toEqual([
+        expect.objectContaining({
+          kind: 'usage',
+          usageEntryKind: 'extension:summary',
+          messageId: 'pi-usage:a:12345678'
+        })
+      ])
+      expect(mapPiEvent(event, state)).toEqual([{ kind: 'ignore' }])
+      state.sessionId = 'b'
+      expect(mapPiEvent(event, state)[0]).toMatchObject({ messageId: 'pi-usage:b:12345678' })
+      expect(state.totalCostUsd).toBe(0)
     })
 
     it('ignores non-usage entries', () => {
@@ -1862,6 +1880,7 @@ describe('mapPiEvent — the model a message ran on', () => {
         warm({ usage: undefined }),
         warm({ usage: { input: 'x' } }),
         warm({ id: undefined }),
+        warm({ kind: undefined }),
         warm({ provider: 3 })
       ]) {
         expect(mapPiEvent(ev, state)).toEqual([{ kind: 'ignore' }])

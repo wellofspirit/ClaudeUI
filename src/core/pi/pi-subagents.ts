@@ -254,6 +254,39 @@ export function buildPiSubagentChildEnv(
   }
 }
 
+// pi 1.9 keeps unlisted MCP tools registered when --tools has no mcp__ entry.
+// Schema-demoted tools then remain callable via ctx.executeTool(), even on
+// resume. Cover the shared resource tools too (pi's isMcpToolName).
+const MCP_RESOURCE_TOOLS = [
+  'list_mcp_resources',
+  'list_mcp_resource_templates',
+  'read_mcp_resource'
+]
+
+function childToolPolicy(def: PiAgentDefinition, childCanSpawn: boolean) {
+  const exclude = def.disallowedTools.map(piSubagentToolEntry)
+  if (def.tools === 'inherit') {
+    if (!childCanSpawn) {
+      for (const t of ['agent', 'list_models']) if (!exclude.includes(t)) exclude.push(t)
+    }
+    return { allow: null, exclude }
+  }
+  const allow = def.tools.filter((t) => !CHILD_HOSTED_TOOLS.has(t)).map(piSubagentToolEntry)
+  if (childCanSpawn) allow.push('agent')
+  allow.push('send_message')
+  if (childCanSpawn) allow.push('task_stop', 'list_models')
+  if (!allow.some((t) => t.startsWith('mcp__'))) {
+    exclude.push('mcp__*', ...MCP_RESOURCE_TOOLS.filter((t) => !allow.includes(t)))
+  }
+  return { allow, exclude }
+}
+
+// parseToolList accepts literal names (a lone '*' means inherit). The only
+// patterns added here are trailing stars for MCP servers and all MCP tools.
+function matchesChildTool(entries: string[], name: string): boolean {
+  return entries.some((t) => (t.endsWith('*') ? name.startsWith(t.slice(0, -1)) : t === name))
+}
+
 /**
  * A child's flags after `--mode rpc -e <bridge>` (ADR-089 D4, every one
  * probed — the kickoff's P1-P5). Persisted (never `--no-session`): the
@@ -277,30 +310,8 @@ export function buildPiSubagentChildArgs(opts: {
     '--append-system-prompt',
     opts.promptFile
   ]
-  if (def.tools !== 'inherit') {
-    // `--tools` is an allowlist over built-in AND extension tools (P3), so the
-    // bridge's own tools have to be named to stay active: send_message always,
-    // agent, task_stop and list_models only when the child may spawn.
-    // MCP entries are spelled as pi names them (ADR-096): a Claude-form
-    // `mcp__my-server__x` would match nothing, a bare `mcp__github` neither.
-    // Without any `mcp__` entry pi keeps MCP tools registered but never
-    // declares a `direct` one (agent-session.ts `_isActivatable`), which is
-    // Claude's rule: an explicit tool list gets no MCP tool it does not name.
-    const tools = def.tools
-      .filter(
-        (t) => t !== 'agent' && t !== 'send_message' && t !== 'task_stop' && t !== 'list_models'
-      )
-      .map(piSubagentToolEntry)
-    if (childCanSpawn) tools.push('agent')
-    tools.push('send_message')
-    if (childCanSpawn) tools.push('task_stop', 'list_models')
-    args.push('--tools', tools.join(','))
-  }
-  const exclude = def.disallowedTools.map(piSubagentToolEntry)
-  // Belt and braces: the env gate already withholds the registration.
-  if (!childCanSpawn && def.tools === 'inherit') {
-    for (const t of ['agent', 'list_models']) if (!exclude.includes(t)) exclude.push(t)
-  }
+  const { allow, exclude } = childToolPolicy(def, childCanSpawn)
+  if (allow) args.push('--tools', allow.join(','))
   if (exclude.length > 0) args.push('--exclude-tools', exclude.join(','))
   if (def.thinking) args.push('--thinking', def.thinking)
   return args
@@ -982,6 +993,12 @@ export class PiSubagentManager {
     const definition = record.definition
     if (!definition)
       return { ok: false, error: `The agent type "${record.subagentType}" is no longer available.` }
+    if (definition.tools !== 'inherit' && definition.tools.length === 0) {
+      return {
+        ok: false,
+        error: `Agent type "${definition.name}" has no tools (tools: []) and cannot be launched.`
+      }
+    }
     const toolUseId = record.originToolUseId
     const scope = record.scope
     // F8: the prompt file always matches the definition the flags come from.
@@ -1060,8 +1077,8 @@ export class PiSubagentManager {
               parentRoutingId: this.host.routingId
             })
           )
-          // A cache warm is spend only, not turn progress.
-          if (out.cacheWarm) return
+          // A usage entry is spend only, not turn progress.
+          if (out.usageEntryKind !== undefined) return
           const r = entry.runner
           if (!r) return
           this.host.send('session:task-progress', {
@@ -1791,11 +1808,21 @@ export class PiSubagentManager {
    * own grants for its hosted tools (`agent`, `send_message`, `task_stop`).
    */
   private childGate(scope: PiChildScope): PiBridgeHandler {
+    const { allow, exclude } = childToolPolicy(scope.definition, scope.canSpawn)
     return async (payload) => {
       if (scope.stopped) return { behavior: 'deny', reason: 'Agent stopped' }
       // Host-side spawn limit: no gate decision, no grant.
       if (payload.toolName === 'agent' && !scope.canSpawn) {
         return { behavior: 'deny', reason: CANNOT_SPAWN_REASON }
+      }
+      if (
+        matchesChildTool(exclude, payload.toolName) ||
+        (allow && !matchesChildTool(allow, payload.toolName))
+      ) {
+        return {
+          behavior: 'deny',
+          reason: `Tool "${payload.toolName}" is not allowed for this agent`
+        }
       }
       const decision = await this.host.gateChild(scope, payload)
       if (decision.behavior === 'allow' && CHILD_HOSTED_TOOLS.has(payload.toolName)) {
@@ -1880,6 +1907,7 @@ function childCanSpawnAt(depth: number, definition: PiAgentDefinition): boolean 
   return (
     depth < MAX_PI_SUBAGENT_DEPTH &&
     definition.canSpawn &&
+    !definition.disallowedTools.includes('agent') &&
     (definition.tools === 'inherit' || definition.tools.includes('agent'))
   )
 }

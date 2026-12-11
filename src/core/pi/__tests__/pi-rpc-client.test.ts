@@ -375,12 +375,12 @@ describe('PiRpcClient — dispose / onExit', () => {
       expect(proc.kill).not.toHaveBeenCalled()
     })
 
-    it('a child that exits within the grace is never killed', async () => {
+    it('allows pi to finish its 2.5s stdio MCP cleanup after EOF', async () => {
       const { client, proc } = await startClient()
       vi.useFakeTimers()
       mockSpawn.mockClear()
       client.dispose()
-      vi.advanceTimersByTime(PI_DISPOSE_GRACE_MS / 2)
+      vi.advanceTimersByTime(2_500)
       proc.emit('exit', 0, null)
       vi.advanceTimersByTime(PI_DISPOSE_GRACE_MS * 2)
       expect(killCount(proc)).toBe(0)

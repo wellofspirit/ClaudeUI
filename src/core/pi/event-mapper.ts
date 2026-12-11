@@ -75,6 +75,10 @@ export interface PiMapperState {
   /** The pi backend's own session id (from `get_state`), set by the caller
    *  once known. Echoed verbatim into the `result` output at agent_settled. */
   sessionId: string | null
+  /** The ledger ignores duplicate keys; live headline sums must do the same. */
+  seenUsageEntries: Set<string>
+  /** Extension startup can emit usage before get_state supplies its namespace. */
+  pendingUsageEntries: Map<string, unknown>
   /** M2 rich diff — `toolCallId → input.path` for in-flight `edit`/`write` tool
    *  calls, captured from the ASSISTANT message's `tool_use` blocks (pi's
    *  toolResult carries no path of its own — see `buildPiEditFileDiffs`).
@@ -101,6 +105,8 @@ export function createPiMapperState(): PiMapperState {
     startTimeMs: 0,
     totalCostUsd: 0,
     sessionId: null,
+    seenUsageEntries: new Set(),
+    pendingUsageEntries: new Map(),
     pendingEditPaths: new Map()
   }
 }
@@ -150,12 +156,8 @@ export type PiMapperOutput =
        */
       cost: PiUsage['cost'] | undefined
       messageId: string
-      /**
-       * A prompt-cache warm (pi 1.5.1 `entry_appended` UsageEntry) rather than an
-       * assistant message: ledger spend only, outside any turn. `messageId` is
-       * the entry's id.
-       */
-      cacheWarm?: true
+      /** Present only for non-conversation spend: cache_warm or any extension kind. */
+      usageEntryKind?: string
     }
   | { kind: 'result'; totalCostUsd: number; durationMs: number; sessionId: string | null }
   | { kind: 'error'; message: string }
@@ -593,11 +595,10 @@ export function mapPiEvent(ev: PiEvent, state: PiMapperState): PiMapperOutput[] 
       // must not read as idle through it.
       return [{ kind: 'turn_start' }]
 
-    // pi 1.5.1 persists each successful prompt-cache warm as a UsageEntry and
-    // emits it here, even between runs. Other entry types stay ignored.
+    // Cache warms and extension appendUsage records can arrive even between runs.
     case 'entry_appended': {
       const entry = (ev as { entry?: unknown }).entry
-      return mapGoalEntry(entry) ?? mapUsageEntry(entry, state.sessionId)
+      return mapGoalEntry(entry) ?? mapUsageEntry(entry, state)
     }
 
     // agent_end, turn_start/turn_end, tool_execution_start/end
@@ -644,16 +645,32 @@ function mapGoalEntry(entry: unknown): PiMapperOutput[] | null {
   return message ? [{ kind: 'message', message }] : [{ kind: 'ignore' }]
 }
 
+/** Bind a new process/session before releasing any of its session-local entry ids. */
+export function bindPiSessionId(state: PiMapperState, sessionId: string): PiMapperOutput[] {
+  state.sessionId = sessionId
+  const pending = [...state.pendingUsageEntries.values()]
+  state.pendingUsageEntries.clear()
+  return pending.flatMap((entry) => mapUsageEntry(entry, state))
+}
+
 /** A `{type:'usage'}` session entry → its ledger output; anything else, or a malformed one, → ignore. */
-function mapUsageEntry(entry: unknown, sessionId: string | null): PiMapperOutput[] {
+function mapUsageEntry(entry: unknown, state: PiMapperState): PiMapperOutput[] {
   const e = entry as
-    | { type?: unknown; id?: unknown; provider?: unknown; model?: unknown; usage?: unknown }
+    | {
+        type?: unknown
+        kind?: unknown
+        id?: unknown
+        provider?: unknown
+        model?: unknown
+        usage?: unknown
+      }
     | null
     | undefined
   if (!e || e.type !== 'usage') return [{ kind: 'ignore' }]
   const u = e.usage as PiUsage | null | undefined
   if (
     typeof e.id !== 'string' ||
+    typeof e.kind !== 'string' ||
     typeof e.provider !== 'string' ||
     typeof e.model !== 'string' ||
     !u ||
@@ -662,6 +679,16 @@ function mapUsageEntry(entry: unknown, sessionId: string | null): PiMapperOutput
   ) {
     return [{ kind: 'ignore' }]
   }
+  if (!state.sessionId) {
+    state.pendingUsageEntries.set(e.id, entry)
+    return []
+  }
+  // Entry ids are session-local. Preserve existing warm ledger keys and keep
+  // arbitrary extension names out of the globally unique message id.
+  const prefix = e.kind === 'cache_warm' ? 'pi-warm' : 'pi-usage'
+  const messageId = `${prefix}:${state.sessionId}:${e.id}`
+  if (state.seenUsageEntries.has(messageId)) return [{ kind: 'ignore' }]
+  state.seenUsageEntries.add(messageId)
   return [
     {
       kind: 'usage',
@@ -669,10 +696,8 @@ function mapUsageEntry(entry: unknown, sessionId: string | null): PiMapperOutput
       modelId: e.model,
       tokens: piUsageTokens(u),
       cost: u.cost,
-      // pi entry ids are 8 hex chars, unique only within one session, while the
-      // ledger's message_id is globally unique (insert-or-ignore): namespace it.
-      messageId: sessionId ? `pi-warm:${sessionId}:${e.id}` : `pi-warm:${e.id}`,
-      cacheWarm: true
+      messageId,
+      usageEntryKind: e.kind
     }
   ]
 }

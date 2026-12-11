@@ -30,7 +30,7 @@ import { piAuthProvider } from '../auth/PiAuthProvider'
 import { harnessUnavailableMessage } from '../harness/resolve'
 import { PI_APPROVE_ARGS, locatePiLaunch } from './pi-locate'
 import { PiRpcClient } from './PiRpcClient'
-import { mapPiEvent, createPiMapperState, finishPiMessage } from './event-mapper'
+import { bindPiSessionId, mapPiEvent, createPiMapperState, finishPiMessage } from './event-mapper'
 import type { PiMapperOutput, PiMapperState } from './event-mapper'
 import type {
   PiCloneData,
@@ -1195,6 +1195,9 @@ export class PiSession extends BaseSession {
     this.bridgeHost = bridgeHost
     this.client = client
     this.disconnected = false
+    // A respawn must not attribute its startup entries to the previous client.
+    this.mapperState.sessionId = null
+    this.mapperState.pendingUsageEntries.clear()
 
     client.onEvent((ev) => {
       if (this._cancelled) return
@@ -1257,9 +1260,11 @@ export class PiSession extends BaseSession {
     // later async one are safe to both run (dispose() is documented idempotent).
     try {
       const stateResp = await client.request<PiGetStateData>({ type: 'get_state' })
+      if (this.client !== client || this._cancelled) return
       if (stateResp.success && stateResp.data) {
         this.piSessionId = stateResp.data.sessionId ?? null
-        this.mapperState.sessionId = this.piSessionId
+        if (this.piSessionId)
+          this.dispatchOutputs(bindPiSessionId(this.mapperState, this.piSessionId))
 
         // No explicit model request → pi keeps its OWN model (settings.json
         // default, or the one restored from a resumed session's model_change
@@ -1314,6 +1319,8 @@ export class PiSession extends BaseSession {
     // (and thus mutating) the source.
     if (this.forkSession && this.resumeSessionAt) {
       try {
+        // The new session's startup hooks may run before the fork/clone response.
+        this.mapperState.sessionId = null
         if (this.resumeSessionAt === PI_FORK_CLONE_LATEST_SENTINEL) {
           const cloneResp = await client.request<PiCloneData>({ type: 'clone' })
           if (!cloneResp.success || cloneResp.data?.cancelled) {
@@ -1332,11 +1339,12 @@ export class PiSession extends BaseSession {
         // Adopt the NEW (post-clone/fork) sessionId — this.piSessionId
         // currently still holds the SOURCE's id from the get_state above.
         const forkedState = await client.request<PiGetStateData>({ type: 'get_state' })
+        if (this.client !== client || this._cancelled) return
         if (!forkedState.success || !forkedState.data?.sessionId) {
           throw new Error('pi did not report a session id after the fork (fork failed)')
         }
         this.piSessionId = forkedState.data.sessionId
-        this.mapperState.sessionId = this.piSessionId
+        this.dispatchOutputs(bindPiSessionId(this.mapperState, this.piSessionId))
       } catch (err) {
         this.client?.dispose()
         this.client = null
@@ -1559,6 +1567,9 @@ export class PiSession extends BaseSession {
                 })
               ]
             : []
+          // Startup extensions can append usage before replay finishes. The
+          // cumulative seed already includes it, just like the token sums.
+          this.liveCostInputs = []
           this.sumInputTokens = statsResp.data.tokens.input
           this.sumOutputTokens = statsResp.data.tokens.output
           this.sumCacheReadTokens = statsResp.data.tokens.cacheRead
@@ -1965,7 +1976,7 @@ export class PiSession extends BaseSession {
         // that is what the user was charged. The ledger row above keeps pi's
         // raw figure as `engineCostUsd`, unchanged.
         //
-        // A cache warm (pi 1.5.1, often between runs) is billed spend, so it
+        // A usage entry (cache warm or extension) is billed spend, so it
         // counts toward the headline and token sums too — the same totals a
         // reopened session seeds from get_session_stats, which counts usage
         // entries. It is not a conversation step, so the context meter stays.
@@ -1976,13 +1987,13 @@ export class PiSession extends BaseSession {
         this.sumOutputTokens += output.tokens.output
         this.sumCacheReadTokens += output.tokens.cacheRead
         this.sumCacheWriteTokens += output.tokens.cacheWrite
-        if (!output.cacheWarm) {
+        if (output.usageEntryKind === undefined) {
           this.lastContextLength = output.tokens.input + output.tokens.cacheRead
         }
         this.sendStatusLine()
         // Between runs no 'result' follows to refresh session:status, which
         // carries the headline too.
-        if (output.cacheWarm) this.sendStatus()
+        if (output.usageEntryKind !== undefined) this.sendStatus()
         break
       }
 
