@@ -1,32 +1,32 @@
 {
   "id": "antigravity",
-  "tested": "1.5.25",
-  "floor": "1.5.25",
+  "tested": "1.5.29",
+  "floor": "1.5.29",
   "ceiling": "2.0.0",
   "platforms": {
     "darwin-arm64": {
       "asset": "agy_cli_mac_arm64.tar.gz",
-      "archiveSha256": "e9ed99d5c5fda4dd3e426382e1b4d89965f52bfedea5883f9539225cb3f408c7"
+      "archiveSha256": "66fd36a9d337ab7328d1c5fc617724c2bc1e4cd42918c4cb59dcaa8e4c26e664"
     },
     "darwin-x64": {
       "asset": "agy_cli_mac_x64.tar.gz",
-      "archiveSha256": "bd2b65c41a0d5790f162de3b47b5769612d2919a264ef0115aa7eada95fe4782"
+      "archiveSha256": "3a7daf4897fca675e52cba96a81a94feb8f62d78812b22c27d80621f3acecf5d"
     },
     "linux-x64": {
       "asset": "agy_cli_linux_x64.tar.gz",
-      "archiveSha256": "1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210"
+      "archiveSha256": "617ab53be8c77ad6c496ca9d3d108f569612b82785d639c69c45b0075b263555"
     },
     "linux-arm64": {
       "asset": "agy_cli_linux_arm64.tar.gz",
-      "archiveSha256": "b0b2245872d8d1663d62567ecb8c58138c92597aca8ebaabcdfa30b03bfb9115"
+      "archiveSha256": "b9669b72775e0fe604ae71389b2b4fd34bf4a0dc8ed4edae7806349a677a6a20"
     },
     "win32-x64": {
       "asset": "agy_cli_windows_x64.zip",
-      "archiveSha256": "de7196fff446bd7cc853f14b31f7cb6976fd67efec94a8fc9ee16d92f7581093"
+      "archiveSha256": "8c3d9a0631beba33059711ea511de219f11c19b05347aa40eb81eb35d0510937"
     },
     "win32-arm64": {
       "asset": "agy_cli_windows_arm64.zip",
-      "archiveSha256": "70267399fe65711c07d066fb6bd350ec9703d5b4226c06566bf08be32f8db4b0"
+      "archiveSha256": "939bdfa864ccf5c8fd48edf471acb8ed66a1f8a992d8008c5d4f6ac484e351b0"
     }
   }
 }

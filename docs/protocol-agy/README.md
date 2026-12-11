@@ -1,7 +1,10 @@
 # Antigravity (agy) ACP protocol
 
 ClaudeUI drives the **unmodified** Antigravity CLI through `agy acp`. These observations began on
-**1.5.22**; hooks, edit approvals, steering and deletion were rechecked on **1.5.25**. They are not
+**1.5.22**; hooks, edit approvals, steering and deletion were rechecked on **1.5.25**. On **1.5.29**
+the macOS arm64 probe confirmed the handshake, modes, configuration ids, MCP discovery and
+disposable root cleanup (database removed, brain and linked target retained; no child probe).
+Model quota blocked verification of eager schema visibility and tool execution. These observations are not
 promises made by every ACP agent. The engine-neutral transport lives in
 `src/core/acp/`; `src/core/antigravity/` owns the agy-specific settings, hooks and session policy.
 [ADR-124](../adr/harness-installs.md#antigravity-runs-as-the-unmodified-agy-acp-claudeui-never-touches-its-credentials-adr-124)
@@ -9,7 +12,7 @@ sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use
 
 ## Pin and platforms
 
-- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.25**;
+- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.29**;
   the floor is the pin and the exclusive ceiling is **2.0.0**.
 - The managed assets are the macOS and Linux (glibc) tarballs and the Windows zips, for arm64 and
   x64 (the Windows executable in the zip is `antigravity.exe`). Development `postinstall` and
@@ -103,7 +106,8 @@ owns its permission gate, hosted tools, conversation claim and process lifetime.
 
 1. `initialize` exchanges protocol version **1**, agent/client info and capabilities. ClaudeUI
    does not offer client-side filesystem or terminal tools. A version mismatch stops startup.
-   agy advertises images and embedded context, not audio; list, load, resume, close and now fork, but not delete.
+   1.5.29 advertises images, audio and embedded context; HTTP MCP; list, load, resume, close,
+   additional directories and fork, but not delete.
    ClaudeUI does not use `session/fork` or 1.5.25's `autoReview` metadata. Live sessions and dispatch targets
    require a readable `agentInfo.version` at or above the manifest floor; deny-all auxiliary reads do not.
    The handshake alone works signed out: it is **not** a sign-in check.
@@ -210,7 +214,7 @@ is not the end of the UI turn while another remains outstanding.
 ## Sessions: list, replay, resume and delete
 
 - `session/list` returns `sessions` rows with `sessionId`, `cwd` (on Windows `/C:/…`, see
-  [Windows](#windows)), `title`, `updatedAt`. The pin
+  [Windows](#windows)), `title`, `updatedAt`. Earlier probes found that agy
   ignored the `cwd` filter and cursor and returned no `nextCursor`. The list spans workspaces;
   child conversations and new sessions without prompts did not appear. ClaudeUI groups by cwd.
 - `session/load` streams the replay **before its response**: user text, thoughts if the turn had
@@ -332,15 +336,23 @@ reason. Session servers can start during `session/new`; a missing executable nee
 request, so a successful handshake does not prove every tool is available. Names arrive as
 `mcp_<server>_<tool>`; punctuation in server names can collapse to `_`, and case is retained.
 
-- agy persists passed descriptors in plaintext in its conversation database. ClaudeUI checks
+Since 1.5.26, agy defaults to lazy `call_mcp_tool` discovery for client servers. On both new
+and resume the runner sends `_meta.antigravity.eagerMcpServers` with the names of the passed
+servers, including the hosted shim. The gate and hosted grants expect direct tool names.
+This retains the previous prompt budget cost for large catalogs. Seeing `tools/list` alone
+does not prove that the model received the schemas.
+
+- Earlier pins persisted passed descriptors in plaintext in the conversation database. The
+  1.5.26 release reports stripping client environment variables, HTTP headers and tokens from
+  saved sessions and forks, and renaming conflicting client servers. ClaudeUI checks
   the raw catalog, without variable expansion. It skips servers with environment variables
   except plugin entries containing only ClaudeUI-injected project/plugin paths at their exact
   injected values. Commands and arguments must be literal. Credential-looking arguments skip
   the server; **do not rely on the heuristic to protect secrets**: bare UUIDs and AWS key ids pass.
-- Removing a server from the catalog does not revoke it in an old conversation. On resume agy
+- Do not assume removing a server from the catalog revokes it in an old conversation. On earlier pins agy
   can relaunch the **stored** server at the first prompt. A failed re-passed server can fall back
   to the saved command. A cold load with no prompt did not launch the stored server.
-- A global server can take precedence over a passed one with the same spelling. The gate must
+- On earlier pins a global server could take precedence over a passed one with the same spelling. The gate must
   resolve exactly one known origin (passed, global or stored); a stored/global or ambiguous
   name is not proof that a ClaudeUI allow applies. The host retains names for this purpose, not
   the passed command's secrets.
@@ -365,11 +377,12 @@ ClaudeUI stores the interactive conversation's cumulative counters in its **own*
 observed totals, not inferred spend for children or turns made outside ClaudeUI. The Usage hub
 heads the native account **Google (Antigravity)** even when the selected model is a Claude model.
 
-**Quota.** ACP reports no quota. `agy usage --json` (no conversation, no MCP server, about 4-6 s,
+**Quota.** ACP reports no quota. On 1.5.25, `agy usage --json` (no conversation, no MCP server, about 4-6 s,
 safe beside a live `agy acp`) answers `command.data.groups[]`: per model group (`Gemini Models`,
 `Claude and GPT models`) a 5-hour and a weekly bucket with `remaining_fraction` and `reset_time`
-(`1970-01-01T00:00:00Z` for an untouched bucket). It takes no `--gemini-dir`, and its sign-in is not in
-the data folder. `src/core/antigravity/agy-quota.ts` reads it for the usage popup and the dashboard as
+(`1970-01-01T00:00:00Z` for an untouched bucket). 1.5.29 still takes no `--gemini-dir`;
+with a private macOS `HOME` it requested sign-in, so that probe did not confirm the success schema.
+`src/core/antigravity/agy-quota.ts` reads it for the usage popup and the dashboard as
 windows `5h:<scope>` / `7d:<scope>`, cached, single-flighted and at most once a minute. They are not
 recorded as window samples: ledger spend cannot be split by model group, and the native key is the same
 on every machine.

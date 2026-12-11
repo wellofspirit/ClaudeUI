@@ -175,7 +175,7 @@ const INIT = {
     promptCapabilities: { image: true, audio: false, embeddedContext: true },
     sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} }
   },
-  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.25' },
+  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.29' },
   authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }]
 }
 
@@ -293,7 +293,7 @@ function makeSession(
   const session = new AntigravitySession('rid', null, WS, opts, {
     recordEffort,
     locate: () =>
-      locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.25' } : null,
+      locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.29' } : null,
     createGate: (gateOpts) => {
       const gate = new FakeGate(gateOpts)
       gates.push(gate)
@@ -619,7 +619,8 @@ describe('AntigravitySession — S8 live bindings', () => {
       expect(of('session:slash-commands').flat()).toContainEqual(
         expect.objectContaining({ name: '/sketch' })
       )
-      if (resume) expect(frames[0].params._meta).toBeUndefined()
+      expect(frames[0].params._meta.antigravity.eagerMcpServers).toEqual([server.name, 'claudeui'])
+      if (resume) expect(frames[0].params._meta.antigravity.systemPrompt).toBeUndefined()
       else {
         const append = frames[0].params._meta.antigravity.systemPrompt.append
         expect(append).toContain('/skills/sketch/SKILL.md')
@@ -1080,7 +1081,11 @@ describe('AntigravitySession — handshake', () => {
       permissionMode: 'acceptEdits'
     })
     const { frames, prompt } = await startTurn(h, 'hello', { configs: 2 })
-    expect(frames[0].params).toEqual({ cwd: WS, mcpServers: [s8.entry] })
+    expect(frames[0].params).toEqual({
+      cwd: WS,
+      mcpServers: [s8.entry],
+      _meta: { antigravity: { eagerMcpServers: ['claudeui'] } }
+    })
     expect(s8.captureHost.mock.calls.at(-1)![0]).not.toHaveProperty('dispatch')
     expect(frames[1].params).toEqual({ sessionId: SID, modeId: 'default' })
     expect(frames[2].params).toEqual({
@@ -1123,7 +1128,12 @@ describe('AntigravitySession — handshake', () => {
     const h = makeSession({ resumeSessionId: SID, model: 'google/gemini-4-hydrogen' })
     expect(h.session.getSessionId()).toBe(SID)
     const { frames } = await startTurn(h, 'again', { resume: true, configs: 1 })
-    expect(frames[0].params).toEqual({ sessionId: SID, cwd: WS, mcpServers: [s8.entry] })
+    expect(frames[0].params).toEqual({
+      sessionId: SID,
+      cwd: WS,
+      mcpServers: [s8.entry],
+      _meta: { antigravity: { eagerMcpServers: ['claudeui'] } }
+    })
     expect(frames[2].params).toEqual({
       sessionId: SID,
       configId: 'model',
@@ -1785,7 +1795,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       {},
       {
         geminiDir,
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
         createGate: (o) => {
           const g = new FakeGate(o)
           gates.push(g)
@@ -1807,7 +1817,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
         WS,
         {},
         {
-          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
+          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
           createGate: (o) => {
             const g = new FakeGate(o)
             envGates.push(g)
@@ -1833,7 +1843,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       WS,
       {},
       {
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.25' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
         createGate: (o) => {
           const g = new FakeGate(o)
           g.start = async () => {
@@ -2500,7 +2510,11 @@ describe('AntigravitySession — lifecycle', () => {
     reply(agent, await expectRequest(agent, 'initialize'), INIT)
     replyError(agent, await expectRequest(agent, 'session/resume'), -32002, 'Resource not found')
     const fresh = await expectRequest(agent, 'session/new')
-    expect(fresh.params).toEqual({ cwd: WS, mcpServers: [s8.entry] })
+    expect(fresh.params).toEqual({
+      cwd: WS,
+      mcpServers: [s8.entry],
+      _meta: { antigravity: { eagerMcpServers: ['claudeui'] } }
+    })
     reply(agent, fresh, {
       sessionId: SID,
       modes: { currentModeId: 'default', availableModes: [{ id: 'default', name: 'default' }] }
@@ -2681,7 +2695,7 @@ describe('AntigravitySession — sign-in and the model catalog (S6 Parts D and E
     const [state, version] = catalog.noteAgyCatalogFromSession.mock.calls[0]
     expect(state).toMatchObject({ sessionId: SID, configOptions: expect.any(Array) })
     // The version of the agy that answered (a later agy makes the catalog stale).
-    expect(version).toBe('1.5.25')
+    expect(version).toBe('1.5.29')
   })
 
   it('a resume feeds its answer too', async () => {

@@ -82,7 +82,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
       ...overrides
     },
     {
-      locate: () => ({ launch: { command: 'scripted', args: [] }, version: '1.5.25' }),
+      locate: () => ({ launch: { command: 'scripted', args: [] }, version: '1.5.29' }),
       connect: link,
       createGate
     }
@@ -101,7 +101,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
   function reply(frame: { id?: unknown }, result: unknown) {
     agent.send({ jsonrpc: '2.0', id: frame.id, result })
   }
-  async function start(resume = false, version = '1.5.25') {
+  async function start(resume = false, version = '1.5.29') {
     const starting = runner.start(resume ? ROOT : undefined)
     reply(await next('initialize'), {
       protocolVersion: 1,
@@ -112,6 +112,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
     expect(session.params).toEqual({
       cwd: WORKSPACE,
       mcpServers: SERVERS,
+      _meta: { antigravity: { eagerMcpServers: ['probe'] } },
       ...(resume ? { sessionId: ROOT } : {})
     })
     if (resume) expect(agyHolders(ROOT, ['live'])).toHaveLength(1)
@@ -152,7 +153,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
 }
 
 describe('AgyRunner — spawn, handshake, claims and the one end sequence', () => {
-  it.each(['1.5.22', undefined, 'not-a-version'])(
+  it.each(['1.5.28', undefined, 'not-a-version'])(
     'refuses an unsupported initialize version (%s) before opening a conversation',
     async (version) => {
       const h = fixture()
@@ -162,7 +163,7 @@ describe('AgyRunner — spawn, handshake, claims and the one end sequence', () =
         protocolVersion: 1,
         ...(version ? { agentInfo: { version } } : {})
       })
-      await expect(started).rejects.toThrow(/1\.5\.25.*Settings › Harnesses/)
+      await expect(started).rejects.toThrow(/1\.5\.29.*Settings › Harnesses/)
       expect(h.agent.received.map((frame) => frame.method)).toEqual(['initialize'])
       expect(dispose).toHaveBeenCalledOnce()
       expect(h.gate.dispose).toHaveBeenCalledOnce()
@@ -186,7 +187,7 @@ describe('AgyRunner — spawn, handshake, claims and the one end sequence', () =
 
   it('accepts a version above the floor', async () => {
     const h = fixture()
-    await h.start(false, '1.5.26')
+    await h.start(false, '1.5.30')
     expect(h.gate.arm).toHaveBeenCalledOnce()
   })
 
