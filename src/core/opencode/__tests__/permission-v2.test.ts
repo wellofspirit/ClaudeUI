@@ -463,6 +463,7 @@ describe('modeGates', () => {
       r('generate_image', 'ask'),
       r('generate_video', 'ask'),
       ...MEDIA_ASK_RULES,
+      r('skill', 'ask', '*@sha256:*'),
       r('external_directory', 'ask')
     ]
     for (const mode of ['default', 'ask', 'bypassPermissions', 'whatever'])
@@ -480,6 +481,7 @@ describe('modeGates', () => {
       r('generate_video', 'ask'),
       ...MEDIA_ASK_RULES,
       ...agentControlEditPatterns().map((p) => r('edit', 'ask', p)),
+      r('skill', 'ask', '*@sha256:*'),
       r('external_directory', 'ask')
     ])
     expect(modeGates('autoEdit')).toEqual(modeGates('acceptEdits'))
@@ -502,6 +504,7 @@ describe('modeGates', () => {
       r('generate_image', 'ask'),
       r('generate_video', 'ask'),
       ...MEDIA_ASK_RULES,
+      r('skill', 'ask', '*@sha256:*'),
       r('external_directory', 'ask')
     ])
   })
@@ -526,9 +529,9 @@ describe('modeGates', () => {
     ])
   })
 
-  it('only the judged auto ruleset gates websearch, skill and subagent (R3); every other mode leaves opencode’s own baseline', () => {
+  it('only judged auto gates all websearch, skill and subagent calls (R3)', () => {
     const gated = (rules: V2Rule[], action: string): boolean =>
-      rules.some((x) => x.action === action && x.effect === 'ask')
+      rules.some((x) => x.action === action && x.effect === 'ask' && x.resource === '*')
     for (const action of ['websearch', 'skill', 'subagent']) {
       expect(gated(modeGates('auto', { autoMode: true }), action)).toBe(true)
       for (const mode of ['default', 'ask', 'acceptEdits', 'plan', 'full'])
@@ -561,6 +564,15 @@ describe('buildSessionRuleset', () => {
     ...over
   })
 
+  it('a child retains the digest ask without reopening an agent-wide skill deny', () => {
+    const { rules } = buildSessionRuleset(input())
+    const versioned = ['demo', `demo@sha256:${'a'.repeat(64)}`]
+    const general = childSessionRuleset(rules, [r('*', 'allow')], 'linux')
+    const restricted = childSessionRuleset(rules, [r('*', 'allow'), r('skill', 'deny')], 'linux')
+    expect(evaluateV2Call([r('*', 'allow'), ...general], 'skill', versioned, 'linux')).toBe('ask')
+    expect(evaluateV2Call(restricted, 'skill', versioned, 'linux')).toBe('deny')
+  })
+
   it('default: gates, user rules, the Code Mode and direct-tool denies, the dispatch and session-tools asks after the user rules', () => {
     const { rules, userRules, agent } = buildSessionRuleset(
       input({ permissions: perms({ allow: ['Bash(npm test)'] }) })
@@ -575,6 +587,7 @@ describe('buildSessionRuleset', () => {
       r('generate_image', 'ask'),
       r('generate_video', 'ask'),
       ...MEDIA_ASK_RULES,
+      r('skill', 'ask', '*@sha256:*'),
       r('external_directory', 'ask'),
       r('shell', 'allow', 'npm test'),
       DISPATCH_ASK_RULE,
@@ -955,6 +968,10 @@ describe('the direct opencode_* tools (reachable since 2.2.0)', () => {
   // the exception — it asks `edit`, below; `session_move` asks `external_directory` for a
   // destination outside the project), so only a deny can stop them.
   const direct = [
+    'classify',
+    'cancel',
+    'request_secret',
+    'opencode_session_interrupt',
     'opencode_session_rename',
     'opencode_session_move',
     'opencode_worktree_create',
@@ -1204,7 +1221,14 @@ describe('2.4.0 direct tools are hidden by exact id, never by glob', () => {
         mcpServers: ['claudeui', 'automation', 'machine'],
         home: HOME
       })
-      for (const tool of ['automation_search', 'automation_run', 'machine_status'])
+      for (const tool of [
+        'automation_search',
+        'automation_run',
+        'machine_status',
+        'request_status',
+        'cancel_job',
+        'classify_text'
+      ])
         expect(v2ToolHidden(rules, tool, 'linux')).toBe(false)
       expect(v2ToolHidden(rules, 'automation_create', 'linux')).toBe(true)
       for (const id of [

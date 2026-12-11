@@ -52,6 +52,7 @@ import type { ItemStreamOpen, ItemStreamSeal, ItemStreamTarget } from '../shared
 import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../pi/permission-engine'
 import { opencodeMessageCosts } from '../opencode/message-cost'
 import { logger } from './logger'
+import { syncSubscriberCount } from './sync-host'
 import type { UsageTurnTokens } from './usage-recorder'
 import { opencodeAuthProvider } from '../auth/OpencodeAuthProvider'
 import { OPENCODE_DISPATCH_SESSION_TITLE } from '../../shared/dispatch-session'
@@ -1539,6 +1540,13 @@ export class OpencodeTargets {
         reply({ decision: 'reject', message: PLAN_MODE_DENY_REASON_NO_EXIT_TOOL })
         return
       case 'user-ask':
+        if (approval.required && syncSubscriberCount() === 0) {
+          reply({
+            decision: 'reject',
+            message: 'Human approval is required, but no client is connected.'
+          })
+          return
+        }
         if (entry.judge.autoModeActive(liveMode(entry.ctx)))
           logger.info(
             'CrossEngineDispatcher',
@@ -1631,6 +1639,7 @@ export class OpencodeTargets {
       requestId,
       ...(approval.toolUseId ? { toolUseId: approval.toolUseId } : {}),
       toolName: `dispatch:${approval.toolName}`,
+      ...(approval.required ? { required: true } : {}),
       input: {
         ...(approval.input as Record<string, unknown>),
         ...(approval.patterns ? { patterns: approval.patterns } : {})

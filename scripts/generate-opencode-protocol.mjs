@@ -71,7 +71,7 @@ export const GENERATOR_VERSION = 2
  * names that commit, so bumping `tested` without re-reviewing `PIN_COMMIT`
  * fails both generate and check.
  */
-const PIN_COMMIT = '4e517ca4987fd57daffef1b47dd16c31c165b114'
+const PIN_COMMIT = 'd98c6c183c72d0f9aa66108721b2a27c04936df2'
 const manifest = JSON.parse(
   readFileSync(new URL('../src/shared/harness-manifests/opencode.json', import.meta.url), 'utf8')
 )
@@ -175,6 +175,7 @@ const STRUCTURAL_KEYWORDS = new Set([
   'properties',
   'required',
   'additionalProperties',
+  'propertyNames',
   'patternProperties'
 ])
 
@@ -311,6 +312,14 @@ export function schemaToTs(node, at = '#', indent = '') {
 const arrayElement = (text) => (/^[\w.]+$/.test(text) ? text : `(${text})`)
 
 function objectToTs(node, at, indent) {
+  // 2.5.1 Config.Patch.agents requires nonempty keys. TypeScript index
+  // signatures cannot express minLength; reject other key schemas for review.
+  const names = node.propertyNames
+  if (
+    names !== undefined &&
+    !(names?.type === 'string' && names.minLength === 1 && Object.keys(names).length === 2)
+  )
+    throw new Error(`Unsupported propertyNames at ${at}: ${JSON.stringify(names)}`)
   const inner = indent + '  '
   const required = new Set(node.required ?? [])
   const lines = Object.entries(node.properties ?? {}).map(
@@ -889,11 +898,18 @@ export async function serveOpenapi(binary, { tested = manifest.tested } = {}) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const response = await httpGet(url, SERVED_ROUTE, headers)
       if (response.status === 200) {
+        // 2.5.1's FileQuery description includes a literal Windows example
+        // (packages/protocol/src/groups/machine.ts). Redact the example in
+        // the artifact itself, then check the entire result for host paths.
+        const document = response.text.replaceAll(
+          '`gpu:~/a.png`, `win:C:/Users/a.png`, `wrk_…:/workspace/a.png`',
+          '`gpu:~/a.png`, `win:<absolute-path>`, `wrk_…:/workspace/a.png`'
+        )
         assertHostNeutral(
-          response.text,
+          document,
           hostMarkers({ paths: [root, binary, dirname(binary), homedir(), tmpdir()] })
         )
-        return response.text
+        return document
       }
       last = `${response.status} ${response.text.slice(0, 200)}`
       await new Promise((done) => setTimeout(done, 500))

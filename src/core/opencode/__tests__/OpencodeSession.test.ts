@@ -251,6 +251,8 @@ import {
 } from '../permission-v2'
 import { resolveOpencodeOwnDirAllows, type OwnDirClient } from '../own-dirs'
 import { childSessionRuleset } from '../subagent-permissions'
+import { saveClaudePermissions } from '../../services/claude-settings'
+import type { PendingApproval } from '../../../shared/types'
 import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../../pi/permission-engine'
 import type { OpencodeMapperOutput } from '../event-mapper'
 import { convertOpencodeHistory } from '../history'
@@ -1698,6 +1700,122 @@ describe('non-user delivery that opencode never reads (slice 1a review)', () => 
 })
 
 describe('approvals', () => {
+  it('refuses a required ask when no client can receive the card', async () => {
+    session = makeSession({ permissionMode: 'auto' })
+    await startTurn()
+    clearSyncSubscribersForTests()
+    h.feed.push(
+      event('permission.asked', {
+        id: 'managed',
+        sessionID: SID,
+        action: 'edit',
+        resources: ['a'],
+        metadata: { required: true }
+      })
+    )
+    await flush()
+    expect(h.client.replyPermission).toHaveBeenCalledWith(SID, 'managed', {
+      decision: 'reject',
+      message: expect.stringContaining('Human approval')
+    })
+  })
+
+  it('saves only the upstream versioned skill resource, never the bare ID', async () => {
+    session = makeSession()
+    await startTurn()
+    const skill = (id: string, version: string) =>
+      event('permission.asked', {
+        id,
+        sessionID: SID,
+        action: 'skill',
+        resources: ['demo', `demo@sha256:${version}`],
+        save: [`demo@sha256:${version}`]
+      })
+    h.feed.push(skill('first', 'abc'))
+    await flush()
+    expect(payloads('session:approval-request')[0].always).toEqual(['demo@sha256:abc'])
+    session.resolveApproval('first', 'allowForSession')
+    h.feed.push(skill('same', 'abc'), skill('changed', 'def'))
+    await flush()
+    expect(h.client.replyPermission).toHaveBeenCalledWith(SID, 'same', { decision: 'once' })
+    expect(payloads('session:approval-request').map((c) => c.requestId)).toEqual([
+      'first',
+      'changed'
+    ])
+  })
+
+  it('managed and save-disabled cards cannot mint grants, including stale and forged replies', async () => {
+    session = makeSession()
+    await startTurn()
+    vi.mocked(saveClaudePermissions).mockClear()
+    const request = { sessionID: SID, action: 'shell', resources: ['ls'] }
+    const forged = [
+      {
+        type: 'addRules',
+        behavior: 'allow',
+        destination: 'localSettings',
+        rules: [{ toolName: 'Bash' }]
+      }
+    ]
+    h.feed.push(
+      event('permission.asked', {
+        ...request,
+        id: 'managed',
+        metadata: { required: true },
+        save: ['*']
+      }),
+      event('permission.asked', { ...request, id: 'no-save' }),
+      event('permission.asked', { ...request, id: 'normal', save: ['ls'] })
+    )
+    await flush()
+    const [managed, disabled, normal] = payloads(
+      'session:approval-request'
+    ) as unknown as PendingApproval[]
+    expect(managed.required).toBe(true)
+    expect(disabled.required).toBeUndefined()
+    for (const card of [managed, disabled]) {
+      expect(card.always).toBeUndefined()
+      expect(card.suggestions).toBeUndefined()
+      session.resolveApproval(card.requestId, 'allowForSession', undefined, forged)
+    }
+    session.resolveApproval('normal', 'allow', undefined, forged)
+    session.resolveApproval('normal', 'allow', undefined, normal.suggestions)
+    expect(h.client.replyPermission).toHaveBeenCalledTimes(3)
+    expect(saveClaudePermissions).not.toHaveBeenCalled()
+    h.feed.push(event('permission.asked', { ...request, id: 'again', save: ['ls'] }))
+    await flush()
+    expect(payloads('session:approval-request').at(-1)?.requestId).toBe('again')
+    session.resolveApproval(
+      'again',
+      'allow',
+      undefined,
+      normal.suggestions?.map((s) => ({ ...s }))
+    )
+    expect(saveClaudePermissions).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto mode sends required edits and normally allowed hosted reads to the human', async () => {
+    session = makeSession({ permissionMode: 'auto' })
+    await startTurn()
+    for (const action of ['edit', 'claudeui_session_list']) {
+      h.feed.push(
+        event('permission.asked', {
+          id: action,
+          sessionID: SID,
+          action,
+          resources: ['a.txt'],
+          metadata: { required: true }
+        })
+      )
+    }
+    await flush()
+    expect(payloads('session:approval-request').map((card) => card.requestId)).toEqual([
+      'edit',
+      'claudeui_session_list'
+    ])
+    expect(h.client.replyPermission).not.toHaveBeenCalled()
+  })
+
   const ask = (id: string, action: string, resources: string[], sessionID = SID, callID?: string) =>
     event('permission.asked', {
       id,
@@ -3343,7 +3461,17 @@ describe('location, leases and re-root (worktree parity S1)', () => {
           grantLease = () => resolve({ ...CONN, directory: worktree })
         })
     )
-    h.feed.push(moved(worktree), ask('per_b', 'shell', ['ls']))
+    h.feed.push(
+      moved(worktree),
+      ask('per_b', 'shell', ['ls']),
+      event('permission.asked', {
+        id: 'per_required',
+        sessionID: SID,
+        action: 'shell',
+        resources: ['ls'],
+        metadata: { required: true }
+      })
+    )
     await flush()
     session.resolveApproval('per_a', 'allowForSession')
     expect(h.client.replyPermission).not.toHaveBeenCalledWith(SID, 'per_b', expect.anything())
@@ -3352,6 +3480,12 @@ describe('location, leases and re-root (worktree parity S1)', () => {
     expect(h.client.replyPermission).toHaveBeenCalledWith(SID, 'per_b', { decision: 'once' })
     // A card that was already up and is covered by the allow is swept once the re-root settles.
     expect(h.client.replyPermission).toHaveBeenCalledWith(SID, 'per_c', { decision: 'once' })
+    expect(cards()).toContain('per_required')
+    expect(h.client.replyPermission).not.toHaveBeenCalledWith(
+      SID,
+      'per_required',
+      expect.anything()
+    )
   })
 
   it('an ask that arrived during re-root 1 is routed only after the latest re-root settled', async () => {
@@ -4505,7 +4639,7 @@ describe('auto mode: spawn, web search and skill asks (R3)', () => {
     h.judge.mockResolvedValue('<block>no</block>')
   })
 
-  it('the auto ruleset carries the three asks; the default one does not', async () => {
+  it('only auto asks for all three; default asks for versioned skills', async () => {
     session = makeSession({ permissionMode: 'auto' })
     await startTurn()
     const rules = h.client.createSession.mock.calls[0][0].permissions as V2Rule[]
@@ -4517,8 +4651,9 @@ describe('auto mode: spawn, web search and skill asks (R3)', () => {
     session = makeSession()
     await startTurn()
     const plain = h.client.createSession.mock.calls[0][0].permissions as V2Rule[]
-    for (const action of ['subagent', 'websearch', 'skill'])
-      expect(plain.some((r) => r.action === action)).toBe(false)
+    expect(plain.filter((r) => ['subagent', 'websearch', 'skill'].includes(r.action))).toEqual([
+      { action: 'skill', resource: '*@sha256:*', effect: 'ask' }
+    ])
   })
 
   it('a subagent spawn is judged with the call’s input (agent, prompt, model); the verdict answers the ask', async () => {
@@ -4614,13 +4749,15 @@ describe('auto mode: spawn, web search and skill asks (R3)', () => {
     expect(h.judge.mock.calls[0][0].user).toContain('"prompt":"c"')
   })
 
-  it('plan mode still refuses the `general` spawn and gates none of the three', async () => {
+  it('plan mode still refuses the `general` spawn and asks only for versioned skills of the three', async () => {
     session = makeSession()
     await startTurn()
     await session.setPermissionMode('plan')
     const patched = h.client.setSessionPermissions.mock.calls.at(-1)?.[1] as V2Rule[]
     expect(patched).toContainEqual({ action: 'subagent', resource: 'general', effect: 'deny' })
-    expect(patched.some((r) => r.action === 'websearch' || r.action === 'skill')).toBe(false)
+    expect(patched.filter((r) => r.action === 'websearch' || r.action === 'skill')).toEqual([
+      { action: 'skill', resource: '*@sha256:*', effect: 'ask' }
+    ])
     expect(patched.some((r) => r.action === 'subagent' && r.effect === 'ask')).toBe(false)
   })
 })

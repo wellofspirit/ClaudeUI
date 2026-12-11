@@ -350,7 +350,7 @@ export const HAND_BACK_ALLOW_RULE: V2Rule = rule(`${CLAUDEUI_MCP_SERVER}_hand_ba
  * whichever server, whenever it connected. The direct built-ins that contain
  * `_` are `external_directory` (re-stated by {@link autoModeGates}), ClaudeUI's
  * own `claudeui_*` tools (re-allowed), the `opencode_*` direct tools and (2.4.0+)
- * `automation_*`, `machine_*`, `generate_image`, `generate_video`: the first three
+ * `automation_*`, `machine_*`, `request_secret`, `generate_image`, `generate_video`: the first four
  * {@link DIRECT_TOOL_DENY_RULES} denies after this catch-all (wholly, so they are hidden);
  * the media tools keep the catch-all's ask.
  */
@@ -400,7 +400,13 @@ export const EXECUTE_DENY_RULE: V2Rule = rule('execute', 'deny')
  * GitHub or MCP events with nothing from the user: denied for the same reason.
  */
 export const DIRECT_TOOL_DENY_RULES: readonly V2Rule[] = [
+  // 2.5.1: session_interrupt is now unconditional, covered by the session family.
   rule('opencode_session_*', 'deny'),
+  // A decision-model call, background cancellation (full_codemode), and a secret
+  // request (env_secrets). None can rely on a permission prompt of its own.
+  rule('classify', 'deny'),
+  rule('cancel', 'deny'),
+  rule('request_secret', 'deny'),
   rule('opencode_worktree_*', 'deny'),
   rule('opencode_artifact_*', 'deny'),
   rule('opencode_automation_*', 'deny'),
@@ -474,16 +480,22 @@ export function modeGates(
     rule('generate_video', 'ask'),
     ...MEDIA_ASK_RULES
   ]
-  const external = externalDirectoryGates(opts.externalDirAllows)
+  // 2.5.1 dropped the agent baseline. MCP skills ask with both id and id@sha256:digest
+  // (skill.ts, Skill.approval). Restore the digest ask before user overrides; judged
+  // auto already asks for every skill, including unversioned local ones.
+  const common = [
+    rule('skill', 'ask', '*@sha256:*'),
+    ...externalDirectoryGates(opts.externalDirAllows)
+  ]
   switch (mode) {
     case 'plan':
-      return [...shellWeb, ...external]
+      return [...shellWeb, ...common]
     case 'acceptEdits':
     case 'autoEdit':
       return [
         ...shellWeb,
         ...agentControlEditPatterns().map((p) => rule('edit', 'ask', p)),
-        ...external
+        ...common
       ]
     case 'auto':
     case 'full':
@@ -496,7 +508,7 @@ export function modeGates(
         rule('generate_image', 'ask'),
         rule('generate_video', 'ask'),
         ...MEDIA_ASK_RULES,
-        ...external
+        ...common
       ]
     default:
       return [
@@ -507,7 +519,7 @@ export function modeGates(
         rule('generate_image', 'ask'),
         rule('generate_video', 'ask'),
         ...MEDIA_ASK_RULES,
-        ...external
+        ...common
       ]
   }
 }
@@ -536,7 +548,7 @@ export function externalDirectoryGates(ownDirAllows: readonly V2Rule[] = []): V2
  * `external_directory`; it is re-stated as the ordinary ask with opencode's own
  * directories allowed after it ({@link externalDirectoryGates}).
  *
- * `subagent` / `websearch` / `skill` have no gate in the other modes (opencode's
+ * `subagent` / `websearch` / unversioned `skill` have no gate in the other modes (opencode's
  * own baseline allows them): in auto mode Claude Code's classifier reads them
  * too, and a spawn's prompt is a delegation payload (policy rule 7). A `deny`
  * the user or plan mode adds later still wins — it is checked first and sits

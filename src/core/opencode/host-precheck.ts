@@ -40,7 +40,7 @@ export type HostPrecheckVerdict =
   | { kind: 'deny'; rule: string }
   /** Plan mode refuses a mutating ask (edit, subagent `general`, a shell command that is not plan-read-only) — ADR-085 ruling 7. */
   | { kind: 'plan-refuse' }
-  /** §1 ask hit (`rule`) or a user ask rule by glob (no `rule`) → the human, never the judge. */
+  /** Managed requirement, §1 ask hit or user ask glob → the human, never the judge. */
   | { kind: 'user-ask'; rule?: string }
   /** Covered by the host session-allow set → `once`. */
   | { kind: 'session-allow' }
@@ -96,8 +96,7 @@ function shellCommandText(approval: PendingApproval): string | undefined {
  * The caller checks the mode; this answers for plan mode only. `command` is
  * the ask's command text (`metadata.command`, else its patterns joined), or
  * `undefined` when there is none. The checker reads the ask's own `input`
- * (its `workdir` included) when that is where `command` came from, else
- * `{ command }` (the patterns fallback).
+ * (including `workdir` or its `cwd` alias), even for the patterns fallback.
  */
 export function planModeRefusesAsk(
   approval: { toolName: string; patterns?: readonly string[]; input?: unknown },
@@ -109,8 +108,14 @@ export function planModeRefusesAsk(
   if (!isShellToolName(approval.toolName)) return false
   if (command === undefined) return true
   const own = approval.input as Record<string, unknown> | null | undefined
-  const input = own && own.command === command ? own : { command }
-  return !isPlanReadOnlyCommand({ toolName: approval.toolName, input }, scope)
+  const { cwd, workdir = cwd, ...rest } = own ?? {}
+  const input = { ...rest, command, workdir }
+  // The lexical list cannot check a directory override against the roots.
+  if (workdir !== undefined && !scope) return true
+  return !isPlanReadOnlyCommand(
+    { toolName: approval.toolName, input },
+    workdir !== undefined && scope ? { ...scope, bashList: false } : scope
+  )
 }
 
 /** The second read-only oracle's scope, when the context has a cwd (ADR-085 S3b). */
@@ -176,11 +181,21 @@ export function hostPrecheck(
     if (plan && planModeRefusesAsk(approval, command, planScope(ctx))) {
       return { kind: 'plan-refuse' }
     }
+    if (approval.required) return { kind: 'user-ask' }
     if (hit?.tier === 'ask') return { kind: 'user-ask', rule: hit.rule }
     if (matchesUserAskRule(ctx.userRules, approval.toolName, approval.patterns, ctx.platform)) {
       return { kind: 'user-ask' }
     }
-    if (ctx.sessionAllows.covers(approval.toolName, approval.patterns, ctx.platform)) {
+    // A plugin skill asks for [id, id@version] but only saves id@version.
+    // Keep both for deny/ask matching; never replay a bare-id grant for it.
+    const resources = approval.patterns
+    const sessionResources =
+      approval.toolName === 'skill' &&
+      resources?.length === 2 &&
+      resources[1].startsWith(`${resources[0]}@`)
+        ? [resources[1]]
+        : resources
+    if (ctx.sessionAllows.covers(approval.toolName, sessionResources, ctx.platform)) {
       return { kind: 'session-allow' }
     }
     if (plan && command !== undefined) {

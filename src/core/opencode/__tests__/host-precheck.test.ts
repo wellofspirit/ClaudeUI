@@ -42,6 +42,33 @@ function bash(command: string, patterns: string[] = [command]): PendingApproval 
 }
 
 describe('hostPrecheck (ADR-085 S2)', () => {
+  it('managed asks lose to deny and plan refusal but beat session and plan allows', () => {
+    const allows = new OpencodeSessionAllows()
+    allows.add('shell', ['*'])
+    const ctx = ctxWith({ allows, mode: 'plan', allow: ['Bash(ls:*)'] })
+    const decide = (command: string) => hostPrecheck({ ...bash(command), required: true }, ctx).kind
+    expect(decide('rm -rf x')).toBe('deny')
+    expect(decide('touch x')).toBe('plan-refuse')
+    expect(decide('ls')).toBe('user-ask')
+  })
+
+  it('a versioned skill reuses only its versioned grant', () => {
+    const allows = new OpencodeSessionAllows()
+    allows.add('skill', ['example', 'example@1'])
+    const decide = (version: string) =>
+      hostPrecheck(
+        {
+          requestId: 'per',
+          toolName: 'skill',
+          input: {},
+          patterns: ['example', `example@${version}`]
+        },
+        ctxWith({ allows })
+      ).kind
+    expect(decide('1')).toBe('session-allow')
+    expect(decide('2')).toBe('continue')
+  })
+
   describe('§1 deny', () => {
     it.each([
       ['git push origin main --force', 'Bash(git push --force:*)'],
@@ -439,6 +466,14 @@ describe('ADR-085 S3b — hostPrecheck plan-mode rungs', () => {
 describe('ADR-085 S3b — hostPrecheck plan mode reads the union oracle', () => {
   const win = (opts: Parameters<typeof ctxWith>[0] = {}) =>
     ctxWith({ ...opts, mode: 'plan', cwd: 'D:/repo', platform: 'win32' })
+
+  it('checks a cwd alias on the patterns fallback but honors explicit workdir first', () => {
+    const ask = bash('Get-Content README.md')
+    ask.input = { cwd: 'D:/outside' }
+    expect(hostPrecheck(ask, win()).kind).toBe('plan-refuse')
+    ask.input.workdir = 'D:/repo'
+    expect(hostPrecheck(ask, win()).kind).toBe('continue')
+  })
 
   it('pwsh research and a quote-aware grep are not refused; mutations and cd-chains still are', () => {
     for (const command of [

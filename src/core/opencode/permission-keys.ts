@@ -14,7 +14,8 @@
  * | WebFetch                        | webfetch              | webfetch            | the full URL                                                              |
  * | WebSearch                       | websearch             | websearch           | the search query                                                          |
  * | Task, Agent                     | subagent              | subagent            | the agent id                                                              |
- * | Skill                           | skill                 | skill               | the skill id                                                              |
+ * | Skill                           | skill                 | skill               | the skill id, plus `id@sha256:digest` for MCP skills |
+ * | (none)                          | classify, cancel, request_secret (2.5.1) | same | wholly denied by exact id |
  * | mcp__s__t / mcp__s / mcp__s__*  | s_t                   | s_t / s_*           | `*` (sanitized `[^a-zA-Z0-9_-]` → `_`, `tool/mcp.ts`)                    |
  * | additionalDirectories           | (any file tool)       | external_directory  | `<dir>/*` of the target's directory, absolute (`file-access.ts`)         |
  * | (none)                          | question              | question            | `*`                                                                       |
@@ -127,6 +128,9 @@ export const V2_BUILTIN_ACTIONS: readonly string[] = [
   'question',
   'external_directory',
   'execute',
+  'classify',
+  'cancel',
+  'request_secret',
   'opencode_list_mcp_resources',
   'opencode_read_mcp_resource',
   'opencode_session_rename',

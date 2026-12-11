@@ -36,6 +36,7 @@ interface Extra {
   agent?: unknown
   location?: unknown
   skill?: unknown
+  model?: unknown
 }
 
 async function load(
@@ -76,6 +77,30 @@ async function load(
 }
 
 describe('claudeui-xeng plugin (opencode 2.x directory plugin)', () => {
+  it('requests Astra summaries without picking effort or replacing native settings', async () => {
+    type Draft = { settings?: Record<string, string> }
+    const rows: Record<string, Draft> = {
+      'gpt-6.3-astra': {},
+      'gpt-6.3-astra-fast': { settings: { reasoningSummary: 'detailed', serviceTier: 'fast' } },
+      'gpt-6-luna': {}
+    }
+    const editor = {
+      list: (providerID: string) => Object.keys(rows).map((id) => ({ providerID, id })),
+      update: (provider: string, id: string, edit: (draft: Draft) => void) => {
+        expect(provider).toBe('openai')
+        edit(rows[id])
+      }
+    }
+    await load([], {
+      model: { transform: (apply: (models: typeof editor) => void) => apply(editor) }
+    })
+    expect(rows).toEqual({
+      'gpt-6.3-astra': { settings: { reasoningSummary: 'auto' } },
+      'gpt-6.3-astra-fast': { settings: { reasoningSummary: 'detailed', serviceTier: 'fast' } },
+      'gpt-6-luna': {}
+    })
+  })
+
   it('is a directory plugin: index.js + a module package.json, import-free', () => {
     const pkg = JSON.parse(readFileSync(join(DIR, 'package.json'), 'utf8'))
     expect(pkg).toMatchObject({ type: 'module', main: 'index.js' })

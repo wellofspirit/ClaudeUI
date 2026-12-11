@@ -18,8 +18,8 @@
  *    `cli/src/server-process.ts:115`), in EVERY ancestor of the cwd up to the
  *    filesystem root: `opencode.json(c)` and, when `.opencode` is a directory,
  *    `.opencode/opencode.json(c)` (`config/discovery.ts:34-71`, `config.ts:
- *    loadDirectory`). A cwd that IS the global config dir has no project
- *    sources, and a source that resolves to a global one is not read twice.
+ *    loadDirectory`). At the global config dir only its nested project is
+ *    read, never ancestors. Global files are not read twice.
  *  - a document that does not parse is rejected whole (`config.ts` `parseInfo`:
  *    any JSONC error), so it contributes nothing, here too.
  *  - MCP servers: `mcp.servers.<name>` (native) and `mcp.<name>` (1.x shape,
@@ -121,12 +121,13 @@ function discover(cwd: string): Discovery {
     process.env.OPENCODE_CONFIG_PROJECT_DISABLE ?? process.env.OPENCODE_DISABLE_PROJECT_CONFIG
   )
   let dir = path.resolve(cwd)
-  if (projectOff || identity(dir) === globalKey) return { files, agentRoots }
+  if (projectOff) return { files, agentRoots }
+  const depth = identity(dir) === globalKey ? 1 : MAX_ANCESTORS
 
   const seen = new Set<string>(globalFileKeys)
   const projectFiles: string[] = []
   const projectRoots: string[] = []
-  for (let i = 0; i < MAX_ANCESTORS; i++) {
+  for (let i = 0; i < depth; i++) {
     const opencodeDir = path.join(dir, '.opencode')
     if (
       identity(opencodeDir) !== globalKey &&

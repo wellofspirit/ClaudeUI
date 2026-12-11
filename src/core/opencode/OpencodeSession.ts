@@ -48,6 +48,7 @@ import { v4 as uuid } from 'uuid'
 import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { opencodeServerManager, OpencodePermissionGuardError } from './OpencodeServerManager'
 import type { ServerConnection } from './OpencodeServerManager'
 import { isOpencodeApiError, OpencodeClient, type PermissionReply } from './OpencodeClient'
@@ -121,7 +122,7 @@ import {
 } from '../services/worktree'
 import { generateWorktreeName } from '../../shared/worktree-start'
 import { isCreatedWorktree } from '../../shared/linked-worktree'
-import { emitEvent } from '../services/sync-host'
+import { emitEvent, syncSubscriberCount } from '../services/sync-host'
 import { authErrorTranscriptMessage } from '../services/api-error'
 import { opencodeAuthHooks } from './opencode-auth-hooks'
 import type { ItemStreamTarget } from '../shared/sync/item-stream'
@@ -253,7 +254,7 @@ interface PendingAsk {
   approval: PendingApproval
   /** The location when the ask arrived: where an "always allow" it earns is persisted. */
   location: string
-  /** false when a user ask rule (or a held block) keeps it for the human — never swept. */
+  /** Managed asks, session tools, user ask rules and held blocks are never swept. */
   sweepable: boolean
   /** Set while the card holds an auto-mode judge block (ADR-091 §3). */
   hold?: { reason: string; cancel: () => void }
@@ -2564,7 +2565,7 @@ export class OpencodeSession extends BaseSession {
       toolUseId: approval.toolUseId,
       approval,
       location: this.location,
-      sweepable: true
+      sweepable: !approval.required && !sessionToolOfAsk(approval.toolName)
     })
     // A re-root in flight (a `session.moved` is being applied) decides what governs
     // this ask: wait for it, then route against the location it settled on.
@@ -2585,6 +2586,19 @@ export class OpencodeSession extends BaseSession {
   private routeApproval(approval: PendingApproval, route: OpencodeApprovalRoute): void {
     if (approval.subagent && this.refuseByChildAgent(approval, route.sessionID)) return
     this.routePermissionAsk(approval)
+  }
+
+  private rejectUnattended(approval: PendingApproval): boolean {
+    // A windowless host can have remote approvers. With no subscribers at
+    // all there is no one to receive a mandatory card.
+    if (approval.required && syncSubscriberCount() === 0) {
+      this.autoReply(approval.requestId, {
+        decision: 'reject',
+        message: 'Human approval is required, but no client is connected.'
+      })
+      return true
+    }
+    return false
   }
 
   /**
@@ -2612,8 +2626,8 @@ export class OpencodeSession extends BaseSession {
       return
     }
     const pending = this.takePendingAsk(requestId)
-    const toolUseId = pending?.toolUseId
-    if (!this.client) return
+    if (!pending || !this.client) return
+    const toolUseId = pending.toolUseId
     const allow = decision === 'allow' || decision === 'allowForSession'
 
     // A held auto-mode block (ADR-091 §3): override this ONE call either way.
@@ -2628,9 +2642,17 @@ export class OpencodeSession extends BaseSession {
       }
       return
     }
-    const persist = allow && !!updatedPermissions && updatedPermissions.length > 0
+    // A renderer reply can select offered rules, never supply new ones. Missing
+    // save is a separate managed-policy restriction, not a required human ask.
+    const save = !pending.approval.required && pending.approval.always
+    const selected =
+      allow && save && Array.isArray(updatedPermissions)
+        ? pending.approval.suggestions?.filter((offered) =>
+            updatedPermissions.some((candidate) => isDeepStrictEqual(candidate, offered))
+          )
+        : undefined
     if (!allow && toolUseId)
-      this.recordToolOutcome(toolUseId, 'rejected-by-user', pending?.approval.subagent)
+      this.recordToolOutcome(toolUseId, 'rejected-by-user', pending.approval.subagent)
     // ADR-085 S2: never `always` (opencode's saved table is shared with the
     // user's own opencode); a session allow is remembered host-side. A reject
     // always carries the model-visible reason (ADR-097 §3).
@@ -2640,16 +2662,11 @@ export class OpencodeSession extends BaseSession {
         ? { decision: 'once' }
         : { decision: 'reject', message: answers?.feedback?.trim() || DEFAULT_REJECT_MESSAGE }
     )
-    if (allow && (decision === 'allowForSession' || persist) && pending?.approval.always) {
-      this.sessionAllows.add(pending.approval.toolName, pending.approval.always)
+    if (save && (decision === 'allowForSession' || selected?.length)) {
+      this.sessionAllows.add(pending.approval.toolName, save)
       this.sweepSessionAllows()
     }
-    if (persist)
-      persistAllowSuggestions(
-        updatedPermissions!,
-        pending?.location ?? this.location,
-        'OpencodeSession'
-      )
+    if (selected?.length) persistAllowSuggestions(selected, pending.location, 'OpencodeSession')
   }
 
   /**
@@ -3178,6 +3195,7 @@ export class OpencodeSession extends BaseSession {
           this.sendDenial(approval.toolUseId, 'mode', PLAN_MODE_DENY_REASON_NO_EXIT_TOOL)
         return
       case 'user-ask': {
+        if (this.rejectUnattended(approval)) return
         const pending = this.pendingApprovals.get(approval.requestId)
         if (pending) pending.sweepable = false
         if (autoMode) {
@@ -3255,11 +3273,12 @@ export class OpencodeSession extends BaseSession {
     const decision = unscoped
       ? ({ behavior: 'ask' } as const)
       : sessionToolsGate(caller, tool, input, { agentId: approval.subagent?.sessionId })
-    if (decision.behavior === 'allow') {
+    if (decision.behavior === 'allow' && !approval.required) {
       this.autoReply(approval.requestId, { decision: 'once' })
     } else if (decision.behavior === 'deny') {
       reject(decision.message)
     } else {
+      if (this.rejectUnattended(approval)) return
       const pending = this.pendingApprovals.get(approval.requestId)
       if (pending) pending.sweepable = false
       // An ask without the call's input must not read as an approval of a blank: say so on the card.

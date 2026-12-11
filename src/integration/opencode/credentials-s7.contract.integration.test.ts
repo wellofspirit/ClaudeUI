@@ -392,7 +392,8 @@ describeChatgpt(
       })
       // Unrelated user rows: a ChatGPT sign-in of the user's own (another
       // refresh token, unexpired, inactive), an OpenAI key (inactive) and an
-      // OpenRouter key.
+      // active fixture key. An active OpenRouter key now triggers /models/user
+      // discovery, unrelated to OAuth refresh, on location startup.
       await api.ok('credential.create', {
         body: {
           id: 'cred_users_own_chatgpt',
@@ -420,10 +421,10 @@ describeChatgpt(
       })
       await api.ok('credential.create', {
         body: {
-          id: 'cred_user_openrouter',
-          integrationID: 'openrouter',
+          id: 'cred_user_fixture',
+          integrationID: 'fixture',
           label: 'mine',
-          value: { type: 'key', key: 'sk-user-or' }
+          value: { type: 'key', key: 'user-own-key' }
         }
       })
       // A fresh process on that data dir, as at ClaudeUI's start.
@@ -453,11 +454,12 @@ describeChatgpt(
       await new Promise((resolve) => setTimeout(resolve, 1500))
       const rows = (await rig().api.ok('credential.list')).data.map((row) => [row.id, row.label])
       expect(rows.map(([id]) => id).sort()).toEqual([
+        'cred_user_fixture',
         'cred_user_openai_key',
-        'cred_user_openrouter',
         'cred_users_own_chatgpt'
       ])
-      expect(rows).toContainEqual(['cred_user_openrouter', 'mine'])
+      expect(rows).toContainEqual(['cred_user_fixture', 'mine'])
+      expect((await activeRow(rig(), 'fixture'))?.id).toBe('cred_user_fixture')
       expect(rig().proxy.attempts.slice(before)).toEqual([])
     })
 

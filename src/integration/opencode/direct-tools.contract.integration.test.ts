@@ -48,6 +48,7 @@ function offered(rig: Rig, tag: string): readonly string[] {
  * asks `edit`. `opencode_models` and the MCP resource tools stay available to ClaudeUI.)
  */
 const UNCHECKED = [
+  'opencode_session_interrupt',
   'opencode_session_rename',
   'opencode_session_move',
   'opencode_worktree_create',
@@ -160,6 +161,48 @@ describeV2('opencode 2.x contract: the direct opencode_* tools', () => {
     const tools = offered(r, tag)
     expect(tools).not.toContain('opencode_session_rename')
     expect(tools).not.toContain('opencode_worktree_create')
+  })
+})
+
+describeV2('opencode 2.5.1: decision models, full Code Mode and environment secrets', () => {
+  const rig = useRig('direct-tools-251', {
+    config: (fixture) => {
+      const base = fixtureConfig(fixture)
+      const provider = base.providers!.fixture
+      return {
+        ...base,
+        experimental: { full_codemode: true, env_secrets: true },
+        providers: {
+          fixture: {
+            ...provider,
+            models: {
+              ...provider.models,
+              classifier: { name: 'Fixture classifier', type: 'decision' }
+            }
+          }
+        }
+      }
+    }
+  })
+  const gated = ['classify', 'cancel', 'request_secret']
+
+  it('positive control: hiding execute alone exposes all three', async () => {
+    const r = rig()
+    const id = await r.createSession({ permissions: [...HIDE_CODE_MODE] })
+    const tag = nonce('decision-control')
+    await r.turn(id, tag)
+    expect(offered(r, tag)).toEqual(expect.arrayContaining(gated))
+  })
+
+  it.each(['default', 'acceptEdits', 'plan', 'auto'])('%s hides all three', async (mode) => {
+    const r = rig()
+    const { rules, agent } = session(mode)
+    const id = await r.createSession({ permissions: rules, ...(agent ? { agent } : {}) })
+    const tag = nonce(`decision-${mode}`)
+    await r.turn(id, tag)
+    const tools = offered(r, tag)
+    expect(tools).toContain('opencode_models')
+    for (const tool of gated) expect(tools).not.toContain(tool)
   })
 })
 

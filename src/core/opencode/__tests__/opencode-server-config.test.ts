@@ -67,6 +67,7 @@ describe('buildOpencodeConfig (opencode 2.x)', () => {
       url: 'http://127.0.0.1:19000/mcp',
       headers: { Authorization: 'Bearer hosted-secret-token' },
       oauth: false,
+      pool: false,
       codemode: false
     })
   })

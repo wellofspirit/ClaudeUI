@@ -37,6 +37,8 @@ export interface PendingApproval {
    * user-authored rules, which outrank the auto-mode classifier (ADR-023 G9).
    */
   patterns?: string[]
+  /** opencode managed policy requires a human decision for this call only. */
+  required?: true
   /**
    * opencode only: the patterns opencode would remember on an `always` reply
    * (`permission.asked`'s `always` — for a shell call the arity prefix + ` *`

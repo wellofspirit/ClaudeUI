@@ -25,7 +25,7 @@
  *   no-op refusal in a session that never entered;
  * - plan mode and subagent children are not offered either tool;
  * - a child created before the move follows it (opencode 2.4.2+ moves children with their root) and
- *   keeps normal rules there; a move wakes a finished child without a ghost run.
+ *   keeps normal rules there; a move leaves a finished child idle.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
@@ -686,14 +686,14 @@ describeV2('opencode 2.x contract: the production session enters and exits a wor
 
   /**
    * S-OC-move (opencode 2.4.2+, upstream #66215): a root's `session.move` also moves each of its
-   * children (same workspace, recursively) and wakes each to apply it. Pins what the wire carries
-   * for a finished and for a running child, and what ClaudeUI makes of it: the move-only wake
+   * children (same workspace, recursively). Since 2.5 an idle child moves directly.
+   * Pin what the wire carries for a finished and for a running child: the move
    * reopens no run and sends no second notification, and a moved child's ruleset follows its own
    * `session.moved` (never deny-all while it sits where the root is).
    * Order assertions are upstream's only; where ClaudeUI's own PATCH lands among them depends on
    * which of the root's and the child's moves arrives first.
    */
-  it('a root move moves its children: the finished one is woken for it (no ghost run), both keep normal rules', async () => {
+  it('a root move moves its children: the finished one stays idle, both keep normal rules', async () => {
     holder.allow = ['Read']
     const feed = await EventFeed.subscribe({ url: conn.baseUrl, password: conn.password } as never)
     try {
@@ -738,28 +738,22 @@ describeV2('opencode 2.x contract: the production session enters and exits a wor
       expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
       expect(await normalRules(finishedID)()).toBe(true)
 
-      // ENTER: the finished child is moved and woken for it; nothing else happens on the wire.
+      // ENTER: the finished child moves directly, without inbox delivery or execution.
       const enterFrom = feed.mark()
       await turn(session, `[enterwt:feat-m]`)
       const worktree = join(repo, '.claude', 'worktrees', 'feat-m')
       await until(locatedAt(rootID, worktree), 'the root located in the worktree')
       await quiet()
       expect(await locatedAt(finishedID, worktree)()).toBe(true)
-      expect(wire(finishedID, enterFrom)).toEqual([
-        'session.inbox.enqueued:move',
-        'session.execution.started',
-        'session.inbox.delivered',
-        'session.moved',
-        'session.execution.succeeded'
-      ])
-      // The wake is stored as a location switch and an idle row, with no assistant row.
+      expect(wire(finishedID, enterFrom)).toEqual(['session.moved'])
+      // The location switch follows the previous run's idle; no new idle or assistant.
       const stored = (
         await api.ok('session.message.list', {
           params: { sessionID: finishedID },
           query: { order: 'asc' }
         })
       ).data.map((row) => row.type)
-      expect(stored.slice(-2)).toEqual(['location-switched', 'idle'])
+      expect(stored.slice(-2)).toEqual(['idle', 'location-switched'])
       // No report reached the parent for it.
       expect(
         feed
@@ -777,13 +771,7 @@ describeV2('opencode 2.x contract: the production session enters and exits a wor
       await until(locatedAt(rootID, repo), 'the root located back in the repo')
       await quiet()
       expect(await locatedAt(finishedID, repo)()).toBe(true)
-      expect(wire(finishedID, exitFrom).slice(0, 5)).toEqual([
-        'session.inbox.enqueued:move',
-        'session.execution.started',
-        'session.inbox.delivered',
-        'session.moved',
-        'session.execution.succeeded'
-      ])
+      expect(wire(finishedID, exitFrom)).toEqual(['session.moved'])
       expect(runs(finishedID)).toEqual({ started: 1, notified: 1 })
       await until(normalRules(finishedID), 'the child back on normal rules')
 

@@ -108,6 +108,8 @@ export function hostedMcpEntry(endpoint: HostedMcpEndpoint): OpencodeMcpRemoteEn
     // an OAuth flow on a 401 (vendor/opencode-src/packages/core/src/mcp/index.ts
     // `register`).
     oauth: false,
+    // A hosted connection carries caller identity for one location.
+    pool: false,
     codemode: false
     // No `timeout`: 2.x's default `execution` wall is 12 h
     // (core/src/mcp/client.ts DEFAULT_EXECUTION_TIMEOUT), far past any dispatch
