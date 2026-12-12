@@ -28,15 +28,28 @@ describe('harness manifests', () => {
     expect(typeof manifest.platforms).toBe('object')
   })
 
-  it('floors Claude Code at 2.1.334, the bundled build (floor = tested, ADR-082 §3)', () => {
-    // The bundled build is the baseline: floor = tested. A deliberate floor
+  it('floors Claude Code at 2.1.334, the last build before AOT compilation (ADR-127)', () => {
+    // The escape hatch for hosts where the AOT builds do not start (no AVX2/BMI2,
+    // vm.overcommit_memory=2, a low ulimit -d, Rosetta). A deliberate floor
     // decision, so a bump that moves it has to touch this test too.
     expect(harnessManifest('claude').floor).toBe('2.1.334')
   })
 
-  it('keeps Claude Code on the bundled build that package.json pins', () => {
-    expect(harnessManifest('claude').tested).toBe(pkg.claudeCliVersion)
-    expect(harnessManifest('claude').platforms).toEqual({})
+  it("reviews Claude Code's binary for Anthropic's six glibc, macOS and Windows builds (ADR-127)", () => {
+    const { platforms } = harnessManifest('claude')
+    expect(Object.keys(platforms).sort()).toEqual([
+      'darwin-arm64',
+      'darwin-x64',
+      'linux-arm64',
+      'linux-x64',
+      'win32-arm64',
+      'win32-x64'
+    ])
+    for (const entry of Object.values(platforms)) {
+      expect(entry.binarySha256).toMatch(/^[0-9a-f]{64}$/)
+      expect(Number.isSafeInteger(entry.size) && (entry.size as number) > 0).toBe(true)
+    }
+    expect('claudeCliVersion' in pkg).toBe(false)
   })
 
   it('pins opencode to the 2.x line: floor = tested, ceiling 3.0.0 (ADR-097 §1)', () => {

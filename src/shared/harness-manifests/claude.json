@@ -1,7 +1,32 @@
 {
   "id": "claude",
-  "tested": "2.1.334",
+  "tested": "2.1.346",
   "floor": "2.1.334",
   "ceiling": "3.0.0",
-  "platforms": {}
+  "platforms": {
+    "darwin-arm64": {
+      "binarySha256": "65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136",
+      "size": 319535184
+    },
+    "darwin-x64": {
+      "binarySha256": "f82a20200d901a49b42fcfba618eabcce33c6f51858f96220ab3c6634bc63fba",
+      "size": 298533872
+    },
+    "linux-arm64": {
+      "binarySha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
+      "size": 327739136
+    },
+    "linux-x64": {
+      "binarySha256": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06",
+      "size": 305488744
+    },
+    "win32-arm64": {
+      "binarySha256": "7bd754eda3b3f11d2a35920055bfdfeea2b5b9d8a7dd9d3cbbc0e3313b0fe7fe",
+      "size": 331016352
+    },
+    "win32-x64": {
+      "binarySha256": "04bb534359956e47bd24441143fa86687b55054b6fc4ed7951ae7428589a655a",
+      "size": 309195424
+    }
+  }
 }
