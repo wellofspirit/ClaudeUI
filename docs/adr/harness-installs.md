@@ -400,7 +400,8 @@ rel32` → `jmp rel32` (5 bytes). Nothing else in the binary changes.
 
 A Claude session on a binary with the patch dictates through `dictate` control requests on its own cli.js
 (`dictate-voice-client.ts`); without it, or when cli.js turns dictation down for good (`provider`,
-`nonessential_traffic`, `not_available_here`, or `unsupported_request`), the capture moves to the on-device worker
+`nonessential_traffic`, `not_available_here`, `not_signed_in` for a user on an API key rather than a Claude
+login, or `unsupported_request`), the capture moves to the on-device worker
 (ADR-101) with the audio it already has, transparently. `capabilities.voice` for Claude is the static flag AND (the
 spawned binary has the patch OR the host has a speech runtime); the patch set is read once per spawn. Audio and
 transcripts are never logged; the wire log keeps one count line per capture's audio requests.

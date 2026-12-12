@@ -115,7 +115,6 @@ describe('DictateVoiceClient: start', () => {
   })
 
   it.each([
-    ['not_signed_in', 'Sign in to Claude to use cloud voice'],
     ['policy', 'Your organization has turned voice off'],
     ['connection_failed', 'Could not reach the voice service'],
     ['started_by_session', 'Voice is unavailable (started_by_session)']
@@ -132,7 +131,7 @@ describe('DictateVoiceClient: start', () => {
     expect(dictateUnavailableMessage(reason)).toBe(message)
   })
 
-  it.each(['provider', 'nonessential_traffic', 'not_available_here'])(
+  it.each(['provider', 'nonessential_traffic', 'not_available_here', 'not_signed_in'])(
     'hands a start refused as %s to the fallback with the audio so far, silently',
     async (reason) => {
       const h = harness()

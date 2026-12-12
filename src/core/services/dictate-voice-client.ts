@@ -23,7 +23,8 @@
  *   then `stop`.
  * - **Fallback.** A `start` refused as `unsupported_request` (a binary without
  *   the patch) or `unavailable` for a reason that holds for the whole session
- *   (`provider`, `nonessential_traffic`, `not_available_here`) hands the audio
+ *   (`provider`, `nonessential_traffic`, `not_available_here`, and
+ *   `not_signed_in`: an API-key or third-party-provider login) hands the audio
  *   buffered so far to `onFallback`: the relay runs the same capture on the
  *   on-device worker (ADR-101), and nobody sees a failure.
  *
@@ -53,11 +54,16 @@ export const DICTATE_MAX_SECONDS = 600
 /** cli.js's ceiling for one `audio` request's decoded `pcm`. */
 export const DICTATE_MAX_CHUNK_BYTES = 64_000
 
-/** `unavailable` reasons that hold for the whole session: the capture moves on-device. */
+/**
+ * `unavailable` reasons that hold for the whole session: the capture moves
+ * on-device. `not_signed_in` included (owner ruling 2026-12-12): a user without
+ * a Claude subscription login (an API key) gets on-device voice, not a refusal.
+ */
 const FALLBACK_REASONS: ReadonlySet<string> = new Set([
   'provider',
   'nonessential_traffic',
-  'not_available_here'
+  'not_available_here',
+  'not_signed_in'
 ])
 
 // Worded for the notice pill above the mic: short, no trailing full stop.
@@ -68,8 +74,6 @@ export const DICTATE_LIMIT_MESSAGE = 'Dictation stopped at its 10-minute limit'
 /** The message for an `unavailable` answer (other than the fallback reasons). */
 export function dictateUnavailableMessage(reason: string | undefined): string {
   switch (reason) {
-    case 'not_signed_in':
-      return 'Sign in to Claude to use cloud voice'
     case 'policy':
       return 'Your organization has turned voice off'
     case 'connection_failed':

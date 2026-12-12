@@ -1081,7 +1081,7 @@ for 15 s is cancelled. `cancel` answers without the network.
 in requests of at most 64,000 bytes (10 s timeout each; a timeout ends the capture with the text so far);
 `stop` with the socket client's finalize budget (8 s plus a quarter of the audio's length); `cancel`,
 best effort, when the capture's owner goes or the session ends. `unsupported_request`, or `unavailable` for
-`provider`, `nonessential_traffic` or `not_available_here`, moves the capture to the on-device worker
+`provider`, `nonessential_traffic`, `not_available_here` or `not_signed_in` (an API-key login), moves the capture to the on-device worker
 (ADR-101) through the relay (`src/core/services/voice-relay.ts`) with the audio buffered so far.
 `ClaudeSession` offers this transport only when the binary it spawned lists `dictate` (01 §1.12). The wire
 log keeps neither the audio nor the words (01 §1.8).
