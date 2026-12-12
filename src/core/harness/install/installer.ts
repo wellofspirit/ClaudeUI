@@ -58,6 +58,8 @@ export type InstallResult = HarnessInstallResult
 
 /** The most one harness's downloads may add up to. */
 export const MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024
+/** Claude Code's one binary is ~330 MB and growing; its manifest states the exact size (ADR-127). */
+export const CLAUDE_MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024
 /** A fresh executable's first run can sit behind an on-access antivirus scan. */
 export const INSTALL_PROBE_TIMEOUT_MS = 60_000
 const MAX_CONCURRENT = 2
@@ -65,6 +67,12 @@ const PROGRESS_INTERVAL_MS = 250
 
 export interface InstallOptions {
   signal?: AbortSignal
+  /**
+   * Install again over a valid copy of the version (Claude Code's Reinstall,
+   * ADR-127: retry a voice patch that was skipped). The old copy is moved
+   * aside at commit; a copy in use fails the install with that reason.
+   */
+  reinstall?: boolean
 }
 
 export interface InstallerDeps {
@@ -81,6 +89,8 @@ export interface InstallerDeps {
   installable?: (id: HarnessId) => boolean
   /** The macOS code-signature check (default: `/usr/bin/codesign`, `macos-codesign.ts`). */
   verifyCodeSignature?: AcquireContext['verifyCodeSignature']
+  /** Claude Code's quick test and patch step (default: `claude-patch.ts`). */
+  patchClaude?: AcquireContext['patchClaude']
 }
 
 export interface Installer {
@@ -122,7 +132,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     ((id: HarnessId, launch: HarnessLaunch) =>
       probeVersion(id, launch, { timeoutMs: INSTALL_PROBE_TIMEOUT_MS }))
   const invalidate = deps.invalidate ?? ((id: HarnessId) => invalidateHarness(id))
-  const maxDownload = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES
+  const maxDownloadFor = (id: HarnessId): number =>
+    deps.maxDownloadBytes ?? (id === 'claude' ? CLAUDE_MAX_DOWNLOAD_BYTES : MAX_DOWNLOAD_BYTES)
   const maxConcurrent = deps.maxConcurrent ?? MAX_CONCURRENT
   const interval = deps.progressIntervalMs ?? PROGRESS_INTERVAL_MS
   const now = deps.now ?? Date.now
@@ -173,7 +184,6 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     requested: string
   ): Promise<{ version: string } | { reason: string }> {
     const label = LABELS[id]
-    if (id === 'claude') return { reason: 'Claude Code has no ClaudeUI-managed copy' }
     if (!installable(id)) return { reason: notInstallableReason(label) }
     const manifest = manifestOf(id)
     let version = requested
@@ -199,7 +209,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     id: HarnessId,
     version: string,
     key: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    reinstall: boolean
   ): Promise<InstallResult> {
     const manifest = manifestOf(id)
     const report = (phase: HarnessInstallPhase, extra: Partial<InstallProgress> = {}): void =>
@@ -210,7 +221,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     try {
       report('resolving')
       const existing = readInstallRecord(id, version)
-      if (existing && isValidInstall(id, version)) {
+      if (!reinstall && existing && isValidInstall(id, version)) {
         report('done')
         return { status: 'installed', id, version, verified: existing.verified }
       }
@@ -230,14 +241,15 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
         downloadsDir: staging.downloadsDir,
         fetch: await getFetch(),
         signal,
-        budget: { remaining: maxDownload, received: 0 },
+        budget: { remaining: maxDownloadFor(id), received: 0 },
         phase: (phase) => report(phase, { receivedBytes: received, totalBytes: total }),
         progress: (r, t) => {
           received = r
           total = t
           emit(key, { id, version, phase: 'downloading', receivedBytes: r, totalBytes: t }, false)
         },
-        verifyCodeSignature: codesign
+        verifyCodeSignature: codesign,
+        ...(deps.patchClaude ? { patchClaude: deps.patchClaude } : {})
       })
       signal.throwIfAborted()
 
@@ -254,13 +266,16 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
         )
       }
 
-      const outcome = await commitStaging(staging, acquired.verified)
+      const outcome = await commitStaging(staging, acquired.verified, undefined, {
+        replace: reinstall
+      })
       staging = null
+      const notice = acquired.notice ? { notice: acquired.notice } : {}
       if (outcome === 'installed') {
         invalidate(id)
         logger.info('harness', `installed ${id} ${version} (${acquired.verified})`)
-        report('done')
-        return { status: 'installed', id, version, verified: acquired.verified }
+        report('done', notice)
+        return { status: 'installed', id, version, verified: acquired.verified, ...notice }
       }
       const record = readInstallRecord(id, version)
       report('done')
@@ -327,7 +342,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
       job = {
         controller,
         interest: 0,
-        promise: run(id, version, key, controller.signal).finally(() => {
+        promise: run(id, version, key, controller.signal, opts.reinstall === true).finally(() => {
           jobs.delete(key)
           progress.delete(key)
           lastEmit.delete(key)

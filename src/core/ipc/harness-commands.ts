@@ -82,13 +82,13 @@ import {
 import { harnessInstallable, notInstallableReason } from '../harness/installable'
 import { harnessManifest } from '../harness/manifests'
 import {
-  bundledClaudeVersion,
   harnessAvailable,
   harnessRevision,
   invalidateHarness,
   onHarnessChanged,
   resolveHarness
 } from '../harness/resolve'
+import { harnessPatchState } from '../sdk/harness'
 import {
   HARNESS_VERSION_RE,
   harnessSelection,
@@ -216,7 +216,7 @@ function stateEntry(
     system: systemView(id, detection),
     managed: managedView(id),
     installable: harnessInstallable(id),
-    ...(id === 'claude' ? { bundledVersion: bundledClaudeVersion() } : {})
+    ...(id === 'claude' && resolved.path ? harnessPatchState() : {})
   }
 }
 
@@ -257,8 +257,8 @@ function managedVersionProblem(id: HarnessId, version: unknown): string | null {
 /**
  * A selection `id` can take, normalised, or a throw that says why not:
  *
- * - Claude Code offers `bundled | system` and no version choice;
- * - opencode and pi offer `managed | system`. Their `version` is the
+ * - every harness offers `managed | system` (Claude Code since ADR-127; its
+ *   old `bundled` is refused). The `version` is the
  *   ClaudeUI choice: `tested`, `latest` or an exact version in [floor,
  *   ceiling). It is kept
  *   while System is selected, so switching back restores it (ADR-082 §2): a
@@ -272,14 +272,10 @@ export function validateHarnessSelection(
 ): HarnessSelection {
   if (!isRecord(raw)) throw new Error('A harness selection must be an object')
   const label = LABELS[id]
-  const sources = id === 'claude' ? ['bundled', 'system'] : ['managed', 'system']
+  const sources = ['managed', 'system']
   const source = raw.source
   if (typeof source !== 'string' || !sources.includes(source)) {
     throw new Error(`${label} runs from ${sources.join(' or ')}, not ${JSON.stringify(source)}`)
-  }
-  if (id === 'claude') {
-    if (raw.version !== undefined) throw new Error('Claude Code has no version choice')
-    return { source: source as HarnessSelection['source'] }
   }
   let version = raw.version
   if (version === undefined) {
@@ -361,7 +357,7 @@ export interface HarnessCommandDeps {
   install?: (
     id: HarnessId,
     version: string,
-    opts: { signal: AbortSignal }
+    opts: { signal: AbortSignal; reinstall?: boolean }
   ) => Promise<HarnessInstallResult>
   activeInstalls?: () => HarnessInstallProgress[]
   latestVersion?: (id: HarnessId) => Promise<string | null>
@@ -394,8 +390,6 @@ const defaultUpdates: NonNullable<HarnessCommandDeps['updates']> = {
 /** `{ id, version }` of a skip: a harness ClaudeUI updates, and an exact version. */
 function skipArgs(payload: unknown): { id: HarnessId; version: string } {
   const id = harnessIdOf(payload)
-  if (id === 'claude')
-    throw new Error('Claude Code updates with ClaudeUI; it has no update to skip')
   const version = isRecord(payload) ? payload.version : undefined
   if (typeof version !== 'string' || !HARNESS_VERSION_RE.test(version)) {
     throw new Error(`Invalid version to skip: ${JSON.stringify(version)}`)
@@ -521,9 +515,6 @@ export function harnessCommands(
       kind: 'query',
       handler: async (payload?: unknown): Promise<HarnessVersionsResult> => {
         const id = harnessIdOf(payload)
-        if (id === 'claude') {
-          return { status: 'unsupported', id, reason: 'Claude Code has no ClaudeUI-managed copy' }
-        }
         // Nothing ClaudeUI could install here (a platform with no reviewed release): no upstream request.
         if (!installable(id)) {
           return { status: 'unsupported', id, reason: notInstallableReason(LABELS[id]) }
@@ -557,9 +548,13 @@ export function harnessCommands(
       handler: async (payload?: unknown): Promise<HarnessInstallResult> => {
         const id = harnessIdOf(payload)
         const version = await exactVersion(id, versionArg(payload))
+        const reinstall = isRecord(payload) && payload.reinstall === true
         const controller = requests.add(id, version)
         try {
-          return await install(id, version, { signal: controller.signal })
+          return await install(id, version, {
+            signal: controller.signal,
+            ...(reinstall ? { reinstall } : {})
+          })
         } finally {
           requests.remove(id, version, controller)
         }

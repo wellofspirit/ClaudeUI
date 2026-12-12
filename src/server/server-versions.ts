@@ -190,14 +190,22 @@ export function gcServerVersions(
 
 // ── Staging ──────────────────────────────────────────────────────────────────
 
-/** A server archive is ~0.5 GB unpacked on macOS and Windows (it carries Claude Code). */
+/**
+ * A server archive from before ADR-127 is ~0.5 GB unpacked on macOS and
+ * Windows (it carries Claude Code); a later one is far smaller. The limits
+ * stay sized for the older ones, which a rollback can still stage.
+ */
 const SERVER_EXTRACT_LIMITS = {
   maxEntryBytes: 1024 * 1024 * 1024,
   maxTotalBytes: 2 * 1024 * 1024 * 1024,
   maxEntries: 50_000
 }
 
-/** Executables in a server folder that need the exec bit on POSIX. */
+/**
+ * Executables in a server folder that need the exec bit on POSIX. A release
+ * from before ADR-127 also carries Claude Code (`vendor/claude-cli`); a later
+ * one installs it into the harness store instead.
+ */
 function executablesOf(platform: string): string[] {
   return [serverExeName(platform), path.join('vendor', 'claude-cli', 'bun-claude')]
 }
@@ -338,7 +346,7 @@ export async function stageServerArchive(args: StageArgs): Promise<{ stagedId: s
         try {
           if (fs.lstatSync(file).isFile()) fs.chmodSync(file, 0o755)
         } catch {
-          /* absent (a linux server ships no Claude Code) */
+          /* absent (a release since ADR-127, or a linux one, ships no Claude Code) */
         }
       }
     }

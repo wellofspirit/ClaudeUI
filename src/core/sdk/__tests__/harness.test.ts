@@ -111,7 +111,7 @@ describe('CLAUDEUI_CLAUDE_CLI', () => {
     expect(locateBunClaude()).toBe(bin)
     expect(getCliVersion()).toBe('9.9.9')
     expect(harnessHasPatch('voice-server')).toBe(true)
-    expect(harnessHasPatch('bash-output-streaming')).toBe(false)
+    expect(harnessHasPatch('dictate')).toBe(false)
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
@@ -127,14 +127,13 @@ describe('CLAUDEUI_CLAUDE_CLI', () => {
     expect(locateBunClaude()).toBe(bin)
   })
 
-  it('falls back to the bundled binary, warning once, when the file is missing', () => {
+  it("falls back to ClaudeUI's copy, warning once, when the file is missing", () => {
     const bundled = locateBunClaude()
     const missing = path.join(os.tmpdir(), `no-such-claude-${process.pid}`, BIN)
     process.env[CLAUDE_CLI_OVERRIDE_ENV] = missing
     expect(locateBunClaude()).toBe(bundled)
     expect(locateBunClaude()).toBe(bundled)
-    // Only the override's warning: a host with no bundled copy (CI has no
-    // vendor/claude-cli) also logs which bundled paths it probed.
+    // Only the override's warning, whatever else the resolver logs.
     const overrideWarnings = warnSpy.mock.calls.filter((call) =>
       call.some((arg) => String(arg).includes(CLAUDE_CLI_OVERRIDE_ENV))
     )

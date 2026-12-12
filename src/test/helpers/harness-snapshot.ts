@@ -18,15 +18,15 @@ export const TEST_TESTED: Record<HarnessId, string> = {
 export function harnessEntry(
   id: HarnessId,
   running = true,
-  { installable = id !== 'claude' }: { installable?: boolean } = {}
+  { installable = true }: { installable?: boolean } = {}
 ): HarnessStateEntry {
   const tested = TEST_TESTED[id]
   return {
     id,
     manifest: { tested, floor: tested, ceiling: '9.0.0' },
-    selection: id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' },
+    selection: { source: 'managed', version: 'tested' },
     resolved: {
-      source: id === 'claude' ? 'bundled' : 'managed',
+      source: 'managed',
       version: running ? tested : null,
       path: running ? `/store/${id}/${tested}/${id}` : null,
       ...(running ? {} : { reason: `${id} ${tested} is not installed` }),

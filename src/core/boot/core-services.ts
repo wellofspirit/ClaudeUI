@@ -77,6 +77,7 @@ import { migrateClaudeSandboxToSettingsFile } from '../services/claude-sandbox-s
 import { startDetectionScheduler } from '../harness/detect/scheduler'
 import { collectHarnessGarbage } from '../harness/install/gc'
 import { startHarnessUpdater } from '../harness/install/updater'
+import { startClaudeBootInstall } from '../harness/install/claude-boot-install'
 import { evaluateUpgradePrompt, startHarnessEvents } from '../ipc/harness-commands'
 import { startVoicePackEvents } from '../ipc/voice-pack-commands'
 import { startAppUpdateEvents } from '../ipc/app-update-commands'
@@ -473,6 +474,12 @@ export function startCoreServices(options: CoreServicesOptions): CoreServices {
   // again after it said signed out (`provider:auth-resolved`, ADR-070 §2; the catalog is asked
   // again). `antigravity/agy-events.ts`; app-lifetime, like the pi subscription above.
   startAgyAccountEvents(emitEvent)
+
+  // Claude Code is not bundled (ADR-127): when the copy its selection asks for
+  // is missing (a fresh profile, or an app update moved the Tested pin), fetch
+  // it now, in the background, without waiting for detection. Once per boot;
+  // off under `CLAUDEUI_DISABLE_HARNESS_DETECTION`, like the updater below.
+  void startClaudeBootInstall()
 
   // System harness detection (ADR-082 §3), in the background: one run for
   // every harness a few seconds after boot, on an unref'd timer, and from then

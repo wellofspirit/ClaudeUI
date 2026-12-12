@@ -46,11 +46,11 @@ function entries(): Record<HarnessId, HarnessStateEntry> {
     claude: {
       id: 'claude',
       manifest: { tested: '2.1.280', floor: '2.1.275', ceiling: '3.0.0' },
-      selection: { source: 'bundled' },
+      selection: { source: 'managed', version: 'tested' },
       resolved: {
-        source: 'bundled',
+        source: 'managed',
         version: '2.1.280',
-        path: '/opt/claudeui/vendor/claude-cli/bun-claude',
+        path: '/opt/store/claude/2.1.280/bun-claude',
         available: true
       },
       system: {
@@ -66,9 +66,12 @@ function entries(): Record<HarnessId, HarnessStateEntry> {
         ],
         choice: { kind: 'fallback', reason: CLAUDE_TOO_OLD }
       },
-      managed: [],
-      installable: false,
-      bundledVersion: '2.1.280'
+      managed: [
+        { version: '2.1.280', verified: 'reviewed', installedAt: '2026-09-29T00:00:00.000Z' }
+      ],
+      installable: true,
+      // ADR-127: the voice patch is in.
+      patches: ['dictate']
     },
     opencode: {
       id: 'opencode',
@@ -101,7 +104,7 @@ function entries(): Record<HarnessId, HarnessStateEntry> {
       id: 'pi',
       manifest: { tested: '0.87.4', floor: '0.87.4', ceiling: '1.0.0' },
       selection: { source: 'managed', version: 'tested' },
-      // An empty store: nothing runs (ADR-082 §8, nothing but Claude Code is bundled).
+      // An empty store: nothing runs (ADR-082 §8, ADR-127: nothing is bundled).
       resolved: {
         source: 'managed',
         version: null,
@@ -262,17 +265,18 @@ describe('rows', () => {
       'pi',
       'antigravity'
     ])
-    // Claude Code: Bundled | System, the bundled version locked.
     expect(within(row('claude')).getByTestId('HarnessRow.source')).toHaveAttribute(
       'role',
       'radiogroup'
     )
-    expect(sourceOption('claude', 'bundled')).toHaveTextContent('Bundled')
-    expect(sourceOption('claude', 'bundled')).toHaveAttribute('aria-checked', 'true')
-    expect(within(row('claude')).getByTestId('HarnessRow.lockedVersion')).toHaveTextContent(
-      'Bundled · 2.1.280'
+    // Claude Code, opencode, pi: ClaudeUI | System, a version dropdown on the
+    // ClaudeUI side (Claude Code since ADR-127; nothing is bundled).
+    expect(within(row('claude')).queryByTestId('HarnessRow.lockedVersion')).toBeNull()
+    expect(sourceOption('claude', 'managed')).toHaveTextContent('ClaudeUI')
+    expect(sourceOption('claude', 'managed')).toHaveAttribute('aria-checked', 'true')
+    expect(within(row('claude')).getByTestId('HarnessRow.version.trigger')).toHaveTextContent(
+      'Tested · 2.1.280'
     )
-    // opencode, pi: ClaudeUI | System, a version dropdown on the ClaudeUI side.
     expect(sourceOption('opencode', 'managed')).toHaveTextContent('ClaudeUI')
     expect(within(row('opencode')).getByTestId('HarnessRow.version.trigger')).toHaveTextContent(
       'Tested · 1.18.32'
@@ -285,11 +289,10 @@ describe('rows', () => {
     await loaded()
     const claude = line('claude')
     expect(claude).toHaveAttribute('data-state', 'running')
-    expect(claude).toHaveTextContent(
-      'Bundled with ClaudeUI · 2.1.280 · patched: voice and live streaming'
-    )
+    expect(claude).toHaveTextContent("ClaudeUI's copy · 2.1.280 · cloud voice")
     expect(claude).not.toHaveTextContent('/opt')
-    expect(claude.getAttribute('title')).toContain('/opt/claudeui/vendor/claude-cli/bun-claude')
+    expect(claude.getAttribute('title')).toContain('/opt/store/claude/2.1.280/bun-claude')
+    expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
     expect(line('opencode')).toHaveTextContent("ClaudeUI's copy · 1.18.32")
     // The System reason is not a row line.
     expect(claude).not.toHaveTextContent('older than')
@@ -462,14 +465,55 @@ describe('writes', () => {
     expect(api.setHarnessSelection).toHaveBeenCalledWith('opencode', { source: 'system' })
   })
 
-  it('switching Claude Code back to Bundled sends no version', async () => {
+  it("switching Claude Code back to ClaudeUI's copy sends no version", async () => {
     const s = snapshot()
     s.harnesses.claude = { ...s.harnesses.claude, selection: { source: 'system' } }
     api.harnessState.mockResolvedValue(s)
     renderPage()
     await loaded()
-    fireEvent.click(sourceOption('claude', 'bundled'))
-    expect(api.setHarnessSelection).toHaveBeenCalledWith('claude', { source: 'bundled' })
+    fireEvent.click(sourceOption('claude', 'managed'))
+    expect(api.setHarnessSelection).toHaveBeenCalledWith('claude', { source: 'managed' })
+  })
+
+  it('a Claude Code copy whose voice patch was skipped offers Reinstall (ADR-127)', async () => {
+    const skipped =
+      'Cloud voice is unavailable with Claude Code 2.1.280: ClaudeUI could not apply its voice patch (pattern not found).'
+    const s = snapshot()
+    s.harnesses.claude = { ...s.harnesses.claude, patches: [], patchSkipped: skipped }
+    api.harnessState.mockResolvedValue(s)
+    api.installHarness.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await loaded()
+    expect(line('claude')).toHaveTextContent(
+      "ClaudeUI's copy · 2.1.280 · on-device voice (voice patch skipped)"
+    )
+    expect(line('claude').getAttribute('title')).toContain(skipped)
+    const reinstall = within(row('claude')).getByTestId('HarnessRow.reinstall')
+    expect(reinstall).toHaveAttribute('data-id', '2.1.280')
+    fireEvent.click(reinstall)
+    expect(api.installHarness).toHaveBeenCalledWith('claude', '2.1.280', { reinstall: true })
+    await waitFor(() => expect(line('claude')).toHaveAttribute('data-state', 'installing'))
+    expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
+  })
+
+  it('a System Claude Code never offers Reinstall', async () => {
+    const s = snapshot()
+    s.harnesses.claude = {
+      ...s.harnesses.claude,
+      selection: { source: 'system' },
+      resolved: {
+        source: 'system',
+        version: '2.1.290',
+        path: '/opt/tools/bin/claude',
+        available: true
+      },
+      patches: [],
+      patchSkipped: 'not ours'
+    }
+    api.harnessState.mockResolvedValue(s)
+    renderPage()
+    await loaded()
+    expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
   })
 
   it('the version menu offers Latest, Tested and exact versions, marking installed ones', async () => {

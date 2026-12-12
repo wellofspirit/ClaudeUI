@@ -29,9 +29,9 @@ function entry(id: HarnessId, state: 'ready' | 'missing' | 'unavailable'): Harne
   return {
     id,
     manifest: { tested: '1.0.0', floor: '1.0.0', ceiling: '9.0.0' },
-    selection: id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' },
+    selection: { source: 'managed', version: 'tested' },
     resolved: {
-      source: id === 'claude' ? 'bundled' : 'managed',
+      source: 'managed',
       version: available ? '1.0.0' : null,
       path: available ? `/store/${id}` : null,
       available
@@ -40,7 +40,7 @@ function entry(id: HarnessId, state: 'ready' | 'missing' | 'unavailable'): Harne
     managed: available
       ? [{ version: '1.0.0', verified: 'reviewed', installedAt: '2026-09-29T00:00:00.000Z' }]
       : [],
-    installable: id !== 'claude' && state !== 'unavailable'
+    installable: state !== 'unavailable'
   }
 }
 
@@ -49,7 +49,7 @@ async function harnesses(
 ): Promise<void> {
   const snapshot: HarnessStateSnapshot = {
     harnesses: {
-      claude: entry('claude', 'ready'),
+      claude: entry('claude', states.claude ?? 'ready'),
       opencode: entry('opencode', states.opencode ?? 'ready'),
       pi: entry('pi', states.pi ?? 'ready'),
       antigravity: entry('antigravity', states.antigravity ?? 'unavailable')
@@ -146,6 +146,36 @@ describe('createNewSession on a harness that is not installed', () => {
     useSessionStore.setState({ lastSelectedEngineId: 'pi' as EngineId })
     store().createNewSession('pi-here', '/tmp/proj')
     expect(store().sessions['pi-here'].selectedEngineId).toBe('claude')
+  })
+
+  // ADR-127: Claude Code is not bundled, so it is a fallback only where it can run or install.
+  it('falls back to a missing claude with no model: the composer offers to install it', async () => {
+    await harnesses({ claude: 'missing', pi: 'unavailable' })
+    useSessionStore.setState({ lastSelectedEngineId: 'pi' as EngineId })
+    store().createNewSession('pi-cm', '/tmp/proj')
+    expect(store().sessions['pi-cm'].selectedEngineId).toBe('claude')
+    expect(store().sessions['pi-cm'].selectedModel).toBe('')
+
+    await harnesses({ claude: 'missing' })
+    useSessionStore.setState({ lastSelectedEngineId: 'opencode' as EngineId })
+    store().createNewSession('oc-cm', '/tmp/proj')
+    expect(store().sessions['oc-cm'].selectedEngineId).toBe('claude')
+    expect(store().sessions['oc-cm'].selectedModel).toBe('')
+    expect(store().sessions['oc-cm'].errors).toEqual([])
+  })
+
+  it('never falls back to a claude this computer cannot run either', async () => {
+    await harnesses({ claude: 'unavailable', pi: 'unavailable' })
+    useSessionStore.setState({ lastSelectedEngineId: 'pi' as EngineId })
+    store().createNewSession('pi-cu', '/tmp/proj')
+    expect(store().sessions['pi-cu'].selectedEngineId).toBe('pi')
+    expect(store().sessions['pi-cu'].selectedModel).toBe('')
+
+    await harnesses({ claude: 'unavailable' })
+    useSessionStore.setState({ lastSelectedEngineId: 'opencode' as EngineId })
+    store().createNewSession('oc-cu', '/tmp/proj')
+    expect(store().sessions['oc-cu'].selectedEngineId).toBe('opencode')
+    expect(store().sessions['oc-cu'].selectedModel).toBe('')
   })
 })
 

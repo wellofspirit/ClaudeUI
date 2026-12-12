@@ -17,10 +17,10 @@ export function isHarnessId(value: unknown): value is HarnessId {
 }
 
 /**
- * Where the user wants a harness to come from. Claude Code offers
- * `bundled | system`; opencode and pi offer `managed | system`.
+ * Where the user wants a harness to come from: ClaudeUI's copy or a System
+ * install. Claude Code's old `bundled` (before ADR-127) reads as the default.
  */
-export type HarnessSourceChoice = 'bundled' | 'managed' | 'system'
+export type HarnessSourceChoice = 'managed' | 'system'
 
 export interface HarnessSelection {
   source: HarnessSourceChoice
@@ -55,7 +55,7 @@ export interface HarnessesConfig {
 }
 
 /** Where a resolved harness actually came from. */
-export type HarnessResolvedSource = 'env' | 'bundled' | 'managed' | 'system'
+export type HarnessResolvedSource = 'env' | 'managed' | 'system'
 
 /**
  * How to start a harness: the process to spawn, the arguments that go before
@@ -196,7 +196,14 @@ export interface HarnessDetection {
 
 /** Where an install is: `resolving` covers waiting for a free slot and reading upstream metadata. */
 export type HarnessInstallPhase =
-  'resolving' | 'downloading' | 'verifying' | 'extracting' | 'checking' | 'done' | 'failed'
+  | 'resolving'
+  | 'downloading'
+  | 'verifying'
+  | 'extracting'
+  | 'patching'
+  | 'checking'
+  | 'done'
+  | 'failed'
 
 /** One install's state, as `onInstallProgress` reports it (at most four updates a second). */
 export interface HarnessInstallProgress {
@@ -210,6 +217,11 @@ export interface HarnessInstallProgress {
   totalBytes?: number
   /** `failed` only: why. User-readable. */
   reason?: string
+  /**
+   * `done` only: something the user should know about the finished install
+   * (Claude Code: why its voice patch was skipped, ADR-127). User-readable.
+   */
+  notice?: string
 }
 
 /**
@@ -222,6 +234,8 @@ export type HarnessInstallResult =
       id: HarnessId
       version: string
       verified: HarnessInstallRecord['verified']
+      /** As {@link HarnessInstallProgress.notice}. */
+      notice?: string
     }
   | { status: 'failed'; id: HarnessId; version: string; reason: string }
 
@@ -304,14 +318,16 @@ export interface HarnessStateEntry {
   system: HarnessSystemView
   /** Installed versions, newest first. */
   managed: HarnessManagedVersionView[]
-  /**
-   * ClaudeUI can install its own copy on this host: the manifest has a release
-   * for it (opencode, pi). Claude
-   * Code: false (it is bundled, never downloaded).
-   */
+  /** ClaudeUI can install its own copy on this host: the manifest has a release for it. */
   installable: boolean
-  /** Claude Code only: the bundled copy's version (the "Bundled" segment's label). */
-  bundledVersion?: string | null
+  /**
+   * Claude Code only (ADR-127): the resolved copy's voice patch, from the
+   * `version.json` beside it. `patches` lists `dictate` when cloud voice works;
+   * `patchSkipped` says why it does not (a ClaudeUI copy whose patch was
+   * skipped). Both absent for a System install, which has no `version.json`.
+   */
+  patches?: string[]
+  patchSkipped?: string
 }
 
 // ── The one-time upgrade sheet (ADR-082 §8; `src/core/harness/upgrade-prompt.ts`) ──
