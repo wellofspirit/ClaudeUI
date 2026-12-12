@@ -1,45 +1,49 @@
 /**
- * Shared test utilities for patch verification.
+ * Drive a Claude Code binary over stream-json from a script: the dev probes
+ * (`scripts/probe-*.mjs`) use this to watch real wire behaviour.
  *
- * Drives the rebundled Bun standalone binary (`vendor/claude-cli/bun-claude`)
- * directly — no Node shim, no cli.js arg. The binary embeds our patched
- * cli.js inside Anthropic's Bun runtime; patches are verified against real
- * observable wire behaviour.
+ * The binary is, in order: `CLAUDEUI_TEST_BIN`, `CLAUDEUI_CLAUDE_CLI`, or
+ * ClaudeUI's managed copy of the tested version
+ * (`<store>/claude/<tested>/bun-claude[.exe]`, the store being
+ * `CLAUDEUI_HARNESS_STORE` or `~/.claude/ui/harnesses`; ADR-127). Install it
+ * with `bun run ensure-claude`.
  *
- * Produced by `bun run ensure-cli` / `bun run update-cli`.
- *
- * Protocol mirrors src/main/sdk/: newline-delimited JSON on stdio, with a
- * control channel for request/response pairs (stopTask, mcpServerStatus,
- * toggleMcpServer, …).
+ * Protocol mirrors src/core/sdk/: newline-delimited JSON on stdio, with a
+ * control channel for request/response pairs.
  *
  * Usage:
- *   import { createQuery, collectMessages, TestRunner, dumpMessages,
- *            createStreamingQuery, MessageChannel, userMessage } from '../test-helpers.mjs'
+ *   import { createQuery, collectMessages, createStreamingQuery, MessageChannel,
+ *            userMessage } from './lib/claude-stream-query.mjs'
  */
 
 import { spawn } from 'node:child_process'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 /** Project root — used as cwd so cli.js has real files to work with. */
-export const PROJECT_ROOT = resolve(__dirname, '..')
+export const PROJECT_ROOT = resolve(__dirname, '..', '..')
 
-/**
- * Path to the rebundled Bun standalone binary. This is the same binary
- * production ClaudeUI spawns — running tests through it guarantees patches
- * are tested in the exact form they ship.
- */
 const BIN_NAME = process.platform === 'win32' ? 'bun-claude.exe' : 'bun-claude'
+
+/** ClaudeUI's managed copy of the tested Claude Code, whether or not it is installed. */
+function managedClaudePath() {
+  const manifest = JSON.parse(
+    readFileSync(join(PROJECT_ROOT, 'src', 'shared', 'harness-manifests', 'claude.json'), 'utf8')
+  )
+  const store = process.env.CLAUDEUI_HARNESS_STORE || join(homedir(), '.claude', 'ui', 'harnesses')
+  return join(store, 'claude', manifest.tested, BIN_NAME)
+}
+
 export const BUN_CLAUDE_PATH = process.env.CLAUDEUI_TEST_BIN
   ? resolve(process.env.CLAUDEUI_TEST_BIN)
-  : resolve(PROJECT_ROOT, 'vendor', 'claude-cli', BIN_NAME)
-
-/** @deprecated Kept for legacy imports — prefer BUN_CLAUDE_PATH. */
-export const CLI_JS_PATH = BUN_CLAUDE_PATH
+  : process.env.CLAUDEUI_CLAUDE_CLI
+    ? resolve(process.env.CLAUDEUI_CLAUDE_CLI)
+    : managedClaudePath()
 
 /**
  * Unset CLAUDECODE env var so tests can run from within a Claude Code
@@ -125,7 +129,7 @@ function buildArgs(options) {
 function spawnQuery({ prompt, options, ac }) {
   if (!existsSync(BUN_CLAUDE_PATH)) {
     throw new Error(
-      `bun-claude not found at ${BUN_CLAUDE_PATH}. Run "bun run ensure-cli" (or "bun run update-cli") first.`
+      `Claude Code not found at ${BUN_CLAUDE_PATH}. Run "bun run ensure-claude" first, or set CLAUDEUI_CLAUDE_CLI.`
     )
   }
 
@@ -519,77 +523,3 @@ export function createStreamingQuery(initialPrompt, optsOverride = {}, timeoutMs
   })
   return { q, channel, cleanup, ac }
 }
-
-// ---------------------------------------------------------------------------
-// TestRunner
-// ---------------------------------------------------------------------------
-
-export class TestRunner {
-  constructor(name) {
-    this.name = name
-    this.passed = 0
-    this.failed = 0
-    this.results = []
-    console.log(`\n${'='.repeat(60)}`)
-    console.log(`  TEST: ${name}`)
-    console.log(`${'='.repeat(60)}\n`)
-  }
-  assert(label, bool) {
-    if (bool) {
-      this.passed++
-      this.results.push({ label, ok: true })
-      console.log(`  \x1b[32mPASS\x1b[0m  ${label}`)
-    } else {
-      this.failed++
-      this.results.push({ label, ok: false })
-      console.log(`  \x1b[31mFAIL\x1b[0m  ${label}`)
-    }
-  }
-  assertSome(label, messages, predicateFn) {
-    this.assert(label, messages.some(predicateFn))
-  }
-  summarize() {
-    const total = this.passed + this.failed
-    console.log('')
-    console.log(`  ${this.name}: ${this.passed}/${total} passed`)
-    if (this.failed > 0) console.log(`  \x1b[31m${this.failed} FAILED\x1b[0m`)
-    else console.log(`  \x1b[32mALL PASSED\x1b[0m`)
-    console.log('')
-    return this.failed === 0
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Debug dump
-// ---------------------------------------------------------------------------
-
-export function dumpMessages(messages) {
-  console.log(`\n--- Collected ${messages.length} messages ---`)
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i]
-    const type = m.type || '?'
-    const subtype = m.subtype || ''
-    const parentId = m.parent_tool_use_id ?? null
-    const teammateId = m.teammate_id ?? null
-    const taskId = m.task_id ?? null
-    const parts = [`[${i}] type=${type}`]
-    if (subtype) parts.push(`subtype=${subtype}`)
-    if (parentId !== null) parts.push(`parent_tool_use_id=${parentId || 'null'}`)
-    if (teammateId) parts.push(`teammate_id=${teammateId}`)
-    if (taskId) parts.push(`task_id=${taskId}`)
-    if (type === 'assistant' && m.message?.content) {
-      const blockTypes = m.message.content.map((b) => b.type || '?')
-      parts.push(`blocks=[${blockTypes.join(',')}]`)
-      for (const b of m.message.content) {
-        if (b.type === 'tool_use') parts.push(`tool=${b.name}`)
-      }
-    }
-    if (type === 'stream_event' && m.event) parts.push(`event_type=${m.event.type}`)
-    if (type === 'system' && m.status) parts.push(`status=${m.status}`)
-    console.log(`  ${parts.join('  ')}`)
-  }
-  console.log('--- End dump ---\n')
-}
-
-// Legacy re-export — some tests still import this.
-export { randomUUID as _randomUUID }

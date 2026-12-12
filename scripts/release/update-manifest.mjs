@@ -127,12 +127,15 @@ export async function writeSignedManifest({
   now = new Date()
 }) {
   if (!signingKey) return false
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+  // The Claude Code version this release was tested with (ADR-127: it no longer ships one).
+  const claude = JSON.parse(
+    fs.readFileSync(path.join(ROOT, 'src', 'shared', 'harness-manifests', 'claude.json'), 'utf8')
+  )
   const manifest = await buildManifest({
     dir,
     version,
     channel,
-    claudeCodeVersion: pkg.claudeCliVersion,
+    claudeCodeVersion: claude.tested,
     publishedAt: now.toISOString()
   })
   const bytes = Buffer.from(serializeManifest(manifest), 'utf8')

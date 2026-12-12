@@ -7,8 +7,8 @@ Each of these cost a session hours, most of them more than once.
 - **Never kill by image name.** `taskkill /IM bun-claude.exe` also kills the agent session running
   you, and every other ClaudeUI session. Kill only PIDs you spawned.
 - **A running binary cannot be deleted or overwritten on Windows** (EPERM / EBUSY), but it can be
-  renamed. `ensure-cli` moves a held `bun-claude.exe` aside into `vendor/.claude-cli-trash/`; if a
-  build still fails on a lock, find the holder (dev app, patch suite, verifier) rather than retrying.
+  renamed. `update-<engine>` moves a held install aside into the store's `.trash/`; if it still
+  fails on a lock, find the holder (dev app, suite, verifier) rather than retrying.
 - **Agent shells set `NoDefaultCurrentDirectoryInExePath`**, which breaks node-pty's native rebuild
   (`'GetCommitHash.bat' is not recognized`). `postinstall` unsets it for that step; anything else
   that rebuilds natives needs `env -u NoDefaultCurrentDirectoryInExePath`.

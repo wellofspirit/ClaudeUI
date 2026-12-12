@@ -11,9 +11,9 @@ files:
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   # electron-builder does NOT read .gitignore — without these negations the
   # asar packs the whole working tree: developer-local .claude/ (settings,
-  # logs, saved mockups), .cache/ (session screenshots, restored CLI
-  # binaries), the ~2 GB vendor/ tree (Claude Code ships via extraResources),
-  # docs, patches, scripts, and stray logs. That both doubles the shipped
+  # logs, saved mockups), .cache/ (session screenshots, downloaded CLI
+  # binaries), the vendor/ tree (upstream engine sources), docs, scripts,
+  # and stray logs. That both doubles the shipped
   # size and leaks local session data into any built distributable.
   - '!.cache/**'
   - '!.claude/**'
@@ -21,7 +21,6 @@ files:
   - '!.work/**'
   - '!vendor/**'
   - '!docs/**'
-  - '!patch/**'
   - '!scripts/**'
   - '!dist/**'
   - '!.github/**'
@@ -30,22 +29,9 @@ files:
   # The UI is one build in out/renderer now. This keeps a stale pre-one-bundle
   # out/web left in an old checkout out of the asar.
   - '!out/web/**'
-extraResources:
-  # Claude Code is the one bundled harness (ADR-082 §8): opencode and pi
-  # are downloaded into ClaudeUI's managed store (~/.claude/ui/harnesses), never
-  # packaged. A test (src/core/harness/__tests__/packaging.test.ts) holds this.
-  #
-  # Ship the rebundled Bun binary + version metadata. Nothing in the app loads
-  # a loose native addon any more: voice capture runs in the renderer
-  # (ADR-098), and cli.js loads its own addons (audio-capture, computer-use-*)
-  # from inside the Bun binary. The source cli.js also present in
-  # vendor/claude-cli/ is a debug artifact (already baked into bun-claude.exe
-  # by scripts/rebundle-cli.mjs), no need to duplicate ~13 MB.
-  - from: vendor/claude-cli
-    to: claude-cli
-    filter:
-      - bun-claude*
-      - version.json
+# No harness is packaged (ADR-082 §8; Claude Code since ADR-127): every
+# engine is downloaded into ClaudeUI's managed store (~/.claude/ui/harnesses).
+# A test (src/core/harness/__tests__/packaging.test.ts) holds this.
 asarUnpack:
   - resources/**
   - node_modules/node-pty/**

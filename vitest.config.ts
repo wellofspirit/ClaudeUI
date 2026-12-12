@@ -25,8 +25,8 @@ const skipBrowserProject = namesOnlyNonBrowserSpecs(process.argv.slice(2))
 const realHome = (process.env.CLAUDEUI_REAL_HOME ??= homedir())
 
 /**
- * ClaudeUI's real managed harness store (ADR-082 §8: opencode and pi
- * install there, only Claude Code is vendored). The test home is a throwaway
+ * ClaudeUI's real managed harness store (ADR-082 §8, ADR-127: every engine
+ * installs there). The test home is a throwaway
  * directory, so the store is named here, from the developer's real home. An
  * explicit CLAUDEUI_HARNESS_STORE wins. Kept in the environment like the real home:
  * CLAUDEUI_HARNESS_STORE itself is dropped below, and a re-evaluation must find the answer.
@@ -372,8 +372,9 @@ export default defineConfig({
           environment: 'node',
           globals: true,
           setupFiles: ['./src/test/setup/node.setup.ts'],
-          // The suites run the opencode and pi installed in the real
-          // store, and skip without them.
+          // The suites run the engines installed in the real store
+          // (Claude Code since ADR-127, through `locateClaudeLaunch`), and
+          // skip without them.
           env: {
             CLAUDEUI_HARNESS_STORE: realHarnessStore,
             ...(piAgentDir ? { PI_CODING_AGENT_DIR: piAgentDir } : {})

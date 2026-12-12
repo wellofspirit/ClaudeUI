@@ -14,17 +14,24 @@
 //   curl -s --data-binary @step.js http://127.0.0.1:<port>/      run a step, print its JSON result
 //   curl -s -X POST http://127.0.0.1:<port>/quit                  close the app and exit
 //
-// Electron and the Claude binary come from the nearest checkout above the app dir that has them,
-// so a worktree under `.claude/worktrees/` (no `node_modules`, no `vendor/`) uses the main
-// checkout's. The endpoint runs whatever is posted to it: it is a test tool, bound to loopback,
+// Electron comes from the nearest checkout above the app dir that has it, so a worktree under
+// `.claude/worktrees/` (no `node_modules`) uses the main checkout's. Claude Code is the
+// developer's managed copy of the tested version (ADR-127: `<store>/claude/<tested>/`, the store
+// being CLAUDEUI_HARNESS_STORE or ~/.claude/ui/harnesses), passed as CLAUDEUI_CLAUDE_CLI because
+// the isolated store is empty and the network is off. `--fresh-claude` passes none: the app then
+// installs into the isolated store itself (the step must let the download through). The endpoint runs whatever is posted to it: it is a test tool, bound to loopback,
 // and must never be started against a real profile.
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const args = process.argv.slice(2)
+const freshFlag = args.indexOf('--fresh-claude')
+const freshClaude = freshFlag >= 0
+if (freshClaude) args.splice(freshFlag, 1)
 const appFlag = args.indexOf('--app')
 const appDir = resolve(
   appFlag >= 0 ? args.splice(appFlag, 2)[1] : join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -86,8 +93,19 @@ env.CLAUDEUI_HARNESS_STORE = join(verify, 'store')
 for (const k of ['TEMP', 'TMP', 'TMPDIR']) env[k] = join(verify, 'tmp')
 
 const cliName = process.platform === 'win32' ? 'bun-claude.exe' : 'bun-claude'
-const cliHome = nearest(appDir, join('vendor', 'claude-cli', cliName))
-if (cliHome) env.CLAUDEUI_CLAUDE_CLI = join(cliHome, 'vendor', 'claude-cli', cliName)
+if (!freshClaude) {
+  const tested = JSON.parse(
+    readFileSync(join(appDir, 'src', 'shared', 'harness-manifests', 'claude.json'), 'utf8')
+  ).tested
+  const realStore =
+    process.env.CLAUDEUI_HARNESS_STORE || join(homedir(), '.claude', 'ui', 'harnesses')
+  const managed = join(realStore, 'claude', tested, cliName)
+  if (existsSync(managed)) env.CLAUDEUI_CLAUDE_CLI = managed
+  else
+    console.error(
+      `[verify-driver] no Claude Code ${tested} at ${managed}: run bun run ensure-claude`
+    )
+}
 for (const k of [
   'CLAUDEUI_ALLOW_MULTIPLE_INSTANCES',
   'CLAUDEUI_DISABLE_REMOTE',
