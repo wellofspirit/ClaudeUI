@@ -314,19 +314,21 @@ original incident) is caught early.
 
 ### §2 Release artifacts
 
-| Platform    | Desktop (Electron)         | Headless (`claudeui-server`)                |
-| ----------- | -------------------------- | ------------------------------------------- |
-| mac-arm64   | released zip (Claude Code) | released zip (Claude Code)                  |
-| win-x64     | released zip (Claude Code) | released zip (Claude Code)                  |
-| linux-x64   | none                       | released tar.gz (the executable, no engine) |
-| linux-arm64 | none                       | released tar.gz (the executable, no engine) |
+Edited 2026-12-12 for ADR-127: no artifact carries Claude Code any more; every engine installs into the managed store.
+
+| Platform    | Desktop (Electron) | Headless (`claudeui-server`)                |
+| ----------- | ------------------ | ------------------------------------------- |
+| mac-arm64   | released zip       | released zip (the executable, no engine)    |
+| win-x64     | released zip       | released zip (the executable, no engine)    |
+| linux-x64   | none               | released tar.gz (the executable, no engine) |
+| linux-arm64 | none               | released tar.gz (the executable, no engine) |
 
 - The mac and Windows server zips are steps appended to the desktop `build` matrix job (host-native
-  `build:server:compile`, which carries `verify:sqlite`, a stage directory and an archive); they stage
-  `vendor/claude-cli`. The Linux tarballs are a `server` matrix job (`ubuntu-latest` for x64, `ubuntu-24.04-arm` for
+  `build:server:compile`, which carries `verify:sqlite`, a stage directory and an archive). The Linux tarballs are a `server` matrix job (`ubuntu-latest` for x64, `ubuntu-24.04-arm` for
   arm64, everything host-native, so no cross-compilation). The `release` job needs `[version, build, server, tests]`.
-- Every cache key in the Linux job carries `runner.arch`; the Claude CLI source-binary cache has no cross-arch
-  fallback (an x64 ELF restored onto the arm runner would extract as if native).
+- Every cache key in the Linux job carries `runner.arch`. The managed Claude Code copy is cached per OS, arch, tested
+  version and a hash of the patch modules, with no fallback key, and `scripts/verify-claude-install.mjs` checks it on
+  every runner after `bun install`, cache hit or not (ADR-127 §3).
 - Tarballs, not bare uploads, because `actions/upload-artifact` strips the executable bit; the mac zip carries it in
   the zip entry's unix mode (the release notes say to unpack with `unzip` or Finder). Windows has no bit to lose.
 - Every release also carries `update-manifest.json` and `update-manifest.json.sig` (ADR-119), written by the
@@ -334,25 +336,22 @@ original incident) is caught early.
   `out/build-info.json` (release builds with their channel), every packaged desktop build and server archive carries an
   install marker (ADR-120, ADR-122), and a mac release build fails instead of signing ad-hoc when `MAC_CERT_P12` is
   missing (changed 2026-11-25).
-- No artifact carries a vendored opencode, pi or Antigravity (ADR-082 §8): a fresh server has none until an admin
-  installs them from Settings › Harnesses › Installed. `packaging.test.ts` holds this (it parses
+- No artifact carries a harness (ADR-082 §8, ADR-127): a fresh server installs Claude Code's Tested version at boot,
+  and has no opencode, pi or Antigravity until an admin installs them from Settings › Harnesses › Installed. `packaging.test.ts` holds this (it parses
   `electron-builder.yml` and the workflows). CI's `bun install` postinstall installs the supported managed harnesses into the
   runner's store, so CI exercises the download path (Antigravity's Windows zip on the Windows runner).
 - The server artifact's layout is the executable beside `out/renderer` (the one UI build, ADR-099); the server
-  resolves its app path to the directory holding it, and `locateBunClaude()` reads
-  `<appPath>/vendor/claude-cli/bun-claude[.exe]` whenever the path is not an `app.asar` path.
+  resolves its app path to the directory holding it.
 - The headless server wires `setHostAuth(null)` on purpose: no multi-account machinery, so cli.js reads the
   deployment box's own `claude` credential store and the session status shows no account. The release notes say the
   zip is not self-contained in that respect.
 
-### §3 The Claude engine is absent from the Linux artifacts, stated not silent
+### §3 The Claude engine on Linux
 
-No Linux `bun-claude` can exist today (bun's ELF standalone layout is unimplemented, `rebundle-cli.mjs` skips ELF
-fail-closed), and the engine spawn hard-requires the rebundled binary (ADR-006, claude-engine.md), so nothing can
-silently spawn an unpatched cli.js. The release notes state "the Claude Code engine is desktop-only for now" (a
-System Claude Code can be selected instead, ADR-082 §2). The recorded way to lift it is a probe of running the
-patched `cli.js` under a plain bun runtime on Linux, with a spawn-path change in `src/core/sdk/locate.ts`
-(`docs/protocol-cc/` build pipeline first); implementing bun's ELF layout ourselves is ruled out.
+Edited 2026-12-12 for ADR-127: Claude Code is no longer rebundled, so Linux is no longer an exception. A Linux
+server installs Anthropic's glibc build into its managed store at boot like any host (ADR-127 §4); musl hosts are
+not supported. Until then no Linux `bun-claude` could exist (bun's ELF standalone layout was unimplemented) and the
+release notes said the Claude Code engine was desktop-only.
 
 ### §4 `build-server.mjs compile` takes `--target=bun-<os>-<arch>`
 
