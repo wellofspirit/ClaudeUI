@@ -10,7 +10,7 @@ import { isPiAuthStatus, piErrorStatusCode } from '../pi-error-status'
 const turn = (message: string): PiAgentFailureInput => ({ kind: 'turn-error', message })
 const classify = (message: string) => classifyPiAgentFailure(turn(message))
 
-describe('pi 1.9.1 failure compatibility', () => {
+describe('pi 1.10.0 failure compatibility', () => {
   it.each([
     'Throttling error: too many tokens',
     'upstream_error: upstream SSE stream failed',

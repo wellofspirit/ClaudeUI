@@ -561,6 +561,16 @@ describe('getPiModelCatalog', () => {
 })
 
 describe('effortLevelsFromModel — thinkingLevelMap-driven xhigh/max derivation (M3)', () => {
+  it('respects template-disabled base levels and opt-in higher tiers', async () => {
+    const { effortLevelsFromModel } = await importFresh()
+    expect(
+      effortLevelsFromModel({
+        reasoning: true,
+        thinkingLevelMap: { high: null, xhigh: 'xhigh', max: null }
+      })
+    ).toEqual(['low', 'medium', 'xhigh'])
+  })
+
   it('reasoning:false → [] regardless of thinkingLevelMap', async () => {
     const { effortLevelsFromModel } = await importFresh()
     expect(

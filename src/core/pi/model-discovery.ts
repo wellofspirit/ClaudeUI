@@ -286,12 +286,9 @@ function probeCatalog(background = false): Promise<PiModel[]> {
 /**
  * Derive the effort tiers a pi model accepts, from the catalog's own facts —
  * no probing, no guessing. `reasoning:false` models get no effort control at
- * all. `reasoning:true` models get the always-available low/medium/high base
- * tier, PLUS `xhigh` when `thinkingLevelMap.xhigh` is present, PLUS `max` when
- * `thinkingLevelMap.max` is present (verified probe, 2026-07-20: the map's
- * KEYS are the higher/edge levels the model recognizes — e.g. luna-shaped
- * models carry `{xhigh:'xhigh', max:'max', minimal:'low'}`, 5.4-shaped models
- * carry only `{xhigh:'xhigh', minimal:'low'}`). Pure and unit-testable
+ * all. Mirror pi's getSupportedThinkingLevels (packages/ai/src/models.ts)
+ * for the five tiers ClaudeUI exposes: null disables any level, and xhigh
+ * and max additionally require an explicit mapping. Pure and unit-testable
  * without the RPC round-trip — the single derivation site both
  * `discoverPiModels` (picker seeding) and `PiSession.resolveCapsForModel`
  * (post-connect capability resolve) call, so the two never disagree.
@@ -300,10 +297,12 @@ export function effortLevelsFromModel(
   m: Pick<PiModel, 'reasoning' | 'thinkingLevelMap'>
 ): EffortLevel[] {
   if (!m.reasoning) return []
-  const levels: EffortLevel[] = ['low', 'medium', 'high']
-  if (m.thinkingLevelMap?.xhigh) levels.push('xhigh')
-  if (m.thinkingLevelMap?.max) levels.push('max')
-  return levels
+  const levels: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
+  return levels.filter((level) => {
+    const mapped = m.thinkingLevelMap?.[level]
+    if (level === 'xhigh' || level === 'max') return typeof mapped === 'string'
+    return mapped !== null
+  })
 }
 
 /**
