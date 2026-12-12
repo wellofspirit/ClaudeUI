@@ -74,7 +74,6 @@ const { gitSvcSpies, sessionManagerSpies, sessionStub } = vi.hoisted(() => {
     askSideQuestion: vi.fn(async () => null),
     applyConfig: vi.fn(async () => {}),
     voiceStartServer: vi.fn(async () => {}),
-    voiceStopServer: vi.fn(async () => {}),
     mcpServerStatus: vi.fn(async () => []),
     mcpToggleServer: vi.fn(async () => {}),
     mcpReconnectServer: vi.fn(async () => {}),
@@ -1506,14 +1505,14 @@ describe('session.ipc', () => {
       expect(voiceRelaySpies.stop).toHaveBeenCalledWith(`desktop:${harness.win.webContents.id}`)
     })
 
-    it('refuses the start on a Claude binary without the voice-server patch', async () => {
-      // ClaudeSession.capabilities.voice is false exactly then.
+    it('refuses the start on a Claude session with neither dictation nor on-device voice', async () => {
+      // ClaudeSession.capabilities.voice is false exactly then (ADR-127).
       const caps = sessionStub.capabilities
       sessionStub.capabilities = { ...caps, voice: false }
       try {
         const res = await harness.call<any>('voice:start-recording', 'rid-1', 'en')
         expect(res.ok).toBe(false)
-        expect(res.error).toMatch(/voice-server patch/)
+        expect(res.error).toMatch(/Cloud voice needs ClaudeUI's copy of Claude Code/)
         expect(voiceRelaySpies.start).not.toHaveBeenCalled()
       } finally {
         sessionStub.capabilities = caps

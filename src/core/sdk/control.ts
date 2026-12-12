@@ -35,6 +35,44 @@ export interface RequestOptions {
 }
 
 /**
+ * cli.js answered a control_request with an error. `code` is its
+ * `error_code` when it sent one: `unsupported_request` for a subtype this
+ * build does not handle (an unpatched binary's `dictate`, ADR-127).
+ */
+export class ControlRequestError extends Error {
+  constructor(
+    message: string,
+    readonly code?: string
+  ) {
+    super(message)
+    this.name = 'ControlRequestError'
+  }
+}
+
+/**
+ * What a `DEBUG_SDK` print may show of a control_request: a `dictate` one's
+ * audio (`pcm`) is masked. Microphone content is never written anywhere
+ * (security.md §Audit), a debug print included.
+ */
+export function redactControlRequest(request: Record<string, unknown>): Record<string, unknown> {
+  if (request.subtype === 'dictate' && typeof request.pcm === 'string') {
+    return { ...request, pcm: `[${request.pcm.length} b64 chars]` }
+  }
+  return request
+}
+
+/** What a print may show of a `dictate` answer: the transcript is masked like the audio. */
+export function redactDictateResponse(response: unknown): unknown {
+  if (!response || typeof response !== 'object') return response
+  const r = response as Record<string, unknown>
+  return {
+    ...r,
+    ...(typeof r.text === 'string' ? { text: `[${r.text.length} chars]` } : {}),
+    ...(typeof r.interim === 'string' ? { interim: `[${r.interim.length} chars]` } : {})
+  }
+}
+
+/**
  * Default timeout for control_requests. Most cli.js subtypes should respond
  * within a few hundred ms; anything blocked for 30s is almost certainly a
  * hang — surface it as an error rather than leaking a pending promise.
@@ -71,17 +109,17 @@ export class ControlChannel {
    */
   request<T = unknown>(request: Record<string, unknown>, opts: RequestOptions = {}): Promise<T> {
     const request_id = this.newId()
+    const subtype = (request as { subtype?: string }).subtype ?? '<unknown>'
     if (process.env.DEBUG_SDK) {
       console.error(
-        `[sdk] → control_request ${request_id} ${JSON.stringify(request).slice(0, 200)}`
+        `[sdk] → control_request ${request_id} ${JSON.stringify(redactControlRequest(request)).slice(0, 200)}`
       )
     }
-    const subtype = (request as { subtype?: string }).subtype ?? '<unknown>'
     return this.send<T>(
       request_id,
       { type: 'control_request', request_id, request },
       `control_request ${subtype}`,
-      opts
+      { ...opts, ...(subtype === 'dictate' ? { redact: redactDictateResponse } : {}) }
     )
   }
 
@@ -118,7 +156,7 @@ export class ControlChannel {
     request_id: string,
     frame: JsonLine,
     label: string,
-    opts: RequestOptions
+    opts: RequestOptions & { redact?: (response: unknown) => unknown }
   ): Promise<T> {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
     return new Promise<T>((resolve, reject) => {
@@ -133,8 +171,9 @@ export class ControlChannel {
         resolve: (value) => {
           clearTimer()
           if (process.env.DEBUG_SDK) {
+            const shown = opts.redact ? opts.redact(value) : value
             console.error(
-              `[sdk] ← control_response ${request_id} ${JSON.stringify(value).slice(0, 200)}`
+              `[sdk] ← control_response ${request_id} ${JSON.stringify(shown).slice(0, 200)}`
             )
           }
           resolve(value as T)
@@ -183,6 +222,7 @@ export class ControlChannel {
       request_id?: string
       response?: unknown
       error?: string
+      error_code?: unknown
       pending_permission_requests?: JsonLine[]
     }
     const id = resp.request_id
@@ -191,7 +231,12 @@ export class ControlChannel {
     if (!pending) return false
     this.pending.delete(id)
     if (resp.subtype === 'error') {
-      pending.reject(new Error(resp.error ?? 'control request failed'))
+      pending.reject(
+        new ControlRequestError(
+          resp.error ?? 'control request failed',
+          typeof resp.error_code === 'string' ? resp.error_code : undefined
+        )
+      )
       // cli.js may ride pending can_use_tool requests on top of an error
       // response when they were blocked by whatever we tried to change.
       // Hand them to the caller so the user's canUseTool callback still

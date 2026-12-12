@@ -132,15 +132,15 @@ import { locateBunClaude } from '../sdk'
 // Straight from the module, not the '../sdk' barrel: several suites replace the
 // barrel with a factory that lists only `query`, and `capabilities` is read on
 // every status emission.
-import { harnessHasPatch } from '../sdk/harness'
+import { harnessHasPatch, readHarnessInfo } from '../sdk/harness'
+import { voicePackPlatformKey } from '../../shared/voice-pack'
 import { harnessUnavailableMessage, resolveHarness } from '../harness/resolve'
 
 export { getCliVersion } from '../sdk'
 
 /**
- * Path to the rebundled Bun standalone binary (has cli.js embedded).
- * Vendored at `vendor/claude-cli/bun-claude[.exe]` — built by
- * `scripts/rebundle-cli.mjs` during `bun run ensure-cli`.
+ * Path to the Claude Code binary the app spawns: the resolver's answer
+ * (ClaudeUI's managed copy, ADR-127, or a System install).
  */
 export function getCliJsPath(): string {
   return locateBunClaude()
@@ -150,9 +150,9 @@ export function getCliJsPath(): string {
  * SDK options for the CLI spawn. They name no executable: `query()` spawns the
  * harness resolver's launch for Claude Code (`locateClaudeLaunch`, ADR-082 §2),
  * so a launch with leading args or its own env reaches every caller that
- * spreads these. The bundled binary is our rebundled Bun build; it runs
- * natively, carries all of Anthropic's bundled assets (ripgrep, native addons,
- * helper scripts), and needs no `ELECTRON_RUN_AS_NODE` or `NODE_PATH`.
+ * spreads these. Claude Code is Anthropic's native binary; it carries its own
+ * assets (ripgrep, native addons, helper scripts), and needs no
+ * `ELECTRON_RUN_AS_NODE` or `NODE_PATH`.
  */
 export function getSdkExecutableOpts(): Record<string, unknown> {
   return {
@@ -176,7 +176,12 @@ import type {
 } from '../../shared/types'
 import { claudeModel } from '../../shared/types'
 import { BaseSession } from '../providers/BaseSession'
-import type { EngineSpawnOptions, NonUserItem, NonUserOutcome } from '../providers/ISession'
+import type {
+  EngineSpawnOptions,
+  NonUserItem,
+  NonUserOutcome,
+  VoiceEndpoint
+} from '../providers/ISession'
 import {
   dispatchAgentPromptSection,
   OWN_SUBAGENT_TOOL
@@ -281,13 +286,32 @@ export class ClaudeSession extends BaseSession {
     // ADR-030/ADR-033 M4-A: the static flag is true (both directions ship),
     // but the HONEST per-session value also requires an opencode binary the
     // harness resolver can run — otherwise there is no possible dispatch target.
-    // Voice likewise: the voice server is our cli.js patch, so an unpatched
-    // Claude Code binary (CLAUDEUI_CLAUDE_CLI) has nothing to talk to.
+    // Voice likewise (ADR-127): cloud dictation needs ClaudeUI's patch in the
+    // binary this session spawned (before a spawn, the one it would spawn);
+    // without it, or once cli.js turned dictation down, voice is the on-device
+    // worker, which needs a host the speech pack supports.
     return {
       ...base,
       crossEngineDispatch: base.crossEngineDispatch && crossEngineDispatchAvailable('claude'),
-      voice: base.voice && harnessHasPatch('voice-server')
+      voice: base.voice && (this.canDictate() || voicePackPlatformKey() !== null)
     }
+  }
+
+  /**
+   * The binary this session spawned carries ClaudeUI's `dictate` patch
+   * (ADR-127), read once per spawn from the `version.json` beside it; null
+   * before the first spawn.
+   */
+  private spawnedDictate: boolean | null = null
+  /**
+   * cli.js turned dictation down for good (`services/voice-relay.ts` reports
+   * it through the endpoint's `unsupported()`): this session's voice is
+   * on-device until it respawns.
+   */
+  private dictateFallback = false
+
+  private canDictate(): boolean {
+    return !this.dictateFallback && (this.spawnedDictate ?? harnessHasPatch('dictate'))
   }
 
   private sessionId: string | null = null
@@ -530,12 +554,6 @@ export class ClaudeSession extends BaseSession {
   private resumeSessionAt: string | undefined
   private forkSession = false
   private statusLineTimer: ReturnType<typeof setTimeout> | null = null
-  /**
-   * The voice server's TCP port inside cli.js, once started. Captures themselves
-   * are not the session's: they belong to the client holding the microphone and
-   * live in `services/voice-relay.ts`, which asks for this port.
-   */
-  private voiceServerPort: number | null = null
 
   // In-memory token accumulators — updated from each assistant message's usage
   private accInputTokens = 0
@@ -903,9 +921,13 @@ export class ClaudeSession extends BaseSession {
       const execOpts = getSdkExecutableOpts()
       const cliPath = locateBunClaude()
       const cliExists = fs.existsSync(cliPath)
+      // What this spawn's binary can do (ADR-127): read once, here, so a later
+      // selection change does not move a running session's voice path.
+      this.spawnedDictate = readHarnessInfo(cliPath).patches.has('dictate')
+      this.dictateFallback = false
       logger.debug('ClaudeSession', `CLI path: ${cliPath} (exists: ${cliExists})`)
       if (!cliExists) {
-        // The resolver's reason when it found nothing (a System or bundled
+        // The resolver's reason when it found nothing (a System or ClaudeUI
         // copy that could not be used); otherwise the file vanished after it
         // was resolved.
         this.send(
@@ -1138,15 +1160,9 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
           stderr: (chunk) => {
             const text = chunk.toString().trim()
             if (text) {
-              // Route Voice:Patch logs to debug instead of error
               for (const line of text.split('\n')) {
                 const trimmed = line.trim()
-                if (!trimmed) continue
-                if (trimmed.includes('[Voice:Patch]')) {
-                  logger.debug('Voice', trimmed)
-                } else {
-                  logger.error('SDK', `stderr: ${trimmed}`)
-                }
+                if (trimmed) logger.error('SDK', `stderr: ${trimmed}`)
               }
               stderrChunks.push(text)
               // Bound retention: only the last handful is ever surfaced (error
@@ -1380,10 +1396,6 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
         this.rejectActiveQuery = null
         this.activeQueryPromise = null
         this.activeQuery = null
-        // The voice server lived inside the child that just exited. Keeping its
-        // port would hand the next capture a dead socket; cleared, the next
-        // `voiceStartServer` asks the respawned engine for a fresh one.
-        this.voiceServerPort = null
         this.abortController = null
         this.isProcessing = false
         this.turnStartedAtMs = null
@@ -3067,29 +3079,29 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
   }
 
   /**
-   * Start the voice server inside cli.js. Returns the TCP port for audio streaming.
+   * Where this session's voice goes (ADR-127): cli.js's own cloud dictation,
+   * through `dictate` requests on the live query, when the binary carries
+   * ClaudeUI's patch and cli.js has not turned it down; the host's on-device
+   * worker (ADR-101) otherwise. A dictation spawns cli.js when it is not
+   * running (no prompt, no tokens).
    */
-  async voiceStartServer(): Promise<{ port: number }> {
-    if (this.voiceServerPort) {
-      return { port: this.voiceServerPort }
+  override async voiceStartServer(): Promise<VoiceEndpoint> {
+    if (this.canDictate()) {
+      await this.ensureActiveQuery()
+      const query = this.activeQuery
+      // The spawn just read the binary: it may lack the patch after all.
+      if (query && this.canDictate()) {
+        return {
+          kind: 'dictate',
+          channel: { request: (request, timeoutMs) => query.dictate(request, timeoutMs) },
+          unsupported: () => {
+            // Only for the cli.js that said so: a respawn reads its binary afresh.
+            if (this.activeQuery === query) this.dictateFallback = true
+          }
+        }
+      }
     }
-    await this.ensureActiveQuery()
-    const result = await this.activeQuery!.voiceServerStart()
-    this.voiceServerPort = result.port
-    logger.info('ClaudeSession', `Voice server started on port ${result.port}`)
-    return result
-  }
-
-  /** Stop the voice server inside cli.js. */
-  async voiceStopServer(): Promise<void> {
-    if (!this.activeQuery || !this.voiceServerPort) return
-    try {
-      await this.activeQuery.voiceServerStop()
-    } catch (err) {
-      logger.warn('ClaudeSession', 'voiceServerStop failed', err)
-    }
-    this.voiceServerPort = null
-    logger.info('ClaudeSession', 'Voice server stopped')
+    return super.voiceStartServer()
   }
 
   /**
@@ -3565,10 +3577,6 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
 
     // Tear down any cross-engine dispatch targets owned by this session (ADR-033).
     crossEngineDispatcher.disposeFor(this.routingId)
-
-    // The voice server dies with the child. A live relay capture notices on its
-    // own (its socket to the server closes) and retires itself.
-    this.voiceServerPort = null
 
     // End the message channel before aborting so the SDK's streamInput
     // loop can unblock and the CLI subprocess exits cleanly

@@ -14,6 +14,34 @@ import type { HostWindowHandle } from '../host'
 import type { EmitSessionEvent } from '../shared/sync/events'
 import type { BlockedCallLedger } from '../automode/blocked-calls'
 import type { TurnOriginLedger } from './turn-origin-ledger'
+import type { DictateReply, DictateRequest } from '../sdk/types'
+
+/**
+ * Where a voice capture's audio goes (`services/voice-relay.ts` picks the
+ * client by `kind`):
+ *
+ * - `socket`: a transcription server on a local TCP port, newline JSON
+ *   (`voice-stream-client.ts`): the host's on-device worker (ADR-101).
+ *   `startFields` ride on `voice_start` beside the language (its per-spawn
+ *   `token`).
+ * - `dictate`: Claude Code's own cloud dictation through `dictate` control
+ *   requests on the session's live cli.js (`dictate-voice-client.ts`,
+ *   ADR-127). `unsupported()` tells the session this cli.js cannot dictate
+ *   (not signed in to a provider that can, or a binary without the patch), so
+ *   its next start answers the on-device endpoint instead.
+ */
+export type VoiceEndpoint =
+  | { kind: 'socket'; port: number; startFields?: Record<string, unknown> }
+  | {
+      kind: 'dictate'
+      channel: DictateChannel
+      unsupported(): void
+    }
+
+/** `dictate` ops bound to one live cli.js. Rejects when it exits. */
+export interface DictateChannel {
+  request(request: DictateRequest, timeoutMs: number): Promise<DictateReply>
+}
 
 /**
  * Where a non-user item comes from: another session's message, an agent's note, or the
@@ -242,16 +270,13 @@ export interface ISession {
   backgroundTask?(toolUseId: string): Promise<{ success: boolean; error?: string }>
 
   /**
-   * Voice input (gated by capabilities.voice): the transcription server only.
+   * Voice input (gated by capabilities.voice): where the audio goes, only.
    * Captures are owned by the client holding the microphone and relayed by
-   * `services/voice-relay.ts`, which starts the server through this.
-   *
-   * `startFields` ride on `voice_start` beside the language: the on-device server
-   * (opencode, pi — ADR-101) needs its per-spawn `token` there; cli.js's
-   * own server (Claude) takes none.
+   * `services/voice-relay.ts`, which asks this for the endpoint. Every engine
+   * answers the on-device worker (ADR-101); Claude answers `dictate` when the
+   * binary it spawned carries the patch (ADR-127).
    */
-  voiceStartServer?(): Promise<{ port: number; startFields?: Record<string, unknown> }>
-  voiceStopServer?(): Promise<void>
+  voiceStartServer?(): Promise<VoiceEndpoint>
 
   /** Current ExitPlanMode plan content (gated by capabilities.plan). */
   getPlanContent?(): string | null

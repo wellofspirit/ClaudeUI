@@ -6,8 +6,8 @@
  * on a slow link may want the final text only, while the desktop wants words as
  * they are said. So it never joins the synced UISettings. The voice controller
  * reads it at every start and sends it as `{ preview }` with the start; only the
- * on-device recognizer (opencode and pi sessions) has a preview to turn
- * off — cli.js ignores the field.
+ * on-device recognizer has a preview to turn off — Claude Code's cloud
+ * dictation (ADR-127) never takes the field.
  *
  * Default ON. Storage can be missing or throw (a private window, blocked site
  * data), so every access is guarded and a failure reads as the default — which is

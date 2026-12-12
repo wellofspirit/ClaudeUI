@@ -3,11 +3,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('../logger', () => ({
-  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }
-}))
-
-import { logger } from '../logger'
 import { claudeStderrTail } from '../claude-stderr-tail'
 
 beforeEach(() => vi.clearAllMocks())
@@ -27,12 +22,11 @@ describe('claudeStderrTail', () => {
     expect(log).toHaveBeenCalledTimes(20)
   })
 
-  it('files Voice lines to the Voice debug log and keeps them out of log and tail', () => {
+  it('skips blank lines', () => {
     const log = vi.fn()
     const tail = claudeStderrTail(log)
-    tail.note(Buffer.from('real\n[Voice:Patch] chatter\n\n  \n'))
+    tail.note(Buffer.from('real\n\n  \n'))
 
-    expect(logger.debug).toHaveBeenCalledWith('Voice', '[Voice:Patch] chatter')
     expect(log).toHaveBeenCalledOnce()
     expect(log).toHaveBeenCalledWith('real')
     expect(tail.failure(new Error('exit')).message).toBe('exit\nClaude Code stderr:\nreal')

@@ -1,13 +1,15 @@
 /**
  * @vitest-environment node
  *
- * `ClaudeSession.capabilities.voice` follows the spawned binary.
+ * `ClaudeSession.capabilities.voice` follows the spawned binary and the host.
  *
- * The voice server is our cli.js patch; Anthropic's own binary answers the
- * voice control request with "Unsupported control request subtype". So the
- * HONEST per-session value (ADR-030) is the static Claude flag AND the harness
- * carrying `voice-server`, the same shape as `crossEngineDispatch`. Every mic
- * gate (InputBox, `voice:start-*` IPC, remote `voice:start`) reads this value.
+ * Cloud dictation needs ClaudeUI's `dictate` patch (ADR-127); Anthropic's own
+ * binary answers the `dictate` control request with "Unsupported control
+ * request subtype", and then voice is the on-device worker (ADR-101), which
+ * needs a host the speech pack supports. So the HONEST per-session value
+ * (ADR-030) is the static Claude flag AND (the patch OR a speech runtime here).
+ * Every mic gate (InputBox, `voice:start-*` IPC, remote `voice:start`) reads
+ * this value.
  *
  * Mock scaffold mirrors `claude-session-snapshot-fallback.test.ts`.
  */
@@ -65,30 +67,41 @@ vi.mock('../usage-provider', () => ({ resolveUsageProvider: vi.fn() }))
 
 // Import AFTER mocks.
 import { ClaudeSession } from '../claude-session'
+import { onHostPlatform } from '../../../test/helpers/host-platform'
 import { resolveClaudeCapabilities } from '../../../shared/model-capabilities'
 
 beforeEach(() => {
   harnessHasPatch.mockReset()
 })
 
+// win32-arm64 has no speech runtime (ADR-101 §8); darwin-arm64 has one.
+const NO_RUNTIME = ['win32', 'arm64'] as const
+
 describe('ClaudeSession.capabilities.voice', () => {
-  it('is on when the spawned binary carries the voice-server patch', () => {
+  it('is on when the binary it would spawn carries the dictate patch, even with no speech runtime', () => {
     harnessHasPatch.mockReturnValue(true)
     const session = new ClaudeSession('rid-voice-patched', null, '/tmp/proj')
-    expect(session.capabilities.voice).toBe(true)
-    expect(harnessHasPatch).toHaveBeenCalledWith('voice-server')
+    expect(onHostPlatform(...NO_RUNTIME, () => session.capabilities.voice)).toBe(true)
+    expect(harnessHasPatch).toHaveBeenCalledWith('dictate')
   })
 
-  it('is off on a binary without the patch, and nothing else changes', () => {
+  it('is on without the patch where on-device voice runs', () => {
+    harnessHasPatch.mockReturnValue(false)
+    const session = new ClaudeSession('rid-voice-on-device', null, '/tmp/proj')
+    expect(onHostPlatform('darwin', 'arm64', () => session.capabilities.voice)).toBe(true)
+  })
+
+  it('is off with neither, and nothing else changes', () => {
     harnessHasPatch.mockReturnValue(false)
     const session = new ClaudeSession('rid-voice-official', null, '/tmp/proj')
-    expect(session.capabilities.voice).toBe(false)
-    expect(session.capabilities).toEqual({ ...resolveClaudeCapabilities('default'), voice: false })
+    const caps = onHostPlatform(...NO_RUNTIME, () => session.capabilities)
+    expect(caps.voice).toBe(false)
+    expect(caps).toEqual({ ...resolveClaudeCapabilities('default'), voice: false })
   })
 
   it('reaches every client through the status the session publishes', () => {
     harnessHasPatch.mockReturnValue(false)
     const session = new ClaudeSession('rid-voice-status', null, '/tmp/proj')
-    expect(session.status.capabilities.voice).toBe(false)
+    expect(onHostPlatform(...NO_RUNTIME, () => session.status.capabilities.voice)).toBe(false)
   })
 })

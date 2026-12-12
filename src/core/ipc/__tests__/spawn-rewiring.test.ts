@@ -31,7 +31,6 @@ const { sessionManagerSpies } = vi.hoisted(() => {
     setEffort: vi.fn(),
     setThinkingMode: vi.fn(),
     voiceStartServer: vi.fn(async () => {}),
-    voiceStopServer: vi.fn(async () => {}),
     mcpServerStatus: vi.fn(async () => []),
     mcpToggleServer: vi.fn(async () => {}),
     mcpReconnectServer: vi.fn(async () => {}),
