@@ -1,12 +1,12 @@
 # Voice input
 
-Governs: `src/renderer/src/lib/voice/`, `src/core/voice/`, `src/core/services/voice-relay.ts`, `src/core/services/voice-stream-client.ts`, `src/core/ipc/voice-pack-commands.ts`, `src/shared/voice-pack.ts`, `src/main/voice-worker-launcher.ts`, `scripts/extract-cli.mjs`
+Governs: `src/renderer/src/lib/voice/`, `src/core/voice/`, `src/core/services/voice-relay.ts`, `src/core/services/voice-stream-client.ts`, `src/core/ipc/voice-pack-commands.ts`, `src/shared/voice-pack.ts`, `src/main/voice-worker-launcher.ts`, `src/core/services/dictate-voice-client.ts`
 
 Push-to-talk voice input: where audio is captured (the renderer, for the desktop window and the web client alike),
 how the microphone is chosen, and the on-device speech-to-text that serves engines with no voice path of their own.
 The as-built contracts of the local server are in `docs/architecture/local-voice.md`. The remote voice lane is part of
-the volatile stream lane, ADR-055 (sync-core.md). Claude's own voice path is gated on a patch, ADR-079
-(claude-engine.md). Why the server artifacts carry no native addon is ADR-058 (core-and-hosts.md).
+the volatile stream lane, ADR-055 (sync-core.md). Claude's own voice path, cloud dictation, needs ClaudeUI's
+install-time patch, ADR-127 (harness-installs.md) and ADR-079 (claude-engine.md). Why the server artifacts carry no native addon is ADR-058 (core-and-hosts.md).
 
 ## Voice capture runs in the renderer; the microphone is chosen per device (ADR-098)
 
@@ -51,12 +51,11 @@ when sound returns (a closed lid leaves the built-in mic as default and deliveri
 Claude Code sessions. It is NOT run as a shared transcriber for other engines' sessions: serving another product from
 it is likely outside Claude Code's terms. Speech-to-text for other engines must come from a sanctioned source: the
 user's own API key, an on-device recognizer, or an engine's own voice feature inside its own sessions. The on-device
-recognizer is ADR-101; Claude sessions are unchanged.
+recognizer is ADR-101; Claude sessions use it only when they cannot dictate (ADR-127 §5).
 
-**§7.** No loose native addons are extracted or shipped. `scripts/extract-cli.mjs` writes no
-`vendor/claude-cli/vendor/<addon>/**/*.node` and `electron-builder.yml` packages none (the server zips copy
-`vendor/claude-cli` whole, so they follow). cli.js loads its addons (`audio-capture`, `computer-use-*`) from inside
-the Bun binary, which the rebundle preserves. macOS microphone permission is requested by Chromium for the app.
+**§7.** No loose native addons are shipped. `electron-builder.yml` packages none, and since ADR-127 (2026-12-12) no
+artifact carries Claude Code at all: cli.js loads its addons (`audio-capture`, `computer-use-*`) from inside
+Anthropic's binary in the managed store. macOS microphone permission is requested by Chromium for the app.
 
 **§8.** Voice is tested with fakes only. No test, in CI or locally, drives the real voice API, and it is not probed to
 verify a change. Behaviour that needs a real press or real devices is checked by hand. The opt-in verifier handle
@@ -68,13 +67,15 @@ Voice for engines with no speech-to-text of their own is ClaudeUI's own, from on
 allows: an on-device recognizer. Nothing audio leaves the host once the speech pack is installed.
 
 **§1.** opencode and pi sessions transcribe on-device with Parakeet TDT 0.6B v2 int8 on sherpa-onnx, CPU only.
-Claude sessions keep cli.js's voice server unchanged. The model was chosen by measurement on recorded coding
+Claude sessions use cli.js's own cloud dictation when their binary carries ClaudeUI's patch and this on-device path
+otherwise (edited 2026-12-12 for ADR-127 §5; until then they used ClaudeUI's `voice-server` cli.js patch). The model was chosen by measurement on recorded coding
 prompts: within a point of the best GPU model, needs no GPU, 660 MB, and no dropped sentences (a model that silently
 loses a sentence is disqualified whatever its word error rate). Parakeet v3 is worse for this use and its int8 export
 is broken; the bake-off and runtime-spike figures are in `docs/architecture/local-voice.md`. Not in this decision:
 keyword biasing from session context, Claude sessions on the local model, GPU decoding.
 
-**§2.** A local voice server speaks the cli.js voice-server protocol: newline JSON over TCP on 127.0.0.1, with
+**§2.** A local voice server speaks the socket protocol of the retired cli.js `voice-server` patch: newline JSON over
+TCP on 127.0.0.1, with
 `voice_start` / `audio` / `voice_stop` in and `ready` / `transcript{text,isFinal}` / `error` / `closed` out. That is
 what lets `VoiceStreamClient`, `voice-relay`, both capture owners, the pre-`ready` drain, the timeouts and the
 outcome messages serve these engines unchanged; a non-Claude session's `voiceStartServer()` returns this server's
@@ -117,8 +118,9 @@ minutes (`MAX_CAPTURE_SECONDS`). Preview is on by default; a per-client setting 
 §3), sent as `preview: false` in `voice_start`. Accepted cost: release latency grows with utterance length (about
 0.5 s at 15 s, 2 s at 60 s), the trade for full-context accuracy.
 
-**§8.** `capabilities.voice` is true for opencode and pi on a supported platform, installed or not (the install is
-one press away and the refusal says so); false elsewhere.
+**§8.** `capabilities.voice` is true for opencode, pi and Antigravity on a supported platform, installed or not (the
+install is one press away and the refusal says so); false elsewhere. A Claude session has voice when its binary can
+dictate or the platform is supported (ADR-127 §5).
 
 Tests use fakes (ADR-098 §8 in spirit): the server's protocol and preview logic run against a fake recognizer and the
 installer against a fake fetch. A real-model check is gated behind an env flag and uses a synthetic text-to-speech

@@ -1,17 +1,17 @@
 /**
- * What the Claude Code binary we spawn is: its version and which of our cli.js
- * patches it carries.
+ * What the Claude Code binary we spawn is: its version and which of ClaudeUI's
+ * patches it carries (ADR-079, ADR-127).
  *
  * Chat works on any Claude Code binary. A surface that exists only because of a
- * patch (voice today) must go dark when the binary lacks that patch, rather than
- * offer a control that fails (ADR-030). This module is the one place that
- * answers "does the harness have patch X".
+ * patch (cloud voice through `dictate`) must fall back or go dark when the
+ * binary lacks it, rather than offer a control that fails. This module is the
+ * one place that answers "does the harness have patch X".
  *
- * Source: `version.json` beside the binary. `scripts/extract-cli.mjs` writes
- * `version`; `patch/apply-all.mjs` merges `patches`, the patches whose markers
- * it found in the patched cli.js bytes (docs/protocol-cc/01-transport.md
- * §1.12). Anthropic's own binary ships no version.json, so it reads as
- * version `'unknown'` with no patches, which is what it is to us.
+ * Source: `version.json` beside the binary, written by the installer
+ * (`harness/install/sources.ts`, `claude-patch.ts`): `version`, `patches`
+ * (`['dictate']` when cloud voice works) and `patchSkipped` (why it does not).
+ * A System install ships no version.json, so it reads as version `'unknown'`
+ * with no patches, which is what it is to us.
  *
  * Electron-free, like everything in core.
  */
@@ -23,8 +23,10 @@ import { locateBunClaude } from './locate'
 export interface HarnessInfo {
   /** Upstream Claude Code version, or `'unknown'`. */
   readonly version: string
-  /** Names of the patches the binary carries (`patch/lib/patch-registry.mjs`). */
+  /** Names of the patches the binary carries (`dictate`). */
   readonly patches: ReadonlySet<string>
+  /** User-readable: why the installer skipped the patch on this copy. */
+  readonly patchSkipped?: string
 }
 
 const UNKNOWN: HarnessInfo = Object.freeze({
@@ -43,12 +45,17 @@ function parse(text: string): HarnessInfo {
     return UNKNOWN
   }
   if (meta === null || typeof meta !== 'object') return UNKNOWN
-  const { version, patches } = meta as { version?: unknown; patches?: unknown }
+  const { version, patches, patchSkipped } = meta as {
+    version?: unknown
+    patches?: unknown
+    patchSkipped?: unknown
+  }
   return {
     version: typeof version === 'string' && version !== '' ? version : 'unknown',
     patches: new Set(
       Array.isArray(patches) ? patches.filter((p): p is string => typeof p === 'string') : []
-    )
+    ),
+    ...(typeof patchSkipped === 'string' && patchSkipped !== '' ? { patchSkipped } : {})
   }
 }
 
@@ -100,6 +107,15 @@ function spawnedInfo(): HarnessInfo {
 /** Does the binary the app spawns (`locateBunClaude()`) carry patch `name`? */
 export function harnessHasPatch(name: string): boolean {
   return spawnedInfo().patches.has(name)
+}
+
+/** The spawned binary's patch state, for the Installed page (`harness:state`). */
+export function harnessPatchState(): { patches: string[]; patchSkipped?: string } {
+  const info = spawnedInfo()
+  return {
+    patches: [...info.patches],
+    ...(info.patchSkipped ? { patchSkipped: info.patchSkipped } : {})
+  }
 }
 
 /**

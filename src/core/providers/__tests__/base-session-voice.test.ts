@@ -1,9 +1,10 @@
 /**
  * @vitest-environment node
  *
- * `BaseSession.voiceStartServer` (ADR-101): every engine that does not bring its
- * own transcription server — opencode, pi — starts voice input on the
- * host's on-device worker. The session adds nothing of its own; what must hold is
+ * `BaseSession.voiceStartServer` (ADR-101): every engine without a
+ * transcription path of its own — opencode, pi, Antigravity, and Claude when
+ * it cannot dictate (ADR-127) — starts voice input on the host's on-device
+ * worker. The session adds nothing of its own; what must hold is
  * that it is the worker's endpoint, token included, that reaches the relay, and
  * that a missing speech pack surfaces as the error the relay turns into the
  * download offer.
@@ -68,6 +69,7 @@ describe('BaseSession.voiceStartServer', () => {
     const session = new ProbeSession('rid', null, '/cwd')
 
     await expect(session.voiceStartServer()).resolves.toEqual({
+      kind: 'socket',
       port: 4242,
       startFields: { token: 'secret' }
     })

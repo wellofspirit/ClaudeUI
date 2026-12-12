@@ -24,18 +24,18 @@ export const HARNESS_LABEL: Record<HarnessId, string> = {
   antigravity: 'Antigravity'
 }
 
-/** The row's left segment: Claude Code ships bundled, the rest come from ClaudeUI's store. */
-export function leftSource(id: HarnessId): Exclude<HarnessSourceChoice, 'system'> {
-  return id === 'claude' ? 'bundled' : 'managed'
+/** The row's left segment: every harness comes from ClaudeUI's store (ADR-082, ADR-127). */
+export function leftSource(_id: HarnessId): Exclude<HarnessSourceChoice, 'system'> {
+  return 'managed'
 }
 
-export function leftLabel(id: HarnessId): string {
-  return id === 'claude' ? 'Bundled' : 'ClaudeUI'
+export function leftLabel(_id: HarnessId): string {
+  return 'ClaudeUI'
 }
 
-/** opencode and pi choose a version; Claude Code's bundled copy is locked. */
+/** Claude Code, opencode and pi choose a version; Antigravity's copy is locked to the tested one. */
 export function hasVersionChoice(id: HarnessId): boolean {
-  return id === 'opencode' || id === 'pi'
+  return id === 'claude' || id === 'opencode' || id === 'pi'
 }
 
 /** `harness:install-progress` / `installs` key: one install per harness and exact version. */
@@ -81,7 +81,7 @@ export function missingManagedVersion(
   entry: HarnessStateEntry,
   versions?: HarnessVersionsResult
 ): { request: string; version: string | null } | null {
-  if (entry.selection.source !== 'managed' || entry.id === 'claude') return null
+  if (entry.selection.source !== 'managed') return null
   const choice = managedChoice(entry)
   if (choice === 'latest') {
     if (entry.managed.length > 0) return null
@@ -123,8 +123,9 @@ export function exactVersions(
 
 /**
  * The selected ClaudeUI version is missing: the row's one actionable state
- * ("1.18.33 is not installed · Install"). opencode and pi are not
- * bundled (ADR-082 §8), so nothing runs in its place; an environment override
+ * ("1.18.33 is not installed · Install"). No harness is bundled (ADR-082
+ * §8, ADR-127), so nothing runs in its place but Claude Code's Tested-pin
+ * bridge (the line names it); an environment override
  * runs instead and says so, and offers no install. Neither does a harness
  * ClaudeUI cannot install on this host (`installable`: Antigravity on
  * Windows): its install could only fail.
@@ -140,7 +141,7 @@ export function installNeeded(
 /** The row's one description line (mockup design 1: `uiNote` or `sysNote`, for the active side only). */
 export interface HarnessRowLine {
   /** Which case the line describes; the page's tests and verifiers read it as `data-state`. */
-  state: 'running' | 'not-installed' | 'fallback' | 'unavailable'
+  state: 'running' | 'not-installed' | 'unavailable'
   text: string
   tone: 'normal' | 'warning' | 'danger'
   /** The running binary's full path (and the resolver's reason), for a tooltip. */
@@ -179,12 +180,14 @@ export function rowLine(
   if (r.source === 'env' && r.path !== null)
     return { state: 'running', text: withVersion('Environment override'), tone: 'normal', title }
   // Checked before `unavailable`: with nothing bundled, a missing ClaudeUI
-  // version is the usual reason nothing runs, and it has an action.
+  // version is the usual reason nothing runs, and it has an action. Claude
+  // Code's Tested-pin bridge (ADR-127) runs an older copy meanwhile: say which.
   const need = installNeeded(entry, versions)
   if (need) {
+    const bridge = r.path !== null && r.version ? ` · running ${r.version}` : ''
     return {
       state: 'not-installed',
-      text: `${need.version ?? 'Latest'} is not installed`,
+      text: `${need.version ?? 'Latest'} is not installed${bridge}`,
       tone: 'warning',
       title
     }
@@ -192,16 +195,6 @@ export function rowLine(
   if (r.path === null) return unavailable()
 
   if (entry.selection.source === 'system') {
-    // Only Claude Code falls back (to its bundled copy); the others resolve to
-    // nothing, which `unavailable` above already said.
-    if (r.source !== 'system') {
-      return {
-        state: 'fallback',
-        text: `${r.reason ?? `No usable System ${HARNESS_LABEL[id]}`}; running the bundled copy`,
-        tone: 'warning',
-        title
-      }
-    }
     const tested = entry.manifest.tested
     const where = r.displayPath ?? r.path
     const how =
@@ -210,16 +203,23 @@ export function rowLine(
         : r.version === tested
           ? `${r.version}, the version ClaudeUI tested`
           : `${r.version}, ${compareVersions(r.version, tested) > 0 ? 'newer' : 'older'} than the ${tested} ClaudeUI tested`
-    const note = id === 'claude' ? ' · runs unmodified: voice and live streaming off' : ''
+    const note = id === 'claude' ? ' · runs unmodified: on-device voice' : ''
     return { state: 'running', text: `${where} · ${how}${note}`, tone: 'normal', title }
   }
 
   if (id === 'claude') {
+    // ADR-127: which voice runs; a skipped patch says so, and why in the title.
+    const skipped = entry.patchSkipped
+    const voice = entry.patches?.includes('dictate')
+      ? 'cloud voice'
+      : skipped
+        ? 'on-device voice (voice patch skipped)'
+        : 'on-device voice'
     return {
       state: 'running',
-      text: `${withVersion('Bundled with ClaudeUI')} · patched: voice and live streaming`,
-      tone: 'normal',
-      title
+      text: `${withVersion("ClaudeUI's copy")} · ${voice}`,
+      tone: skipped ? 'warning' : 'normal',
+      title: skipped ? [title, skipped].filter(Boolean).join('\n') : title
     }
   }
   return { state: 'running', text: withVersion("ClaudeUI's copy"), tone: 'normal', title }
@@ -266,6 +266,7 @@ const PHASE_LABEL: Record<HarnessInstallProgress['phase'], string> = {
   downloading: 'Downloading',
   verifying: 'Verifying',
   extracting: 'Extracting',
+  patching: 'Patching',
   checking: 'Checking',
   done: 'Installed',
   failed: 'Failed'
@@ -441,14 +442,13 @@ export function harnessCanRun(readiness: HarnessReadiness): boolean {
 /**
  * Whether an engine's harness runs, as Settings asks it (ADR-082 §8): a
  * harness page opens, and a harness's parts on shared pages show, only while
- * it does. Claude Code is always installed; `unknown` counts as running.
+ * it does. `unknown` counts as running.
  */
 export type EngineRuns = (engine: string) => boolean
 
 /** {@link EngineRuns} for one snapshot. */
 export function engineRunsIn(snapshot: HarnessStateSnapshot | null | undefined): EngineRuns {
   return (engine) =>
-    engine === 'claude' ||
     !(HARNESS_IDS as readonly string[]).includes(engine) ||
     harnessCanRun(harnessReadiness(snapshot, engine as HarnessId))
 }

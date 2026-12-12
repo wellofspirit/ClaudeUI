@@ -59,9 +59,9 @@ function entry(id: HarnessId, available: boolean): HarnessStateEntry {
   return {
     id,
     manifest: { tested: '1.0.0', floor: '1.0.0', ceiling: '9.0.0' },
-    selection: id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' },
+    selection: { source: 'managed', version: 'tested' },
     resolved: {
-      source: id === 'claude' ? 'bundled' : 'managed',
+      source: 'managed',
       version: available ? '1.0.0' : null,
       path: available ? `/store/${id}` : null,
       available

@@ -87,6 +87,12 @@ export const HUGGING_FACE: HostPolicy = {
  */
 export const GITHUB_API: HostPolicy = { hosts: ['api.github.com'], redirectHosts: [] }
 
+/**
+ * Claude Code releases (ADR-127): `downloads.claude.ai/claude-code-releases/<version>/manifest.json`
+ * and `<version>/<platform>/claude[.exe]`, served directly (no redirect; checked 2026-12-12).
+ */
+export const CLAUDE_DOWNLOADS: HostPolicy = { hosts: ['downloads.claude.ai'], redirectHosts: [] }
+
 /** The headers every `GITHUB_API` request sends (the API refuses a request without a User-Agent). */
 export const GITHUB_API_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   Accept: 'application/vnd.github+json',

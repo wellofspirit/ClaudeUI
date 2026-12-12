@@ -44,4 +44,4 @@ store actions this diagram used to name were deleted in SyncCore phase 4c.
 
 ## cli.js integration
 
-Everything about the wire — message shapes, control subtypes, MCP hosting, cancellation, the build pipeline, patches — is in **[`docs/protocol-cc/`](../protocol-cc/README.md)**. Consult it before theorizing, and before touching `src/core/sdk/`, `scripts/extract-cli.mjs`, or `patch/`. cli.js itself is ~13 MB minified: use the `/bundle-analyzer` skill to navigate it (find by string literals, never by minified names).
+Everything about the wire — message shapes, control subtypes, MCP hosting, cancellation, how Claude Code is installed and patched — is in **[`docs/protocol-cc/`](../protocol-cc/README.md)**. Consult it before theorizing, and before touching `src/core/sdk/` or the Claude Code installer (`src/core/harness/install/claude-*.ts`). Since 2.1.339 Claude Code is compiled ahead of time and has no cli.js text: research it by string search on the binary, the wire log and live probes. The `/bundle-analyzer` skill still navigates a JS build (2.1.334 or older; find by string literals, never by minified names).

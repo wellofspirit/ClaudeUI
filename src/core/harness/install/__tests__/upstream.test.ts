@@ -8,6 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { HarnessId, HarnessManifest } from '../../../../shared/harness-types'
 import { logger } from '../../../services/logger'
+import { harnessInstallable } from '../../installable'
 import { harnessManifest } from '../../manifests'
 import { UPSTREAM_FAILURE_TTL_MS, UPSTREAM_TTL_MS, createUpstream } from '../upstream'
 import { fakeFetch, type Route } from './fixtures'
@@ -26,8 +27,16 @@ const PI: HarnessManifest = {
   ceiling: '1.0.0',
   platforms: { 'linux-x64': { asset: 'pi-linux-x64.tar.gz' } }
 }
+const CLAUDE: HarnessManifest = {
+  id: 'claude',
+  tested: '2.1.346',
+  floor: '2.1.334',
+  ceiling: '3.0.0',
+  platforms: { 'linux-x64': { binarySha256: 'a'.repeat(64), size: 1 } }
+}
 // npm's escaped form of a scoped package name.
 const REGISTRY = 'https://registry.npmjs.org/@opencode%2fcli-linux-x64'
+const CLAUDE_REGISTRY = 'https://registry.npmjs.org/@anthropic-ai%2fclaude-code'
 const RELEASES = 'https://api.github.com/repos/earendil-works/pi/releases?per_page=100'
 
 function upstream(routes: Record<string, Route>, now = { t: 0 }) {
@@ -35,10 +44,18 @@ function upstream(routes: Record<string, Route>, now = { t: 0 }) {
   const u = createUpstream({
     fetch: async () => f.fetch,
     manifest: (id: HarnessId) =>
-      id === 'opencode' ? OPENCODE : id === 'pi' ? PI : harnessManifest(id),
+      id === 'opencode'
+        ? OPENCODE
+        : id === 'pi'
+          ? PI
+          : id === 'claude'
+            ? CLAUDE
+            : harnessManifest(id),
     now: () => now.t,
     platform: 'linux',
-    arch: 'x64'
+    arch: 'x64',
+    // The fixture manifests list linux-x64; the real Claude Code one may not yet.
+    installable: (id: HarnessId) => id === 'claude' || harnessInstallable(id, 'linux', 'x64')
   })
   return { u, f, now }
 }
@@ -219,11 +236,47 @@ describe('Antigravity', () => {
   })
 })
 
-describe('Claude Code', () => {
-  it('answers Claude Code with nothing, without a request', async () => {
-    const { u, f } = upstream({})
+describe('Claude Code (ADR-127)', () => {
+  const claudeDoc = (latest: unknown) => ({
+    body: JSON.stringify({
+      'dist-tags': { latest, next: '2.1.350', stable: '2.1.332' },
+      versions: {
+        '2.1.332': {},
+        '2.1.334': {},
+        '2.1.339': {},
+        '2.1.340': { deprecated: 'pulled' },
+        '2.1.346': {},
+        // On `next` only: not offered until it is `latest`.
+        '2.1.350': {},
+        '2.1.351-dev.1': {}
+      }
+    })
+  })
+
+  it("lists npm's versions in range up to its latest dist-tag, newest first", async () => {
+    const { u, f } = upstream({ [CLAUDE_REGISTRY]: claudeDoc('2.1.346') })
+    expect(await u.latestVersion('claude')).toBe('2.1.346')
+    expect(await u.availableVersions('claude')).toEqual(['2.1.346', '2.1.339', '2.1.334'])
+    expect(f.calls).toEqual([CLAUDE_REGISTRY])
+  })
+
+  it('answers null, with a warning, when npm names no latest', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+    const { u } = upstream({ [CLAUDE_REGISTRY]: claudeDoc(undefined) })
     expect(await u.latestVersion('claude')).toBeNull()
-    expect(await u.availableVersions('claude')).toEqual([])
+    expect(warn.mock.calls[0]?.[1]).toMatch(/has no latest version/)
+    warn.mockRestore()
+  })
+
+  it('asks nothing where ClaudeUI cannot install it', async () => {
+    const f = fakeFetch({})
+    const u = createUpstream({
+      fetch: async () => f.fetch,
+      manifest: () => CLAUDE,
+      platform: 'freebsd',
+      arch: 'x64'
+    })
+    expect(await u.latestVersion('claude')).toBeNull()
     expect(f.calls).toEqual([])
   })
 })

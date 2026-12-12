@@ -691,8 +691,8 @@ export interface QueryOptions {
   resume?: string
   stderr?: (chunk: Buffer) => void
   /**
-   * Executable overrides. Default spawn target is the rebundled Bun binary
-   * (`bun-claude[.exe]`) resolved by `locateBunClaude()`. Callers can swap
+   * Executable overrides. Default spawn target is the resolved Claude Code
+   * binary (`locateBunClaude()`, ADR-082 §2). Callers can swap
    * in a different executable for tests or alternative runtimes.
    */
   pathToClaudeCodeExecutable?: string
@@ -701,7 +701,7 @@ export interface QueryOptions {
   /**
    * When true, `pathToClaudeCodeExecutable` is NOT injected as an argv entry
    * before `buildArgs(options)` — the executable is already self-contained
-   * (e.g. our rebundled Bun binary with cli.js embedded). When false/unset,
+   * (Anthropic's native binary). When false/unset,
    * legacy Node-spawn behavior: `[executable, cliPath, ...buildArgs()]`.
    */
   standaloneExecutable?: boolean
@@ -816,6 +816,29 @@ export interface QueryInput {
   options?: QueryOptions
 }
 
+/** A `dictate` op. `pcm`: base64 16 kHz mono s16le, at most 64,000 bytes decoded. */
+export type DictateRequest =
+  | { op: 'start'; language?: string; max_seconds?: number }
+  | { op: 'audio'; pcm: string }
+  | { op: 'stop' }
+  | { op: 'cancel' }
+
+/**
+ * cli.js's answer to every `dictate` op. `text` is the finalized transcript so
+ * far, `interim` the words still forming; `done` once the capture ended (a
+ * stop, a cancel, the `max_seconds` limit). `unavailable` carries `reason`:
+ * `provider`, `nonessential_traffic`, `not_available_here`, `policy`,
+ * `launcher_started`, `not_signed_in`, `started_by_session`, `not_started`,
+ * `connection_failed`.
+ */
+export interface DictateReply {
+  status: 'ok' | 'unavailable' | (string & {})
+  reason?: string
+  text: string
+  interim?: string
+  done?: boolean
+}
+
 /**
  * Async iterator over server messages, with control methods attached.
  * Matches the shape `for await (const msg of q) { ... }` + `q.interrupt()`.
@@ -860,8 +883,13 @@ export interface QueryHandle extends AsyncIterable<SDKMessage> {
    * or finished).
    */
   backgroundTask(toolUseId: string): Promise<{ backgrounded: boolean }>
-  voiceServerStart(): Promise<{ port: number }>
-  voiceServerStop(): Promise<{ stopped: boolean }>
+  /**
+   * One `dictate` control request (cli.js's own cloud dictation; ClaudeUI's
+   * patch opens its gate, ADR-127; docs/protocol-cc/07-control-outbound.md).
+   * Rejects with a `ControlRequestError` whose `code` is `unsupported_request`
+   * on a binary without the patch.
+   */
+  dictate(request: DictateRequest, timeoutMs: number): Promise<DictateReply>
   getUsage(): Promise<Record<string, unknown>>
   getContextUsage(opts?: { detail?: 'summary' | 'full' }): Promise<Record<string, unknown>>
   /**

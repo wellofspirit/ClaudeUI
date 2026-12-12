@@ -200,12 +200,16 @@ export type CommitOutcome = 'installed' | 'satisfied'
 /**
  * Publish `staging` as `<store>/<id>/<version>/`. `satisfied` when a valid
  * install of the version appeared meanwhile (another process installed it);
- * the staging area is then discarded.
+ * the staging area is then discarded. With `replace` (a reinstall), a valid
+ * install is moved aside instead, and deleted only once the new copy is in
+ * place: if that last rename fails, the old copy is put back. One in use (a
+ * running session on Windows) fails the commit with that reason.
  */
 export async function commitStaging(
   staging: Staging,
   verified: HarnessInstallRecord['verified'],
-  now: Date = new Date()
+  now: Date = new Date(),
+  opts: { replace?: boolean } = {}
 ): Promise<CommitOutcome> {
   const { id, version } = staging
   await removeTree(staging.downloadsDir)
@@ -228,19 +232,33 @@ export async function commitStaging(
 
   const target = installDir(id, version)
   await fsp.mkdir(path.dirname(target), { recursive: true })
+  /** A reinstall's previous copy, moved aside until the new one is in place. */
+  let previous: string | null = null
   if (fs.existsSync(target)) {
-    if (isValidInstall(id, version)) {
+    const valid = isValidInstall(id, version)
+    if (valid && !opts.replace) {
       await discardStaging(staging)
       return 'satisfied'
     }
-    logger.info('harness', `moving aside an invalid ${id} ${version} in the store`)
+    logger.info(
+      'harness',
+      valid
+        ? `reinstall: moving aside ${id} ${version} in the store`
+        : `moving aside an invalid ${id} ${version} in the store`
+    )
     try {
-      await moveToTrash(target, `${id}-${version}`)
+      if (valid) previous = await moveAsideIn(harnessStoreRoot(), busy, target, `${id}-${version}`)
+      else await moveToTrash(target, `${id}-${version}`)
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message
+      if (valid) {
+        throw new Error(
+          `${id} ${version} is in use, so it cannot be reinstalled now: close the sessions running it and try again (${code})`,
+          { cause: err }
+        )
+      }
       throw new Error(
-        `${id} ${version} in ClaudeUI's store is incomplete and in use, so it cannot be replaced (${
-          (err as NodeJS.ErrnoException).code ?? (err as Error).message
-        })`,
+        `${id} ${version} in ClaudeUI's store is incomplete and in use, so it cannot be replaced (${code})`,
         { cause: err }
       )
     }
@@ -248,6 +266,19 @@ export async function commitStaging(
   try {
     await renameWithRetry(staging.payloadDir, target)
   } catch (err) {
+    if (previous) {
+      // The reinstall failed at its last step: keep the copy that worked.
+      try {
+        await renameWithRetry(previous, target)
+        busy.delete(previous)
+      } catch {
+        logger.warn(
+          'harness',
+          `reinstall: ${id} ${version} could not be put back; it stays in the trash`
+        )
+      }
+      throw err
+    }
     // Another process may have published the same version first.
     if (isValidInstall(id, version)) {
       await discardStaging(staging)
@@ -256,6 +287,7 @@ export async function commitStaging(
     throw err
   }
   busy.delete(staging.payloadDir)
+  if (previous) await deleteTrashed(busy, previous)
   return 'installed'
 }
 

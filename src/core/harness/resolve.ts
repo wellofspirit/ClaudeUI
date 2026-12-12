@@ -9,25 +9,22 @@
  *      override. Resolved against the cwd, it must name a regular file; any
  *      other value warns once and falls through.
  *   2. The selection in `~/.claude/ui/harnesses.json` (`selection-store.ts`):
- *      - `managed` (opencode, pi, Antigravity): the selected version (`tested`
- *        = the manifest's, `latest` = the newest installed, or an exact one)
- *        from the store (`store.ts`).
+ *      - `managed`: the selected version (`tested` = the manifest's, `latest`
+ *        = the newest installed, or an exact one) from the store (`store.ts`).
+ *        Claude Code's Tested pin bridges (ADR-127): while the pinned version
+ *        is not installed yet (an app update moved the pin and the boot
+ *        auto-install is downloading it), the newest installed version in
+ *        range runs, with the reason.
  *      - `system`: the best install in the detection cache
  *        (`./system-source.ts`), used only while its files are unchanged and
  *        its cached launch matches them; a stale or missing cache asks the
  *        background scheduler (`./detect/scheduler.ts`) for a re-detection.
  *        Detection itself never runs here.
- *      - `bundled` (Claude Code): the vendored copy.
- *   3. Claude Code only: the vendored copy, whatever the selection, with the
- *      reason the selection could not be honoured:
- *        dev / claudeui-server   <appPath>/vendor/claude-cli/
- *        packaged                <Resources>/claude-cli/            (extraResources)
- *                                <app.asar.unpacked>/vendor/claude-cli/  (fallback)
  *
- * opencode, pi and Antigravity are not bundled (ADR-082 §8): a selection
+ * No harness is bundled (ADR-082 §8; Claude Code since ADR-127): a selection
  * that cannot be honoured (the version is not in the store, no usable System
- * install) resolves to `path: null` with the reason. A vendored or packaged copy is
- * never looked for, even when an old checkout still has one on disk.
+ * install) resolves to `path: null` with the reason. A vendored or packaged
+ * copy is never looked for, even when an old checkout still has one on disk.
  *
  * Nothing is ever looked up on PATH here. A harness found nowhere resolves to
  * `path: null` with a reason; this module never throws.
@@ -50,14 +47,9 @@
 import { createHash } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
-import type {
-  HarnessId,
-  HarnessLaunch,
-  HarnessSelection,
-  ResolvedHarness
-} from '../../shared/harness-types'
+import type { HarnessId, HarnessLaunch, ResolvedHarness } from '../../shared/harness-types'
 import { HARNESS_IDS, isHarnessId } from '../../shared/harness-types'
-import { getAppPath, hostIsPackaged } from '../host'
+import { hostIsPackaged } from '../host'
 import { logger } from '../services/logger'
 import { loadDetectionCache } from './detect/detection-cache'
 import { currentElectron } from './detect/node-choice'
@@ -92,10 +84,12 @@ const EXECUTABLES: Record<HarnessId, string> = {
  * spawn site (`withLaunch`). Antigravity: its self-updater off
  * (`AGY_CLI_DISABLE_AUTO_UPDATE=true`), so the verified,
  * pinned copy in the store is never replaced behind ClaudeUI's back; updates
- * go through the installer (ADR-082 §6). A System install is the user's and
- * keeps its own update policy.
+ * go through the installer (ADR-082 §6). Claude Code: the same for its
+ * updater (`DISABLE_AUTOUPDATER=1`, ADR-127). A System install is the user's
+ * and keeps its own update policy.
  */
 const MANAGED_LAUNCH_ENV: Partial<Record<HarnessId, Readonly<Record<string, string>>>> = {
+  claude: { DISABLE_AUTOUPDATER: '1' },
   antigravity: { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
 }
 
@@ -119,8 +113,8 @@ function isFile(p: string): boolean {
 }
 
 /**
- * The executable inside a payload directory (a managed version directory, or
- * for Claude Code the vendored `claude-cli`), or null. pi's release archive
+ * The executable inside a payload directory (a managed version directory),
+ * or null. pi's release archive
  * may be flat (`<dir>/pi`) or nested (`<dir>/pi/pi`).
  */
 export function payloadExecutable(id: HarnessId, root: string): string | null {
@@ -129,15 +123,6 @@ export function payloadExecutable(id: HarnessId, root: string): string | null {
   // pi's release archive may nest its payload in a `pi/` directory.
   if (id === 'pi') candidates.push(path.join(root, 'pi', name))
   return candidates.find(isFile) ?? null
-}
-
-/** Why `p` is not a usable file, for a log line: the stat error code, or what it is instead. */
-function statProblem(p: string): string {
-  try {
-    return fs.statSync(p).isFile() ? 'is a file' : 'not a file'
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code ?? String(err)
-  }
 }
 
 function readVersionField(file: string): string | null {
@@ -150,49 +135,13 @@ function readVersionField(file: string): string | null {
   }
 }
 
-// ── Bundled (Claude Code only) ───────────────────────────────────────────────
-
 /**
- * The `app.asar` path when `appPath` is inside a packaged app, else null. Matches
- * `app.asar` as a whole path segment, whether it is the last one (Electron's
- * `getAppPath()`) or an inner one, and never a directory merely named like it.
+ * Where ClaudeUI's copy of Claude Code's Tested version is or would be, whether
+ * or not it is installed: for callers that must name a path even when nothing
+ * resolved, so the spawn error names it.
  */
-function asarPath(appPath: string): string | null {
-  const m = /[\\/]app\.asar(?=[\\/]|$)/.exec(appPath)
-  return m ? appPath.slice(0, m.index + m[0].length) : null
-}
-
-/**
- * The vendored Claude Code payload directories, in probe order. No filesystem
- * access. Only Claude Code is bundled (ADR-082 §8).
- */
-function bundledClaudeRoots(): string[] {
-  const dirName = 'claude-cli'
-  const appPath = getAppPath()
-  const asar = asarPath(appPath)
-  if (!asar) return [path.join(appPath, 'vendor', dirName)]
-  return [path.join(path.dirname(asar), dirName), path.join(`${asar}.unpacked`, 'vendor', dirName)]
-}
-
-/**
- * The version of the bundled Claude Code (its `version.json`), whatever the
- * selection, or null when there is no bundled copy or it states none. For the
- * Installed page's "Bundled" label; a few filesystem reads, never cached.
- */
-export function bundledClaudeVersion(): string | null {
-  for (const root of bundledClaudeRoots()) {
-    if (payloadExecutable('claude', root)) return readVersionField(path.join(root, 'version.json'))
-  }
-  return null
-}
-
-/**
- * Where the bundled `bun-claude` would be, whether or not it exists: the
- * primary vendored candidate. For callers that must name a path even when
- * nothing was found, so the spawn error names it.
- */
-export function bundledClaudePath(): string {
-  return path.join(bundledClaudeRoots()[0], exe(EXECUTABLES.claude))
+export function managedClaudePath(): string {
+  return path.join(installDir('claude', harnessManifest('claude').tested), exe(EXECUTABLES.claude))
 }
 
 // ── Resolution ────────────────────────────────────────────────────────────────
@@ -200,13 +149,6 @@ export function bundledClaudePath(): string {
 interface CacheEntry {
   /** The env override's raw value at resolution time. */
   env: string | undefined
-  /**
-   * `getAppPath()` at resolution time: the bundled Claude Code lives under it.
-   * A resolution made before the host wires its paths (a module-level caller
-   * runs before `src/main/index.ts` reaches `setHostPaths`) looked under
-   * `process.cwd()` instead, and must not outlive the wiring.
-   */
-  appPath: string
   resolved: ResolvedHarness
 }
 
@@ -274,7 +216,7 @@ function realDir(bin: string): string {
 function managedVersion(
   id: HarnessId,
   choice: string | undefined
-): { version: string } | { reason: string } {
+): { version: string; note?: string } | { reason: string } {
   const label = LABELS[id]
   if (choice === 'latest') {
     // The newest installed version THIS build can run: the store is shared by
@@ -288,10 +230,20 @@ function managedVersion(
           reason: `No version of ${label} from ${manifest.floor} up to, not including, ${manifest.ceiling} is installed`
         }
   }
-  const version = !choice || choice === 'tested' ? harnessManifest(id).tested : choice
-  return readInstallRecord(id, version)
-    ? { version }
-    : { reason: `${label} ${version} is not installed` }
+  const followsTested = !choice || choice === 'tested'
+  const version = followsTested ? harnessManifest(id).tested : choice
+  if (readInstallRecord(id, version)) return { version }
+  if (id === 'claude' && followsTested) {
+    // The Tested-pin bridge (ADR-127): an app update that moved the pin must
+    // not take Claude Code down while the new pin downloads. An exact choice
+    // never bridges: the user asked for that version.
+    const manifest = harnessManifest(id)
+    const newest = installedVersions(id).find((v) => withinRange(manifest, v))
+    if (newest) {
+      return { version: newest, note: `Running ${label} ${newest} while ${version} installs` }
+    }
+  }
+  return { reason: `${label} ${version} is not installed` }
 }
 
 type Resolution = { resolved: ResolvedHarness } | { reason: string }
@@ -313,7 +265,8 @@ function resolveManaged(id: HarnessId, choice: string | undefined): Resolution {
       launch: { ...nativeLaunch(bin), ...(env ? { env } : {}) },
       dir: path.dirname(bin),
       source: 'managed',
-      version: picked.version
+      version: picked.version,
+      ...(picked.note ? { reason: picked.note } : {})
     }
   }
 }
@@ -340,54 +293,6 @@ function resolveSystem(id: HarnessId): Resolution {
   return { reason: system.reason }
 }
 
-/** Claude Code: the selection, else the bundled copy with the reason. */
-function resolveClaude(selection: HarnessSelection): ResolvedHarness {
-  let reason: string | undefined
-  if (selection.source === 'managed') {
-    reason = 'Claude Code has no ClaudeUI-managed copy'
-  } else if (selection.source === 'system') {
-    const system = resolveSystem('claude')
-    if ('resolved' in system) return system.resolved
-    reason = system.reason
-  }
-  for (const root of bundledClaudeRoots()) {
-    const bin = payloadExecutable('claude', root)
-    if (bin) {
-      return {
-        id: 'claude',
-        path: bin,
-        launch: nativeLaunch(bin),
-        dir: path.dirname(bin),
-        source: 'bundled',
-        version: readVersionField(path.join(root, 'version.json')),
-        ...(reason ? { reason } : {})
-      }
-    }
-  }
-  const missing = 'Claude Code was not found in this ClaudeUI build'
-  // `isFile` reads any stat failure as "absent", and this answer is cached until
-  // the next invalidation, so say what each probe actually hit: a transient
-  // sharing violation (EBUSY/EPERM) reads very differently from ENOENT.
-  logger.warn(
-    'harness',
-    `bundled Claude Code not found: ${bundledClaudeRoots()
-      .map((root) => {
-        const bin = path.join(root, exe(EXECUTABLES.claude))
-        return `${bin} (${statProblem(bin)})`
-      })
-      .join('; ')}`
-  )
-  return {
-    id: 'claude',
-    path: null,
-    launch: null,
-    dir: null,
-    source: 'bundled',
-    version: null,
-    reason: reason ? `${reason}, and ${missing}` : missing
-  }
-}
-
 function resolveUncached(id: HarnessId, rawEnv: string | undefined): ResolvedHarness {
   const override = envOverride(id, rawEnv)
   if (override) {
@@ -402,12 +307,8 @@ function resolveUncached(id: HarnessId, rawEnv: string | undefined): ResolvedHar
     }
   }
 
+  // No harness is bundled (ADR-082 §8, ADR-127): the selection or nothing.
   const selection = harnessSelection(id)
-  if (id === 'claude') return resolveClaude(selection)
-
-  // opencode, pi and Antigravity are not bundled (ADR-082 §8): the
-  // selection or nothing. A `bundled` selection (never offered for them)
-  // reads as the default, Tested.
   const source = selection.source === 'system' ? 'system' : 'managed'
   const result =
     source === 'system'
@@ -419,12 +320,11 @@ function resolveUncached(id: HarnessId, rawEnv: string | undefined): ResolvedHar
 
 function entry(id: HarnessId): CacheEntry {
   const env = process.env[harnessEnvVar(id)] || undefined
-  const appPath = getAppPath()
   const hit = cache.get(id)
-  if (hit && hit.env === env && hit.appPath === appPath) return hit
+  if (hit && hit.env === env) return hit
   const raw = resolveUncached(id, env)
   const resolved = Object.freeze({ ...raw, launch: raw.launch && freezeLaunch(raw.launch) })
-  const next: CacheEntry = { env, appPath, resolved }
+  const next: CacheEntry = { env, resolved }
   cache.set(id, next)
   return next
 }
@@ -493,7 +393,7 @@ export function harnessWritable(id: HarnessId): boolean {
 
 /** The development script that installs ClaudeUI's copy (Claude Code: vendors it). */
 const ENSURE_SCRIPTS: Record<HarnessId, string> = {
-  claude: 'ensure-cli',
+  claude: 'ensure-claude',
   opencode: 'ensure-opencode',
   pi: 'ensure-pi',
   antigravity: 'ensure-antigravity'
@@ -501,10 +401,9 @@ const ENSURE_SCRIPTS: Record<HarnessId, string> = {
 
 /**
  * Why `id` cannot run, for an error the user reads: the resolver's reason (the
- * ClaudeUI version is not installed, no usable System install, or no bundled
- * Claude Code). A development tree adds the script that installs ClaudeUI's
- * copy (Claude Code: vendors it), unless the selection is System; a packaged
- * app never does.
+ * ClaudeUI version is not installed, or no usable System install). A
+ * development tree adds the script that installs ClaudeUI's copy, unless the
+ * selection is System; a packaged app never does.
  */
 export function harnessUnavailableMessage(id: HarnessId): string {
   const e = entry(id)
@@ -515,9 +414,7 @@ export function harnessUnavailableMessage(id: HarnessId): string {
     if (hostIsPackaged() || e.resolved.source === 'system') {
       return reason
     }
-    return `${reason} (development: run \`bun run ${ENSURE_SCRIPTS[id]}\` to ${
-      id === 'claude' ? 'vendor' : 'install'
-    } it)`
+    return `${reason} (development: run \`bun run ${ENSURE_SCRIPTS[id]}\` to install it)`
   }
   return `${label} is not available`
 }

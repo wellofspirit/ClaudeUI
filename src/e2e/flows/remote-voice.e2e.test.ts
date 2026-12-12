@@ -140,10 +140,15 @@ async function startFakeEngine(): Promise<FakeEngine> {
 }
 
 /**
- * Which kind of server the fake session reaches: cli.js's (no start fields), the
- * on-device worker's (a token), or the on-device worker without its speech pack.
+ * Which kind of endpoint the fake session answers: a socket server with no
+ * start fields, the on-device worker's (a token), the on-device worker without
+ * its speech pack, or Claude Code's cloud dictation (ADR-127).
  */
-let serverKind: 'cli' | 'on-device' | 'pack-missing' = 'cli'
+let serverKind: 'cli' | 'on-device' | 'pack-missing' | 'dictate' = 'cli'
+
+/** The `dictate` ops the fake Claude session received (no audio bytes kept). */
+const dictateOps: string[] = []
+let dictateText = ''
 
 function fakeManager(): SessionManager {
   return {
@@ -152,9 +157,24 @@ function fakeManager(): SessionManager {
       capabilities: { voice: true },
       voiceStartServer: async () => {
         if (serverKind === 'pack-missing') throw new VoicePackMissingError()
+        if (serverKind === 'dictate') {
+          return {
+            kind: 'dictate',
+            unsupported: () => {},
+            channel: {
+              request: async (req: { op: string }) => {
+                dictateOps.push(req.op)
+                if (req.op === 'audio')
+                  dictateText = dictateText ? `${dictateText} the` : 'refactor'
+                if (req.op === 'stop') return { status: 'ok', text: `${dictateText} parser.` }
+                return { status: 'ok', text: req.op === 'audio' ? dictateText : '' }
+              }
+            }
+          }
+        }
         return serverKind === 'on-device'
-          ? { port: engine.port, startFields: { token: 'e2e-token' } }
-          : { port: engine.port }
+          ? { kind: 'socket', port: engine.port, startFields: { token: 'e2e-token' } }
+          : { kind: 'socket', port: engine.port }
       }
     })
   } as unknown as SessionManager
@@ -221,6 +241,8 @@ afterAll(async () => {
 beforeEach(() => {
   engine.lines.length = 0
   serverKind = 'cli'
+  dictateOps.length = 0
+  dictateText = ''
 })
 
 async function connect(): Promise<{ client: RemoteClient; frames: WsServerMessage[] }> {
@@ -415,6 +437,32 @@ describe('E2E: remote voice input (phase 5 S3)', () => {
 
     await waitFor(() => engine.sockets[socketIndex].destroyed)
     client.ws.terminate()
+  })
+
+  it('a Claude session dictates through the same lanes, opening no socket (ADR-127)', async () => {
+    serverKind = 'dictate'
+    const speaker = await connect()
+    const sockets = engine.sockets.length
+
+    await speaker.client.invoke('voice:start', ROUTING_ID, 'en')
+    await waitFor(() =>
+      laneFrames(speaker.frames, 'voice:state').some((f) => f.args[1] === 'recording')
+    )
+    await speaker.client.send({ type: 'voice-audio', dataB64: pcmBlock(1234) })
+    await waitFor(() => laneFrames(speaker.frames, 'voice:transcript').length === 1)
+    await speaker.client.send({ type: 'voice-audio', dataB64: pcmBlock(1234) })
+    await waitFor(() => laneFrames(speaker.frames, 'voice:transcript').length === 2)
+    await speaker.client.invoke('voice:stop')
+    await waitFor(() => laneFrames(speaker.frames, 'voice:state').some((f) => f.args[1] === 'idle'))
+
+    expect(dictateOps).toEqual(['start', 'audio', 'audio', 'stop'])
+    expect(laneFrames(speaker.frames, 'voice:transcript').map((f) => f.args)).toEqual([
+      [ROUTING_ID, { text: 'refactor', isFinal: false }],
+      [ROUTING_ID, { text: 'refactor the', isFinal: false }],
+      [ROUTING_ID, { text: 'refactor the parser.', isFinal: true }]
+    ])
+    expect(engine.sockets.length).toBe(sockets)
+    await speaker.client.close()
   })
 
   it('a mid-capture disconnect ends the upstream feed', async () => {

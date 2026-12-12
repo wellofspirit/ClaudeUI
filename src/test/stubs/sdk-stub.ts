@@ -33,8 +33,7 @@ interface QueryControlMethods {
   reconnectMcpServer(serverName: string): Promise<void>
   setMcpServers(servers: Record<string, unknown>): Promise<unknown>
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>
-  voiceServerStart(): Promise<{ port: number }>
-  voiceServerStop(): Promise<{ stopped: boolean }>
+  dictate(request: unknown, timeoutMs: number): Promise<{ status: string; text: string }>
   supportedModels(): Promise<any[]>
   supportedCommands(): Promise<any[]>
   supportedAgents(): Promise<any[]>
@@ -133,8 +132,7 @@ export function createSdkStub(options: SdkStubOptions): {
       reconnectMcpServer: async () => {},
       setMcpServers: async () => ({}),
       applyFlagSettings: async () => {},
-      voiceServerStart: async () => ({ port: 0 }),
-      voiceServerStop: async () => ({ stopped: true }),
+      dictate: async () => ({ status: 'ok', text: '' }),
       supportedModels: async () => [],
       supportedCommands: async () => [],
       supportedAgents: async () => [],

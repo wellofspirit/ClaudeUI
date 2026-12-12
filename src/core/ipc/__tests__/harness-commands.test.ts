@@ -74,7 +74,7 @@ import {
 import { harnessesConfigPath, loadHarnessesConfig } from '../../harness/selection-store'
 import { createHarnessUpdater } from '../../harness/install/updater'
 import { HARNESS_STORE_ENV } from '../../harness/store'
-import { fakeHarnessInstall, writeHarnessPayload } from '../../../test/helpers/fake-harness'
+import { fakeHarnessInstall } from '../../../test/helpers/fake-harness'
 
 const EXE = process.platform === 'win32' ? '.exe' : ''
 const OPENCODE = harnessManifest('opencode')
@@ -288,8 +288,8 @@ describe('capabilities (ADR-082 §7)', () => {
 
 describe('harness:state', () => {
   it('reports each harness from the files, re-labelling detected installs against this manifest', async () => {
-    writeHarnessPayload(path.join(tmp, 'app', 'vendor', 'claude-cli'), 'claude', {
-      versionJson: { version: CLAUDE.tested }
+    fakeHarnessInstall(store, 'claude', CLAUDE.tested, {
+      versionJson: { version: CLAUDE.tested, patches: ['dictate'] }
     })
     fakeHarnessInstall(store, 'opencode', OPENCODE.tested)
     fakeHarnessInstall(store, 'opencode', OC_NEWER, { record: { verified: 'publisher' } })
@@ -343,14 +343,16 @@ describe('harness:state', () => {
     ])
     expect(opencode.managed[0].lastUsed).toBeUndefined()
     expect(typeof opencode.managed[1].lastUsed).toBe('string')
-    expect('bundledVersion' in opencode).toBe(false)
+    expect('patches' in opencode).toBe(false)
 
-    expect(snapshot.harnesses.claude.bundledVersion).toBe(CLAUDE.tested)
     expect(snapshot.harnesses.claude.resolved).toMatchObject({
-      source: 'bundled',
+      source: 'managed',
       version: CLAUDE.tested,
       available: true
     })
+    // The resolved copy's voice patch (ADR-127), from its version.json.
+    expect(snapshot.harnesses.claude.patches).toEqual(['dictate'])
+    expect('patchSkipped' in snapshot.harnesses.claude).toBe(false)
     expect(snapshot.harnesses.pi.system.installs[0].node).toEqual({
       kind: 'node',
       path: expect.stringContaining('node'),
@@ -443,8 +445,9 @@ describe('harness:state revision', () => {
 
 describe('harness:set-selection', () => {
   it.each([
-    ['claude', { source: 'managed' }, /Claude Code runs from bundled or system/],
-    ['claude', { source: 'system', version: 'tested' }, /no version choice/],
+    // Claude Code's `bundled` is gone (ADR-127).
+    ['claude', { source: 'bundled' }, /Claude Code runs from managed or system/],
+    ['claude', { source: 'managed', version: '2.0.0' }, /not supported/],
     ['opencode', { source: 'bundled' }, /opencode runs from managed or system/],
     ['opencode', { source: 'managed', version: '1.0.0' }, /not supported/],
     ['opencode', { source: 'managed', version: OPENCODE.ceiling }, /not supported/],
@@ -577,6 +580,32 @@ describe('harness:install and harness:install-cancel', () => {
     await pending
   })
 
+  it('passes `reinstall: true` through, and nothing else for it', async () => {
+    const install = vi.fn(
+      async (
+        id: HarnessId,
+        version: string,
+        _opts: { signal: AbortSignal; reinstall?: boolean }
+      ): Promise<HarnessInstallResult> => ({
+        status: 'installed',
+        id,
+        version,
+        verified: 'reviewed'
+      })
+    )
+    const registry = registryOf(commands({ install }))
+    await call(registry, 'harness:install', {
+      id: 'claude',
+      version: CLAUDE.tested,
+      reinstall: true
+    })
+    expect(install.mock.calls[0][2]).toMatchObject({ reinstall: true })
+    for (const reinstall of [false, 'yes', 1, undefined]) {
+      await call(registry, 'harness:install', { id: 'claude', version: CLAUDE.tested, reinstall })
+      expect(install.mock.lastCall?.[2]).not.toHaveProperty('reinstall')
+    }
+  })
+
   it('refuses a version that is not one before anything is installed', async () => {
     const install = vi.fn()
     const registry = registryOf(commands({ install }))
@@ -615,11 +644,14 @@ describe('harness:detect and harness:versions', () => {
     )
   })
 
-  it('answers upstream versions, and that Claude Code has none', async () => {
+  it('answers upstream versions, Claude Code included (ADR-127)', async () => {
+    const latestVersion = vi.fn(async (id: HarnessId) => (id === 'claude' ? '2.1.400' : OC_NEWER))
     const registry = registryOf(
       commands({
-        latestVersion: async () => OC_NEWER,
-        availableVersions: async () => [OC_NEWER, OPENCODE.tested]
+        latestVersion,
+        availableVersions: async (id: HarnessId) =>
+          id === 'claude' ? ['2.1.400', CLAUDE.tested] : [OC_NEWER, OPENCODE.tested],
+        installable: () => true
       })
     )
     await expect(call(registry, 'harness:versions', { id: 'opencode' })).resolves.toEqual({
@@ -628,10 +660,13 @@ describe('harness:detect and harness:versions', () => {
       latest: OC_NEWER,
       available: [OC_NEWER, OPENCODE.tested]
     })
-    await expect(call(registry, 'harness:versions', { id: 'claude' })).resolves.toMatchObject({
-      status: 'unsupported',
-      id: 'claude'
+    await expect(call(registry, 'harness:versions', { id: 'claude' })).resolves.toEqual({
+      status: 'ok',
+      id: 'claude',
+      latest: '2.1.400',
+      available: ['2.1.400', CLAUDE.tested]
     })
+    expect(latestVersion).toHaveBeenCalledWith('claude')
   })
 
   it('asks upstream nothing for a harness ClaudeUI cannot install here', async () => {
@@ -820,12 +855,9 @@ describe('updates', () => {
     expect(updater.available().map((u) => u.to)).toEqual([OC_NEXT_MINOR])
   })
 
-  it('harness:skip-update refuses Claude Code, a channel name and a malformed version', async () => {
+  it('harness:skip-update refuses a channel name and a malformed version', async () => {
     const updates = fakeUpdates()
     const registry = registryOf(commands({ updates }))
-    await expect(
-      call(registry, 'harness:skip-update', { id: 'claude', version: '2.1.0' })
-    ).rejects.toThrow(/Claude Code updates with ClaudeUI/)
     for (const version of ['latest', 'tested', '../1.0.0', 7, undefined]) {
       await expect(call(registry, 'harness:skip-update', { id: 'pi', version })).rejects.toThrow(
         /Invalid version to skip/
@@ -868,7 +900,8 @@ describe('the upgrade prompt (ADR-082 §8)', () => {
   })
 
   it('offers each used, missing, managed harness; not Claude, an installed one or a System choice', async () => {
-    // pi is on System, so ClaudeUI installs nothing for it; Claude is bundled.
+    // pi is on System, so ClaudeUI installs nothing for it; Claude Code is never
+    // offered: the boot auto-install fetches its Tested version (ADR-127).
     writeSelections({ pi: { source: 'system' } })
     sessionCountsByEngine.mockReturnValue({ claude: 50, opencode: 14, pi: 3 })
     const emit = vi.fn()
@@ -1016,6 +1049,7 @@ describe('events (startHarnessEvents)', () => {
       stop()
     }
     expect(emit.mock.calls).toEqual([
+      ['harness:changed', [{ id: 'claude' }]],
       ['harness:changed', [{ id: 'opencode' }]],
       ['harness:changed', [{ id: 'pi' }]],
       ['harness:changed', [{ id: 'antigravity' }]]

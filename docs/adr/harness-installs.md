@@ -1,18 +1,18 @@
 # Harness sources, installs and engine customization
 
-Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `electron-builder.yml`
+Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `scripts/ensure-claude.mjs`, `scripts/verify-claude-install.mjs`, `src/core/services/dictate-voice-client.ts`, `electron-builder.yml`
 
 How ClaudeUI finds, downloads, verifies, updates and selects the programs it drives (a **harness**: Claude Code,
 opencode, pi, Antigravity), what ships in the installer, how a harness that is not installed is treated everywhere
-else, and the policy for customizing engines. The Claude Code build pipeline and patch gating are ADR-006 and ADR-079
-(claude-engine.md). The release artifact matrix is ADR-061 (development-workflow.md). opencode 2.x specifics (its
+else, and the policy for customizing engines. Claude Code's install-time patch is ADR-127 (below); what a patched
+binary lights up is ADR-079 (claude-engine.md). The release artifact matrix is ADR-061 (development-workflow.md). opencode 2.x specifics (its
 credential rows, manifest coordinates) are ADR-097 (opencode.md), and the judge transport is ADR-081
 (auto-mode-judge.md). The step-by-step bump procedure is the `bump-harness` skill (`.claude/skills/bump-harness/`).
 
 ## Harnesses run from a managed copy or the system install; ClaudeUI downloads and updates its copies (ADR-082)
 
-Claude Code is the one harness that ships in the installer (the patched `bun-claude`). opencode, pi and Antigravity are
-downloaded by ClaudeUI into a managed store, `~/.claude/ui/harnesses`, shared by the desktop app and
+No harness ships in the installer (Claude Code since ADR-127, 2026-12-12; before it, the patched `bun-claude` was
+bundled). Claude Code, opencode, pi and Antigravity are downloaded by ClaudeUI into a managed store, `~/.claude/ui/harnesses`, shared by the desktop app and
 `claudeui-server` and by every ClaudeUI build on the machine. Each harness can instead run from a **System**
 install ClaudeUI detects. One resolver (`src/core/harness/resolve.ts`) decides the executable for every harness.
 The Codex engine that once shared this design is gone (2026-10-29).
@@ -25,8 +25,8 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
 
 ### §2 Two sources per harness
 
-- **Claude Code**: Bundled (the shipped, patched build, version locked) or System. **opencode, pi, Antigravity**:
-  ClaudeUI (a managed download: Latest, Tested or one exact version) or System.
+- **Every harness**: ClaudeUI (a managed download: Latest, Tested or one exact version) or System. (Claude Code
+  offered Bundled or System until ADR-127, 2026-12-12.)
 - **System** is the newest compatible install detection finds, shown read-only (version, path). ClaudeUI never
   modifies, updates or deletes a system install. **Latest** follows upstream's newest release and is labelled
   untested; **Tested** follows the version this release pins and moves when ClaudeUI updates. Switching to System
@@ -35,13 +35,13 @@ dispatch", the usage dashboard's engine grouping and internal ids keep "engine".
 - **Selection** lives in `~/.claude/ui/harnesses.json` as `selections.<harness>: { source, version }`, written
   only by the main process, never in `engines/<harness>.json` (that file is replaced whole by renderer saves, so
   an unrelated save could revert a choice). Unknown keys survive a save. A new or respawned session reads it at
-  spawn; a running session keeps its binary. Default is Bundled for Claude Code and managed Tested for the rest;
-  a saved `bundled` for any unbundled harness reads as that default.
+  spawn; a running session keeps its binary. Default is managed Tested; a saved `bundled` reads as that default.
 - **Resolution order**: on a supported host, the per-harness environment override (`CLAUDEUI_CLAUDE_CLI`,
   `CLAUDEUI_OPENCODE_CLI`, `CLAUDEUI_PI_CLI`, `CLAUDEUI_ANTIGRAVITY_CLI`; no UI; must name a file or it is ignored
-  with one warning), then the selection, then (Claude Code only) the bundled copy. For the unbundled engines a selection that cannot be honoured resolves to nothing with
+  with one warning), then the selection. A selection that cannot be honoured resolves to nothing with
   the reason ("<Label> <version> is not installed", "No version of <Label> is installed", or the System reason):
   there is no fallback to a vendored copy and an unusable System choice does not fall back to ClaudeUI's copy.
+  The one exception is Claude Code's Tested-pin bridge (ADR-127 §4).
   The answer is cached per harness and recomputed on an install, a selection change or a finished detection, so
   status checks do no disk work. `harnessAvailable`, `engine:is-installed` and dispatch availability read it.
 - **A System selection never probes.** It reads the detection cache (`~/.claude/ui/harness-detection.json`) and
@@ -138,8 +138,9 @@ no override.
 
 Each release carries `src/shared/harness-manifests/<harness>.json`: tested version, floor, ceiling, download
 coordinates per platform and the reviewed digests. It is the source of truth for what "Tested" means; the
-`ensure-*` scripts and CI read it. `claudeCliVersion` in `package.json` stays and equals the Claude manifest's
-`tested`. Floors equal tested versions (§3). Claude's manifest has no download coordinates.
+`ensure-*` scripts and CI read it. Floors equal tested versions (§3), except Claude Code's (ADR-127 §4). Claude's
+manifest pins each platform's binary by SHA-256 and size; `claudeCliVersion` in `package.json` is gone (both edited
+2026-12-12 for ADR-127).
 
 ### §6 Updates
 
@@ -183,25 +184,28 @@ would treat it as its own envelope). See remote-access.md for the capability mod
 
 ### §8 Unbundling
 
-The installer, release zips and Linux server tarball carry no vendored opencode, pi or Antigravity;
-`electron-builder.yml` ships `vendor/claude-cli` (the Bun binary and `version.json`) only, and
-`src/core/harness/__tests__/packaging.test.ts` fails if a package or workflow carries an unbundled engine. Voice
+The installer, release zips and server archives carry no harness (Claude Code since ADR-127, 2026-12-12; until then
+`electron-builder.yml` shipped `vendor/claude-cli`), and `src/core/harness/__tests__/packaging.test.ts` fails if a
+package or workflow carries one. Voice
 needs no loose native addon (voice-capture is in the renderer, ADR-098).
 
-- **Dev and CI use the same path.** `scripts/ensure-{opencode,pi,antigravity}.mjs` wrap
+- **Dev and CI use the same path.** `scripts/ensure-{claude,opencode,pi,antigravity}.mjs` wrap
   `scripts/ensure-harness.mjs`, which calls `installHarness(id, <tested>)` under bun into the managed store
   (`CLAUDEUI_HARNESS_STORE` moves it); a valid install is kept. `update-*` (`--force`) moves the installed tested
   version into `.trash/` and installs again,
   failing, changing nothing, only when the move is refused; close sessions first (a running pi loads assets relative
   to its executable). `ensure-*` skips a harness `harnessInstallable` says no to (no release for this platform).
-  `postinstall` runs the same four-member group as `bun run ensure`: Claude Code plus the tested opencode, pi and
-  Antigravity (added 2026-12-05; on Windows since 2026-12-07). No packaging target runs the three managed installs. The opencode and
+  `postinstall` runs the same four-member group as `bun run ensure`: the tested Claude Code, opencode, pi and
+  Antigravity (added 2026-12-05; on Windows since 2026-12-07; Claude Code through the installer since ADR-127). No
+  packaging target runs them. The opencode and
   pi integration suites use the real store; Antigravity's uses `CLAUDEUI_ANTIGRAVITY_CLI` or `~/.local/bin/agy`.
   Each skips when its executable is missing. pi's version-exact docs are read from `vendor/pi-src/`.
 - **`claudeui-server` gets no special path**: a fresh server has no managed opencode, pi or Antigravity until an
-  admin installs them from Settings › Harnesses › Installed in its web UI.
+  admin installs them from Settings › Harnesses › Installed in its web UI; it installs Claude Code itself at boot
+  (ADR-127 §4).
 - **Installable** (`harnessInstallable`): opencode and pi when the manifest has a release for the host's platform
-  key; Antigravity on macOS, Linux or Windows, x64 or arm64, when the manifest has that asset; Claude Code never.
+  key; Antigravity on macOS, Linux or Windows, x64 or arm64, when the manifest has that asset; Claude Code when
+  `claude.json` lists the host's key (ADR-127; never before it).
 - **Upgrade from a bundled release**: on the first launch without bundled engines one sheet lists the harnesses
   this profile has used, with one Install for their Tested versions. "Used" means a `session_meta` row for that
   engine (past sessions only; a sign-in or config file does not count). A harness is offered only when nothing
@@ -212,12 +216,14 @@ needs no loose native addon (voice-capture is in the renderer, ADR-098).
   sheet skipped is offered again when a session on it is opened (composer banner). Rows start unchecked.
 - **Readiness** (`harnessReadiness`, `harness-view.ts`): `ready`, `missing` (ClaudeUI's copy selected, installable
   here), `system-unusable`, `unavailable-here` (not installable, or an unusable environment override) or `unknown`
-  (no snapshot yet; callers behave as before). One reading serves every rule below; Claude Code always runs.
+  (no snapshot yet; callers behave as before). One reading serves every rule below, for Claude Code too since
+  ADR-127.
 - **A harness that does not run** (missing, system-unusable, unavailable-here):
   - The harness picker lists it with a "Not installed" chip and it can be picked; unavailable-here is disabled
     ("Not available on this computer"). A new session keeps a remembered non-running harness with no model seeded;
     the opencode-to-Claude fallback applies only to an opencode that runs (or is `unknown`) and has no usable model;
-    unavailable-here falls back to Claude Code. When it starts to run, the composer reloads models.
+    unavailable-here falls back to Claude Code unless Claude Code is unavailable here as well (ADR-127). When it
+    starts to run, the composer reloads models.
   - The composer banner offers Install, shows progress, failure with Retry, the resolver's reason with "Use
     ClaudeUI's copy" for an unusable System choice, or "Ask an admin to install it" without `admin`. Send, Enter and
     voice are off meanwhile.
@@ -312,6 +318,109 @@ instead of a segmented control ("System off" does not say what runs instead); a 
 (a control that exists nowhere else in Settings); bundling everything (every user downloads engines they may not use, plus a second
 copy of tools many already have).
 
+## Claude Code runs Anthropic's binary from the managed store; ClaudeUI's only patch opens its `dictate` gate at install time (ADR-127)
+
+Since 2.1.339 Anthropic compiles Claude Code ahead of time (Bun's AOT compiler: a `BUNAOT01` image of native code;
+no JavaScript is left in the binary). The extract → patch cli.js → rebundle pipeline (ADR-006) cannot run on it,
+and the three JavaScript patches (ADR-079) went with it. Decided 2026-12-12 by the owner: ClaudeUI stops bundling
+Claude Code, installs Anthropic's official binary like every other harness, and keeps one binary patch, the one
+that opens cli.js's own cloud dictation.
+
+### §1 A managed harness like the others
+
+- Claude Code installs into the managed store (`~/.claude/ui/harnesses/claude/<version>/`), with Latest / Tested /
+  exact or System (ADR-082 §2); no package, release zip or server archive carries it. The installer refuses nothing
+  for it any more; `harnessInstallable` follows `claude.json#platforms` (macOS, glibc Linux and Windows, arm64 or
+  x64: Anthropic's own six keys; musl is not used).
+- Versions come from npm (`@anthropic-ai/claude-code`: `dist-tags.latest` is the newest offered, a version only on
+  `next` is not); binaries come from `downloads.claude.ai/claude-code-releases/<version>/`.
+- The selection's default is managed Tested; a saved `bundled` reads as that default. Its updater and update modes
+  are ADR-082 §6's. The one-time upgrade sheet (ADR-082 §8) never offers Claude Code: §4 installs it.
+- A managed launch sets `DISABLE_AUTOUPDATER=1`, so cli.js never replaces the verified copy behind ClaudeUI's back.
+  A System install is the user's: never modified, never patched, and its voice is on-device.
+
+### §2 The trust chain
+
+1. The release's `manifest.json` (untrusted JSON): its `version` must be the one requested, and it must list the
+   host's key with a 64-hex `checksum` and a positive `size`.
+2. For the Tested version, both must equal the reviewed `claude.json#platforms[key]` (`binarySha256`, `size`),
+   before anything downloads.
+3. The download is bounded by the manifest's `size` (at most 1 GiB), over HTTPS to `downloads.claude.ai` only, with
+   no redirect; the byte count must equal `size` and the SHA-256 the checksum.
+4. On macOS the official binary must carry Anthropic's signature (Team ID `Q6L2SF6YDW`), for every version, tested
+   or not, before it ever runs.
+5. Then §3. `verified` in `install.json` (`reviewed` / `publisher`) describes the official bytes; the patch is the
+   only change ClaudeUI makes to them.
+
+The manifest's detached OpenPGP signature is not checked yet, nor Authenticode on Windows (backlog).
+
+### §3 One instruction, or nothing
+
+- **The gate.** cli.js answers the `dictate` control request only for an entrypoint and a feature flag ClaudeUI
+  cannot use; in the compiled code the check is an inlined block in front of the request's case body. The patch
+  turns the block's opening call into an unconditional branch past it: arm64 `bl` → `b` (4 bytes), x64 `call
+rel32` → `jmp rel32` (5 bytes). Nothing else in the binary changes.
+- **The matcher** (`src/core/harness/install/claude-dictate-gate.ts`) uses byte and bit patterns only, no
+  disassembler: the architecture from the executable header (cross-checked with the platform key), the image found
+  by its `BUNAOT01` header (format 5 or 6, bounds-checked), the inline `x === "dictate"` compare in the code region,
+  a case body that opens with a call, and at least two forward branches to one reject block within the gate.
+  **Exactly one** shaped anchor, or "pattern not found": no guessing between candidates. The file is read in
+  windows, never whole, yielding between them. Its rules carry a revision (`GATE_MATCHER_REVISION`).
+- **The differential quick test** (`claude-quick-test.ts`): the binary in a throwaway home with an allowlisted
+  environment and an unreachable API, `initialize`, then `dictate start` and `cancel`. Outcomes: cannot-run,
+  unsupported (Anthropic's answer, `error_code: unsupported_request`), works (`start` answers `ok` or `unavailable`,
+  `cancel` answers `ok`), broken. It runs on the official binary first, then on the patched clone.
+- **The procedure** (`claude-patch.ts`), in the install's private staging area: official test → cannot-run fails the
+  install ("cannot run on this computer"), works records `dictate` with no patch, otherwise match → clone (never a
+  file that has run: macOS caches signatures per vnode) → check the original bytes → write → ad-hoc re-sign (macOS)
+  → test the clone. Works keeps the clone; anything else restores the official binary.
+- **Skip and tell.** No pattern, or a clone that fails its test, skips the patch: the install succeeds with the
+  official binary, `version.json` records `patches: []` and `patchSkipped` (user-readable), the `done` progress
+  carries it as a notice, and the Installed row offers **Reinstall** (a fresh download and attempt; a copy in use
+  fails it with "close the sessions running it"). `version.json` records the patch itself
+  (`{revision, arch, fileOffset, original, replacement}`) so it can be re-checked.
+- Tests use synthetic, hand-assembled fixtures only: no bytes of Anthropic's binary are committed. CI checks the
+  real bytes on every runner (`scripts/verify-claude-install.mjs`: installed, patched, a fresh quick test answers,
+  and the patched bytes are exactly the one gate the matcher finds with the original laid back in memory).
+
+### §4 Always something to run
+
+- **Boot install.** At core boot (desktop and `claudeui-server`), without waiting for detection, a managed selection
+  whose version is not installed starts its install once, in the background (`claude-boot-install.ts`). This
+  overrides the update mode's "Ask me" for that one version: without it nothing runs Claude. A failure is the
+  install's `failed` progress and the row's Retry.
+- **The Tested-pin bridge.** While the Tested version is missing (an app update moved the pin and §4's install is
+  downloading it), the resolver runs the newest installed version within [floor, ceiling), with the reason
+  "Running Claude Code <x> while <tested> installs". An exact choice never bridges; with nothing in range installed
+  the answer is "not installed". The bridged version is the resolver's answer, so GC keeps it.
+- **Floor 2.1.334**, the last JavaScript build: an escape hatch for hosts where the compiled builds do not start
+  (CPUs without AVX2/BMI2, `vm.overcommit_memory=2`, a low `ulimit -d`, Rosetta). Its patch is always skipped.
+
+### §5 Voice
+
+A Claude session on a binary with the patch dictates through `dictate` control requests on its own cli.js
+(`dictate-voice-client.ts`); without it, or when cli.js turns dictation down for good (`provider`,
+`nonessential_traffic`, `not_available_here`, `not_signed_in` for a user on an API key rather than a Claude
+login, or `unsupported_request`), the capture moves to the on-device worker
+(ADR-101) with the audio it already has, transparently. `capabilities.voice` for Claude is the static flag AND (the
+spawned binary has the patch OR the host has a speech runtime); the patch set is read once per spawn. Audio and
+transcripts are never logged; the wire log keeps one count line per capture's audio requests.
+
+Consequences:
+
+- The installer no longer carries Claude Code; a first run downloads it (about 330 MB, and about 660 MB on disk
+  while the patch's clone exists). Unused versions go after seven days (ADR-082 §4).
+- Linux servers get Claude Code for the first time.
+- Bash output and subagent text arrive as complete messages, not token by token (`--forward-subagent-text` stays).
+- A bump re-runs the matcher against all six keys and probes dictation live (the `bump-harness` skill).
+- An app built before this change cannot self-rebuild a tree after it (its rebuild pre-check wants the old pin);
+  update it once through the release feed or a manual build.
+
+Rejected: a per-version table of offsets keyed by the binary's hash (a release ClaudeUI has not seen would never get
+voice); patching at build time and shipping the result (a bundled, re-signed 330 MB copy per platform, locked to the
+app's version); keeping the JavaScript pipeline on 2.1.334 (frozen on an old Claude Code); a disassembler in the app
+(a native dependency for one branch).
+
 ## Engine customization: extend pi through its bridge extension, never fork; no upstreaming (ADR-037)
 
 This is the engine customization policy ADR-037; the other ADR-037, shared provider routing, is in
@@ -326,7 +435,8 @@ providers-and-models.md.
   commercializing its own desktop product, and ClaudeUI's needs need not align with it). opencode is the upstream
   npm release, digest-checked by the installer (ADR-082 §4); its judge transport is ADR-081, so nothing depends on
   engine internals.
-- Claude Code is the exception that is patched, at the minified cli.js level: ADR-006 and ADR-079 (claude-engine.md).
+- Claude Code is the exception that is patched: one instruction of Anthropic's binary, at install time, to open
+  its own `dictate` request (ADR-127; until 2026-12-12, minified cli.js patches, ADR-006).
 
 ## Antigravity runs as the unmodified `agy acp`; ClaudeUI never touches its credentials (ADR-124)
 
@@ -341,7 +451,7 @@ prohibited, at the price of the user's Antigravity access.
 
 - **Transport.** `agy acp` only. Not `agy -p` (headless mode has no host approval: a call needing approval is
   soft-denied, so ClaudeUI's permission ladder could not run), not the desktop app's private language-server gRPC,
-  and never a patched binary. ClaudeUI's patch model for cli.js (ADR-006, ADR-079) does not extend to `agy`.
+  and never a patched binary. ClaudeUI's patch for Claude Code (ADR-127) does not extend to `agy`.
 - **Extension.** Only through mechanisms `agy` itself offers: MCP servers passed in `session/new`, the system-prompt
   append it advertises (`_meta.antigravity.systemPrompt.append`), and its own skills, rules, agents, hooks and
   plugins. ClaudeUI never replaces `agy`'s system prompt or identity.

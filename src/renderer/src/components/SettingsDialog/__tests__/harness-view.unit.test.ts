@@ -122,7 +122,7 @@ describe('the version dropdown', () => {
 })
 
 describe('the row line (one line, the active side only)', () => {
-  /** What the resolver answers when nothing runs (ADR-082 §8: nothing bundled). */
+  /** What the resolver answers when nothing runs (ADR-082 §8, ADR-127: nothing bundled). */
   const nothing = (
     source: 'managed' | 'system',
     reason: string
@@ -156,8 +156,8 @@ describe('the row line (one line, the active side only)', () => {
     })
   })
 
-  it('never mentions a bundled copy for opencode or pi', () => {
-    for (const id of ['opencode', 'pi'] as const) {
+  it('never mentions a bundled copy', () => {
+    for (const id of ['claude', 'opencode', 'pi'] as const) {
       const entry = pi({
         id,
         managed: [],
@@ -209,15 +209,92 @@ describe('the row line (one line, the active side only)', () => {
     })
   })
 
-  it("Claude Code's bundled copy carries the patches", () => {
-    const claude = pi({
-      id: 'claude',
-      selection: { source: 'bundled' },
-      resolved: { source: 'bundled', version: '2.1.280', path: '/opt/claude', available: true }
+  describe("Claude Code's copy says which voice runs (ADR-127)", () => {
+    const claude = (over: Partial<HarnessStateEntry> = {}): HarnessStateEntry =>
+      pi({
+        id: 'claude',
+        manifest: { tested: '2.1.346', floor: '2.1.334', ceiling: '3.0.0' },
+        resolved: {
+          source: 'managed',
+          version: '2.1.346',
+          path: '/opt/store/claude/2.1.346/bun-claude',
+          available: true
+        },
+        managed: [
+          { version: '2.1.346', verified: 'reviewed', installedAt: '2026-12-12T00:00:00.000Z' }
+        ],
+        ...over
+      })
+
+    it('cloud voice when the dictate patch is in', () => {
+      expect(rowLine(claude({ patches: ['dictate'] }))).toMatchObject({
+        state: 'running',
+        text: "ClaudeUI's copy · 2.1.346 · cloud voice",
+        tone: 'normal'
+      })
     })
-    expect(rowLine(claude).text).toBe(
-      'Bundled with ClaudeUI · 2.1.280 · patched: voice and live streaming'
-    )
+
+    it('on-device voice, with the reason in the title, when the patch was skipped', () => {
+      const skipped = 'ClaudeUI could not apply its voice patch (pattern not found).'
+      const line = rowLine(claude({ patches: [], patchSkipped: skipped }))
+      expect(line).toMatchObject({
+        state: 'running',
+        text: "ClaudeUI's copy · 2.1.346 · on-device voice (voice patch skipped)",
+        tone: 'warning'
+      })
+      expect(line.title).toContain(skipped)
+      expect(line.title).toContain('/opt/store/claude/2.1.346/bun-claude')
+    })
+
+    it('the Tested-pin bridge offers the install and says what runs meanwhile', () => {
+      const entry = claude({
+        patches: ['dictate'],
+        managed: [
+          { version: '2.1.339', verified: 'reviewed', installedAt: '2026-12-01T00:00:00.000Z' }
+        ],
+        resolved: {
+          source: 'managed',
+          version: '2.1.339',
+          path: '/opt/store/claude/2.1.339/bun-claude',
+          available: true,
+          reason: 'Running Claude Code 2.1.339 while 2.1.346 installs'
+        }
+      })
+      expect(installNeeded(entry)).toEqual({ request: '2.1.346', version: '2.1.346' })
+      const line = rowLine(entry)
+      expect(line).toMatchObject({
+        state: 'not-installed',
+        text: '2.1.346 is not installed · running 2.1.339',
+        tone: 'warning'
+      })
+      expect(line.title).toContain('Running Claude Code 2.1.339 while 2.1.346 installs')
+    })
+
+    it('a System install runs unmodified, on on-device voice', () => {
+      const line = rowLine(
+        claude({
+          selection: { source: 'system' },
+          resolved: {
+            source: 'system',
+            version: '2.1.346',
+            path: '/usr/local/bin/claude',
+            available: true
+          }
+        })
+      )
+      expect(line.text).toBe(
+        '/usr/local/bin/claude · 2.1.346, the version ClaudeUI tested · runs unmodified: on-device voice'
+      )
+    })
+
+    it('a missing Tested copy offers Install like the others', () => {
+      const entry = claude({
+        managed: [],
+        resolved: nothing('managed', 'Claude Code 2.1.346 is not installed')
+      })
+      expect(installNeeded(entry)).toEqual({ request: '2.1.346', version: '2.1.346' })
+      expect(rowLine(entry)).toMatchObject({ state: 'not-installed', tone: 'warning' })
+    })
   })
 
   it('System reads the path and how the version compares with the one ClaudeUI tested', () => {
@@ -238,29 +315,15 @@ describe('the row line (one line, the active side only)', () => {
     expect(systemVerdict(pi())).toBeNull()
   })
 
-  it('an unusable System selection says why; only Claude Code has a bundled copy to run', () => {
-    const reason = 'pi 0.80.0 is older than 0.87.4, the oldest ClaudeUI supports'
-    expect(
-      rowLine(pi({ selection: { source: 'system' }, resolved: nothing('system', reason) }))
-    ).toMatchObject({ state: 'unavailable', text: reason, tone: 'danger' })
-
-    const claude = pi({
-      id: 'claude',
-      selection: { source: 'system' },
-      resolved: {
-        source: 'bundled',
-        version: '2.1.280',
-        path: '/opt/claude',
-        available: true,
-        reason: 'No usable System Claude Code found'
-      }
-    })
-    expect(rowLine(claude)).toMatchObject({
-      state: 'fallback',
-      text: 'No usable System Claude Code found; running the bundled copy',
-      tone: 'warning'
-    })
-  })
+  it.each(['pi', 'claude'] as const)(
+    '%s: an unusable System selection says why, and nothing runs instead',
+    (id) => {
+      const reason = `${id} 0.80.0 is older than 0.87.4, the oldest ClaudeUI supports`
+      expect(
+        rowLine(pi({ id, selection: { source: 'system' }, resolved: nothing('system', reason) }))
+      ).toMatchObject({ state: 'unavailable', text: reason, tone: 'danger' })
+    }
+  )
 
   it('an unavailable harness says so', () => {
     expect(

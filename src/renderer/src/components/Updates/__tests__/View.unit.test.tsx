@@ -102,7 +102,7 @@ describe('A · release build', () => {
       '3.9.1-pre.13 → 3.9.1-pre.14'
     )
     expect(within(appRow()).getByTestId('UpdatesPanel.status')).toHaveTextContent(
-      'Downloaded. Ships Claude Code 2.1.341.'
+      'Downloaded. Tested with Claude Code 2.1.341.'
     )
     fireEvent.click(byId('UpdatesPanel.primary', 'restart'))
     expect(props.appActions.onRestartUpdate).toHaveBeenCalled()

@@ -373,8 +373,13 @@ class HarnessStore {
   /**
    * Install `version` (exact, or `latest`). An exact version shows in the pill
    * at once; `latest` shows when its first progress event names the version.
+   * `reinstall` installs again over a valid copy (Claude Code's skipped voice patch).
    */
-  install = async (id: HarnessId, version: string): Promise<void> => {
+  install = async (
+    id: HarnessId,
+    version: string,
+    opts: { reinstall?: boolean } = {}
+  ): Promise<void> => {
     const exact = version !== 'latest' && version !== 'tested'
     if (exact) {
       const key = installKey({ id, version })
@@ -388,7 +393,9 @@ class HarnessStore {
     const pendingKey = exact ? installKey({ id, version }) : null
     if (pendingKey) this.requested.add(pendingKey)
     try {
-      const result = await window.api.installHarness(id, version)
+      const result = opts.reinstall
+        ? await window.api.installHarness(id, version, { reinstall: true })
+        : await window.api.installHarness(id, version)
       const key = installKey(result)
       if (result.status === 'installed') {
         this.completed(result)

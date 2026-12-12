@@ -20,8 +20,8 @@ bump, the brief adds:
 
 - Spec: the handoff doc's slice — the pin files from the engine checklist and the owner's rulings from the
   compatibility round.
-- Developer test: the engine checklist's gates plus `scripts/gates.sh`; for Claude Code also `bun run update-cli`
-  (boot probe) and `node scripts/check-patches-cross-platform.mjs`.
+- Developer test: the engine checklist's gates plus `scripts/gates.sh`; for Claude Code also `bun run update-claude`,
+  `bun scripts/verify-claude-install.mjs` and the matcher on all six keys (`references/claude-code.md`).
 
 ## `orch-verifier` — the real app on the new version
 

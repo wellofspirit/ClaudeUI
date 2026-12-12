@@ -67,7 +67,8 @@ src/
     shared/sync/       — the wire types both sides fold: channels.ts (the closed
                          channel set), reducer.ts, state.ts, stream.ts, sync-client.ts,
                          sync-decision.ts, client-registry.ts, events.ts
-    voice/             — on-device speech-to-text for opencode and pi (ADR-101):
+    voice/             — on-device speech-to-text for every engine (ADR-101; Claude Code's
+                         fallback when its binary cannot dictate, ADR-127):
                          worker/ (the voice worker: protocol server, LocalAgreement preview,
                          segmented final pass, sherpa loader), local-voice-server.ts (the
                          host's one worker), pack-store.ts + pack-installer.ts (the speech
@@ -127,15 +128,14 @@ src/
                          stubs, factories, helpers, setup (installs the SQLite driver)
   e2e/flows/           — layer-3 E2E tests
   integration/         — layer-4 integration tests (real engine binaries, gated)
-vendor/                — rebundled bun-claude + engine source checkouts (not checked in);
-                         opencode and pi live in ~/.claude/ui/harnesses (ADR-082)
-scripts/               — build-time helpers (extract-cli, rebundle-cli, ensure-opencode/pi
-                         over the harness installer,
+vendor/                — engine source checkouts (not checked in); every engine binary,
+                         Claude Code included, lives in ~/.claude/ui/harnesses
+                         (ADR-082, ADR-127)
+scripts/               — build-time helpers (ensure-claude/opencode/pi/antigravity over the
+                         harness installer, verify-claude-install.mjs for CI,
                          build-server.mjs for the two server artifacts,
                          verify-bun-sqlite.ts for driver conformance,
                          app-shot.mjs for real-app verification)
-patch/                 — cli.js content-regex patches (registry: lib/patch-registry.mjs,
-                         run by apply-all.mjs)
 ```
 
 ## Host seams
@@ -206,8 +206,9 @@ A partial catalog of `src/core/services/`; `src/core/services/CLAUDE.md` holds t
 | `sync-seed.ts`                                                                                                  | Seeds canonical state's file/query-sourced fields at boot (settings, session registry, sidebar directories) so a `sync-full` is complete before any client connects (phase 4b)                       |
 | `logger.ts`                                                                                                     | File + ring-buffer logging (the debug WINDOW is `src/main/services/log-viewer.ts`)                                                                                                                   |
 | `mermaid-tool.ts` / `mockup-tool.ts`                                                                            | Hosted MCP tools for diagram + UI-mockup rendering (ADR-007)                                                                                                                                         |
-| `voice-stream-client.ts`                                                                                        | The cli.js voice-server TCP protocol; the base of the relay's push-fed client                                                                                                                        |
-| `voice-relay.ts`                                                                                                | Voice relay per capture owner: renderer-pushed PCM (desktop `voice:audio` IPC, web `voice-audio` frame) in, transcripts back to that owner                                                           |
+| `voice-stream-client.ts`                                                                                        | The voice TCP protocol the on-device worker speaks (ADR-101); `VoiceTransport`, the contract every voice client keeps                                                                                |
+| `dictate-voice-client.ts`                                                                                       | Claude Code's cloud dictation through `dictate` control requests (ADR-127); the relay moves a capture to the on-device worker when the binary or the session cannot dictate                          |
+| `voice-relay.ts`                                                                                                | Voice relay per capture owner: renderer-pushed PCM (desktop `voice:audio` IPC, web `voice-audio` frame) in, transcripts back to that owner; socket or `dictate` per the session's endpoint           |
 
 What deliberately stayed in `src/main/services/` — the RUNTIME modules that are Electron
 or are the desktop's own.

@@ -886,7 +886,7 @@ const RECOGNISED_200K_ALIASES = new Set(['best', 'opusplan'])
  * recommendation — Opus on Max, Sonnet on Pro, both native-1M — so it sizes at
  * 1M too; before this a reloaded `default` session read 200K until its first
  * system/init. Only the fallback before cli.js reports what an alias resolves
- * to for this account (ADR-100); re-verify this set on claudeCliVersion bumps.
+ * to for this account (ADR-100); re-verify this set on Claude Code bumps.
  */
 const IMPLICIT_1M_ALIASES = new Set(['default', 'fable', 'haiku', 'opus', 'sonnet'])
 

@@ -1,7 +1,7 @@
 /**
- * Fabricate harness payloads on disk for resolver tests (ADR-082): a vendored
- * `vendor/claude-cli` directory (or a stale `vendor/<id>-cli` a test proves is
- * ignored), or a managed store version with its `install.json`. The
+ * Fabricate harness payloads on disk for resolver tests (ADR-082): a stale
+ * `vendor/<id>-cli` directory a test proves is ignored, or a managed store
+ * version with its `install.json`. The
  * executables are empty files; nothing here is ever run.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'

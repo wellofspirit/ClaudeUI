@@ -1,7 +1,7 @@
 /**
  * Settings › Harnesses › Installed (ADR-082 §2-§4, §7; mockup `8bf84c23`
- * design 1): one row per harness, each with a source segment (Bundled or
- * ClaudeUI | System) and a version control, plus the page's own actions
+ * design 1): one row per harness, each with a source segment (ClaudeUI |
+ * System) and a version control, plus the page's own actions
  * (Detect again, and the install progress pill at the top right).
  *
  * The rows are the page's one setting item; the actions are its header
@@ -168,7 +168,7 @@ const installName = (p: HarnessInstallProgress): string => `${HARNESS_LABEL[p.id
 
 const VERSION_WIDTH = 'w-[168px]'
 
-/** A value the user cannot change: Bundled Claude Code. */
+/** A version the user cannot change: Antigravity's copy is locked to the tested one. */
 function LockedVersion({ text, title }: { text: string; title: string }): React.JSX.Element {
   return (
     <span
@@ -290,7 +290,7 @@ function HarnessRow({
   // Latest + Automatically is allowed, with a warning (ADR-082 §6).
   const autoLatest = state.snapshot ? autoLatestWarning(entry, state.snapshot.updates.mode) : false
 
-  const onSource = (source: 'bundled' | 'managed' | 'system'): void => {
+  const onSource = (source: 'managed' | 'system'): void => {
     if (!writable || source === entry.selection.source) return
     void harnessStore.setSelection(id, { source })
   }
@@ -342,14 +342,7 @@ function HarnessRow({
   )
 
   let version: React.JSX.Element
-  if (id === 'claude') {
-    version = (
-      <LockedVersion
-        text={entry.bundledVersion ? `Bundled · ${entry.bundledVersion}` : 'Bundled'}
-        title="Claude Code's bundled copy moves with ClaudeUI releases"
-      />
-    )
-  } else if (!hasVersionChoice(id)) {
+  if (!hasVersionChoice(id)) {
     version = (
       <LockedVersion
         text={entry.manifest.tested}
@@ -392,6 +385,11 @@ function HarnessRow({
       ? `Installing ${failed.version} failed: ${failed.reason ?? 'unknown error'}`
       : line.text
   const lineTone = active ? 'normal' : failed ? 'danger' : line.tone
+  // ADR-127: a ClaudeUI copy of Claude Code whose voice patch was skipped can be installed again.
+  const reinstallVersion =
+    id === 'claude' && entry.resolved.source === 'managed' && entry.patchSkipped
+      ? entry.resolved.version
+      : null
   const description = (
     <>
       <span
@@ -404,6 +402,22 @@ function HarnessRow({
         }`}
       >
         {lineText}
+        {reinstallVersion && !active && (
+          <>
+            {' · '}
+            <button
+              type="button"
+              data-testid="HarnessRow.reinstall"
+              data-id={reinstallVersion}
+              disabled={!writable}
+              title="Download this version again and retry ClaudeUI's voice patch"
+              onClick={() => void harnessStore.install(id, reinstallVersion, { reinstall: true })}
+              className="text-accent hover:text-accent-hover transition-colors cursor-default disabled:opacity-40"
+            >
+              Reinstall
+            </button>
+          </>
+        )}
         {need && !active && (
           <>
             {' · '}

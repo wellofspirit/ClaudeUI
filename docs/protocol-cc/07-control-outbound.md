@@ -144,9 +144,8 @@ unknown-subtype.
   holds all the words. A dictation ends after two minutes of audio and is dropped after 15 s with no
   request. It is behind the server flag `tengu_virtual_pancake` (`qP()` @5825847; off → the
   unsupported-subtype fallback) and answered only on a host-owned local stdin that does not persist
-  frames. The schema text says that a public build answers it only for the VS Code extension. This is
-  cli.js's own route to the voice pipeline that `voice_server_start` (patched, below) exposes over TCP.
-  ClaudeUI does not use it.
+  frames. The schema text says that a public build answers it only for the VS Code extension. ClaudeUI
+  sends it since ADR-127, on a binary its installer patched: the full entry is `dictate`, below.
 - **`update_queued_message`** `{message_uuid, priority?: "now" | "next" | "later", before_message_uuid?}`
   (handler @36378821, `P9n()` @34383951). Moves a queued user message: a new priority, or ahead of
   another queued message. A frame that carries `content` or no change is malformed. It answers
@@ -1016,49 +1015,88 @@ kind (`7d:fable`) rather than keying on a model id (ADR-071 §6).
 
 ---
 
-### `voice_server_start` (patched)
+### `dictate` (2.1.330+, `@internal`; sent by ClaudeUI since ADR-127)
 
-Start the internal voice-transcription TCP server. Added by `patch/voice-server/`.
+cli.js's own cloud dictation, with the service and sign-in of `/voice`: the host records the audio and
+cli.js returns text. Nothing is pushed: every transcript is the answer to a request, so the host polls by
+sending audio. Answered only on a host-owned local stdin that does not persist frames, and refused in a
+cloud-hosted session.
 
-**Anchor:** `~12859247`. **No Zod schema**.
+**Gate, by version.** The dispatch's `dictate` case opens with a check that sends the unsupported-subtype
+error when it fails.
 
-**Request:**
+- **2.1.330:** the server flag `tengu_virtual_pancake` (`qP()` @5825847).
+- **2.1.334** (the last JS build, and ClaudeUI's floor): `if(!BE()){…fw(ee,"dictate");continue}` with
+  `BE(){return _s()&&S("tengu_binary_reef",!1)}`, i.e. the `claude-vscode` entrypoint **and** the
+  `tengu_binary_reef` flag. External builds compile out flag overrides, so no environment variable opens it.
+- **2.1.339+ (AOT):** the gate is inlined into the case: a call (the flag lookup), a compare with a constant
+  cell, an `=== "off"` string test, then a call returning a boolean, all branching to one reject block.
 
-```json
-{ "subtype": "voice_server_start" }
+Anthropic's binary answers ClaudeUI (entrypoint `claude-desktop`) with an error whose message is
+`Unsupported control request subtype: dictate` and whose `error_code` is `unsupported_request`. ClaudeUI's
+install-time patch replaces the gate's opening call with a branch past it (01 §1.12, ADR-127); the patched
+copy's `version.json` lists `dictate`. A 2.1.334 or System install stays unpatched.
+
+**Request** (one `op` per request):
+
+```jsonc
+{ "subtype": "dictate", "op": "start", "language": "en", "max_seconds": 600 }
+// language?: the dictation language. max_seconds?: at most 600; default 120.
+{ "subtype": "dictate", "op": "audio", "pcm": "<base64>" }
+// pcm: 16 kHz mono signed 16-bit little-endian, at most 64,000 bytes decoded (two seconds).
+{ "subtype": "dictate", "op": "stop" }
+{ "subtype": "dictate", "op": "cancel" }
 ```
 
-**Response (success):**
+**Response (success), to every op:**
 
-```json
-{ "port": 54321 } // 127.0.0.1:<port>, random port. Idempotent.
+```jsonc
+{
+  "status": "ok" | "unavailable",
+  "reason": "not_signed_in", // with "unavailable"
+  "text": "…",               // the finalized transcript so far; the reply to `stop` holds all the words
+  "interim": "…",            // the words still forming
+  "done": true               // the capture ended: stop, cancel, or the max_seconds limit
+}
 ```
 
-**Protocol (TCP):** newline-delimited JSON. Client sends `{"type":"voice_start","language":"en"}`, `{"type":"audio","data":"<base64 PCM>"}`, `{"type":"voice_stop"}`. Server pushes `{"type":"ready"}`, `{"type":"transcript","text","isFinal"}`, `{"type":"error","message"}`, `{"type":"closed"}`.
+`unavailable` reasons: `provider`, `nonessential_traffic`, `not_available_here`, `policy` (`allow_voice_mode`
+off, or `voice.enabled: false`), `launcher_started`, `not_signed_in`, `started_by_session`, `not_started`,
+`connection_failed`.
 
-**Timing:** fast to bind.
+**Offline answers** (probed on the patched 2.1.346, no sign-in, the API base URL a closed local port):
 
-**QueryHandle:** `q.voiceServerStart()`.
+- `audio` or `stop` before `start`: `status: "unavailable"`, `reason: "not_started"`;
+- `start`: `status: "unavailable"`, `reason: "not_signed_in"`;
+- `cancel`: `{status: "ok", text: "", interim: "", done: true}`.
+
+**Lifecycle and timing.** `start` opens the voice_stream connection, with up to 6 s to prepare and 4 s to
+open. One capture at a time per process. A capture ends at `max_seconds` of audio, and one with no request
+for 15 s is cancelled. `cancel` answers without the network.
+
+**ClaudeUI.** `QueryHandle.dictate(request, timeoutMs)`; a refused request rejects with a
+`ControlRequestError` whose `code` is the reply's `error_code` (`src/core/sdk/control.ts`).
+`DictateVoiceClient` (`src/core/services/dictate-voice-client.ts`) drives a capture: `start` with
+`max_seconds: 600` (15 s timeout); one `audio` request in flight, frames that arrive meanwhile sent together
+in requests of at most 64,000 bytes (10 s timeout each; a timeout ends the capture with the text so far);
+`stop` with the socket client's finalize budget (8 s plus a quarter of the audio's length); `cancel`,
+best effort, when the capture's owner goes or the session ends. `unsupported_request`, or `unavailable` for
+`provider`, `nonessential_traffic`, `not_available_here` or `not_signed_in` (an API-key login), moves the capture to the on-device worker
+(ADR-101) through the relay (`src/core/services/voice-relay.ts`) with the audio buffered so far.
+`ClaudeSession` offers this transport only when the binary it spawned lists `dictate` (01 §1.12). The wire
+log keeps neither the audio nor the words (01 §1.8).
+
+**QueryHandle:** `q.dictate(request, timeoutMs)`.
 
 ---
 
-### `voice_server_stop` (patched)
+### `voice_server_start` / `voice_server_stop` (retired with ADR-127)
 
-**Anchor:** `~12860400`. Added by `patch/voice-server/`.
-
-**Request:**
-
-```json
-{ "subtype": "voice_server_stop" }
-```
-
-**Response (success):**
-
-```json
-{ "stopped": true }
-```
-
-**QueryHandle:** `q.voiceServerStop()`.
+ClaudeUI's own subtypes, added by its `voice-server` JS patch through 2.1.334; Anthropic's binary never had
+them. `voice_server_start` answered `{port}` of a TCP server on `127.0.0.1` speaking newline-delimited JSON
+(`voice_start`, `audio`, `voice_stop` in; `ready`, `transcript`, `error`, `closed` out), and
+`voice_server_stop` answered `{stopped: true}`. The patch went with the rebundling pipeline; `dictate`
+replaces it. ClaudeUI's on-device voice worker (ADR-101) still speaks that TCP protocol.
 
 ---
 
@@ -1596,8 +1634,7 @@ cli.js arms a 5-minute (`Fc1 = 300000` ms) timer per non-result message. If fire
 | `launchUltrareview(args, {confirm})`        | `ultrareview_launch`                  |
 | `stopTask(id)`                              | `stop_task`                           |
 | `backgroundTask(toolUseId)`                 | `background_tasks`                    |
-| `voiceServerStart()`                        | `voice_server_start`                  |
-| `voiceServerStop()`                         | `voice_server_stop`                   |
+| `dictate(request, timeoutMs)`               | `dictate`                             |
 | `getUsage()`                                | `get_usage`                           |
 | `mcpServerStatus()`                         | `mcp_status`                          |
 | `toggleMcpServer(n, enabled)`               | `mcp_toggle`                          |

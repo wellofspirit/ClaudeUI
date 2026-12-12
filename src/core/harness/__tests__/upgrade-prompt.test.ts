@@ -8,15 +8,16 @@
 import { describe, expect, it } from 'vitest'
 import type { HarnessId, HarnessStateEntry } from '../../../shared/harness-types'
 import { harnessInstallable } from '../installable'
+import { harnessManifest } from '../manifests'
 import { upgradeCandidates } from '../upgrade-prompt'
 
 function entry(id: HarnessId, patch: Partial<HarnessStateEntry> = {}): HarnessStateEntry {
   return {
     id,
     manifest: { tested: '1.0.0', floor: '1.0.0', ceiling: '2.0.0' },
-    selection: id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' },
+    selection: { source: 'managed', version: 'tested' },
     resolved: {
-      source: id === 'claude' ? 'bundled' : 'managed',
+      source: 'managed',
       version: null,
       path: null,
       reason: 'not installed',
@@ -111,9 +112,17 @@ describe('upgradeCandidates', () => {
 })
 
 describe('harnessInstallable', () => {
-  it('is never true for Claude Code, which is bundled', () => {
-    expect(harnessInstallable('claude', 'win32', 'x64')).toBe(false)
-    expect(harnessInstallable('claude', 'darwin', 'arm64')).toBe(false)
+  it("follows the manifest for Claude Code (ADR-127): Anthropic's six glibc/macOS/Windows builds", () => {
+    const listed = Object.keys(harnessManifest('claude').platforms)
+    for (const platform of ['darwin', 'linux', 'win32']) {
+      for (const arch of ['arm64', 'x64']) {
+        expect(harnessInstallable('claude', platform, arch)).toBe(
+          listed.includes(`${platform}-${arch}`)
+        )
+      }
+    }
+    expect(harnessInstallable('claude', 'linux', 'ia32')).toBe(false)
+    expect(harnessInstallable('claude', 'freebsd', 'x64')).toBe(false)
   })
 
   it('follows the manifest for opencode (Windows on arm64 runs the x64 build) and pi', () => {

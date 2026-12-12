@@ -10,8 +10,7 @@
  * With FAKE_INSTALL=1 the run starts with the `bun install` stage, whose nested
  * postinstall prints its own `[i/3]` and `✗ native deps failed` lines (the
  * real thing does, bun streams them); `installfail` fails there (exit 1) and
- * `installhang` hangs there. The built app carries `claude-cli/version.json`
- * holding FAKE_CLI_VERSION (none in mode `nocli`).
+ * `installhang` hangs there.
  * `FAKE_SAY`, when set, is printed as the last output line: the rebuilder reports
  * a chunk's last line only, so a line mid-chunk may never be anyone's `lastLine`,
  * but the report after the build ends always carries the last one.
@@ -30,14 +29,14 @@ if (install) {
   say('[1/3] electron install')
   say('[2/3] native deps')
   say('  ✗ native deps failed (exit 1)')
-  say('[3/3] ensure-cli ‖ ensure-opencode ‖ ensure-pi')
+  say('[3/3] ensure-claude ‖ ensure-opencode ‖ ensure-pi')
   if (mode === 'installhang') {
     fs.writeFileSync(path.join(process.cwd(), 'pid'), String(process.pid))
     setInterval(() => {}, 1000)
     return
   }
   if (mode === 'installfail') {
-    say('  ✗ ensure-cli failed (exit 1)')
+    say('  ✗ ensure-claude failed (exit 1)')
     say('  ✗ bun install failed (exit 1)')
     process.exit(1)
   }
@@ -73,12 +72,6 @@ if (darwin) {
   fs.writeFileSync(path.join(app, 'Contents', 'MacOS', 'ClaudeUI'), 'exe')
 } else fs.writeFileSync(path.join(app, 'ClaudeUI.exe'), 'exe')
 if (mode !== 'unmarked') fs.writeFileSync(path.join(res, 'claudeui-install.json'), process.env.FAKE_MARKER)
-if (mode !== 'nocli') {
-  fs.mkdirSync(path.join(res, 'claude-cli'), { recursive: true })
-  fs.writeFileSync(path.join(res, 'claude-cli', 'version.json'), JSON.stringify({ version: process.env.FAKE_CLI_VERSION }))
-  // Mode 'nobin': version.json without the binary (a half-written ensure-cli).
-  if (mode !== 'nobin') fs.writeFileSync(path.join(res, 'claude-cli', darwin ? 'bun-claude' : 'bun-claude.exe'), 'bin')
-}
 say('[' + (4 + o) + '/' + N + '] stamp install-marker')
 say('build:stage ✓ (' + N + ' stages, 0.1s)')
 if (process.env.FAKE_SAY) say(process.env.FAKE_SAY)

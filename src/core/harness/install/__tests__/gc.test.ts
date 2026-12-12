@@ -54,8 +54,8 @@ function install(id: HarnessId, version: string, ageDays: number, usedDaysAgo?: 
 function gc(
   selection: (id: HarnessId) => HarnessSelection = () => ({ source: 'managed', version: 'tested' }),
   remove?: (dir: string, label: string) => Promise<void>,
-  resolved: (id: HarnessId) => { source: 'bundled' | 'managed'; version: string | null } = () => ({
-    source: 'bundled',
+  resolved: (id: HarnessId) => { source: 'env' | 'managed'; version: string | null } = () => ({
+    source: 'env',
     version: null
   })
 ) {
@@ -87,7 +87,7 @@ describe('collectHarnessGarbage', () => {
     await collectHarnessGarbage({
       now: () => NOW,
       selection: () => ({ source: 'managed', version: 'tested' }),
-      resolved: () => ({ source: 'bundled', version: null }),
+      resolved: () => ({ source: 'env', version: null }),
       invalidate: (id) => invalidated.push(id)
     })
     // opencode lost two versions (one `harness:changed`); pi kept its tested one.
@@ -127,7 +127,7 @@ describe('collectHarnessGarbage', () => {
     const running = install('pi', '0.95.0', 30, 30)
     const other = install('pi', '0.94.0', 30, 30)
     await gc(undefined, undefined, (id) =>
-      id === 'pi' ? { source: 'managed', version: '0.95.0' } : { source: 'bundled', version: null }
+      id === 'pi' ? { source: 'managed', version: '0.95.0' } : { source: 'env', version: null }
     )
     expect(fs.existsSync(running)).toBe(true)
     expect(fs.existsSync(other)).toBe(false)

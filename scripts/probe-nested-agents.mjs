@@ -3,7 +3,7 @@
  *
  * Run: PROBE_MODEL=claude-haiku-4-5-20251001 PROBE_DIR=<scratch dir> node scripts/probe-nested-agents.mjs
  *
- * Needs the vendored binary (`vendor/claude-cli/`); spends real tokens (three short agent
+ * Needs ClaudeUI's managed Claude Code (`bun run ensure-claude`); spends real tokens (three short agent
  * runs). Companion to `probe-agent-respawn.mjs` / `probe-agent-resume.mjs`. Feeds ADR-073 §7
  * (nested agents in the roster) and protocol-cc 04 §4.5.
  *
@@ -44,7 +44,7 @@ import { join } from 'node:path'
 // checklist tools. Must be set before the helper spawns.
 process.env.CLAUDEUI_TEST_ENTRYPOINT = 'claude-desktop'
 process.env.CLAUDE_CODE_ENABLE_TODO_TOOLS ??= 'true'
-const { createStreamingQuery } = await import('../patch/test-helpers.mjs')
+const { createStreamingQuery } = await import('./lib/claude-stream-query.mjs')
 
 const DIR = process.env.PROBE_DIR || join(tmpdir(), 'probe-nested-agents')
 const CWD = join(DIR, 'cwd')

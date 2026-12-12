@@ -870,12 +870,12 @@ describe('AutomationManager — scheduling & runtime', () => {
     mgr.stopAll()
   })
 
-  it('records the stderr lines of a process that died, Voice lines left out (A5)', async () => {
+  it('records the stderr lines of a process that died (A5)', async () => {
     const { mgr } = await freshManager()
     mgr.load()
     sdkMode = {
       kind: 'stderrThenThrow',
-      stderr: 'sandbox required but unavailable\n[Voice:Patch] chatter\n',
+      stderr: 'sandbox required but unavailable\n\n',
       error: 'cli.js exited with code=1 signal=null'
     }
     mgr.upsert(makeAutomation({ id: 'stderr-1' }))

@@ -4,7 +4,8 @@
  *
  * A harness is a candidate when all of these hold:
  *
- *   - it is not Claude Code (still bundled);
+ *   - it is not Claude Code: its boot install fetches the version its
+ *     selection asks for (ADR-127, `install/claude-boot-install.ts`);
  *   - this profile has at least one session on it (`session_meta.engine_id`);
  *   - nothing runs for it now (the resolver's `available`);
  *   - its selection is ClaudeUI's copy (`managed`): a System selection that

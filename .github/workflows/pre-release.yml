@@ -144,16 +144,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
-      - name: Read claude CLI version
-        id: cli-version
+      # Claude Code's managed copy (ADR-127), as setup-workspace caches it.
+      - name: Read Claude Code's tested version
+        id: claude-version
         shell: bash
-        run: echo "version=$(node -p "require('./package.json').claudeCliVersion")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "require('./src/shared/harness-manifests/claude.json').tested")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache claude CLI source binary
+      - name: Cache Claude Code's managed copy
         uses: actions/cache@v6
         with:
-          path: .cache/claude-cli
-          key: ${{ runner.os }}-claude-cli-src-${{ steps.cli-version.outputs.version }}
+          path: ~/.claude/ui/harnesses/claude/${{ steps.claude-version.outputs.version }}
+          key: ${{ runner.os }}-${{ runner.arch }}-claude-${{ steps.claude-version.outputs.version }}-${{ hashFiles('src/core/harness/install/claude-*.ts', 'src/core/harness/install/sources.ts', 'src/core/harness/install/macos-codesign.ts') }}
 
       - name: Cache Electron binaries
         uses: actions/cache@v6
@@ -171,6 +172,12 @@ jobs:
 
       - name: Install dependencies
         run: bun install
+
+      # ADR-127: the tested Claude Code installed, patched and answering
+      # `dictate` on this runner (setup-workspace runs the same step).
+      - name: Verify Claude Code install
+        shell: bash
+        run: bun scripts/verify-claude-install.mjs
 
       - name: Stamp version into package.json
         run: |
@@ -280,16 +287,11 @@ jobs:
       # runs inside it). Host-native, no `--target`: bun cannot extract a foreign
       # runtime from a Windows host (ADR-061 §4) and neither leg needs one.
       #
-      # Unlike the linux legs below, these two DO carry `vendor/claude-cli`. The
-      # rebundled `bun-claude` exists on mac and windows (ADR-006), and
-      # `locateBunClaude()` reads `<appPath>/vendor/claude-cli/bun-claude[.exe]`
-      # off the very app path `resolveAppPath()` (src/server/main.ts) settles on
-      # for a compiled executable — the directory holding `out/renderer`, i.e. the
-      # stage root — so the staged layout is runnable as shipped. opencode and
-      # pi are not shipped (ADR-082 §8): a fresh server has none until an
-      # admin installs them from Settings › Harnesses › Installed, into the
-      # server's own managed store. What the server does NOT carry is a Claude
-      # sign-in: `setHostAuth(null)` leaves that seam empty, so cli.js uses the
+      # No harness is shipped (ADR-082 §8; Claude Code since ADR-127): a fresh
+      # server installs Claude Code's tested version into its own managed store
+      # at boot, and an admin installs the others from Settings › Harnesses ›
+      # Installed. What the server does NOT carry is a Claude sign-in:
+      # `setHostAuth(null)` leaves that seam empty, so cli.js uses the
       # deployment box's own credentials.
       - name: Build server executable (macOS)
         if: matrix.platform == 'mac'
@@ -307,8 +309,6 @@ jobs:
           STAGE="${{ matrix.server_name }}"
           mkdir "$STAGE"
           cp -r dist/server-bin/. "$STAGE/"
-          mkdir "$STAGE/vendor"
-          cp -r vendor/claude-cli "$STAGE/vendor/claude-cli"
           bun scripts/stamp-install-marker.mjs "$STAGE" --platform server
           zip -r -y "$STAGE.zip" "$STAGE"
 
@@ -333,8 +333,6 @@ jobs:
         run: |
           $stage = "${{ matrix.server_name }}"
           Copy-Item -Recurse -Path dist/server-bin -Destination $stage
-          New-Item -ItemType Directory -Path "$stage/vendor" | Out-Null
-          Copy-Item -Recurse -Path vendor/claude-cli -Destination "$stage/vendor/claude-cli"
           bun scripts/stamp-install-marker.mjs $stage --platform server
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
@@ -347,18 +345,11 @@ jobs:
 
   # Headless `claudeui-server` for linux x64 + arm64, each compiled host-natively
   # (arm64 hosted runners are free for public repos; bun cross-targets exist but
-  # are unnecessary here). The tarball holds the executable alone: it resolves
-  # its app path to the directory holding `out/renderer`, where Claude Code would
-  # sit under `vendor/claude-cli`, and it does NOT: rebundle-cli is a
-  # documented clean skip for ELF (bun's ELF standalone layout is
-  # unimplemented), so there is no patched linux bun-claude and the Claude
-  # engine is missing from the LINUX artifact specifically — fail-closed rather
-  # than silently unpatched (a System Claude Code can be selected instead).
-  # opencode and pi ship with no server (ADR-082 §8): an admin installs
-  # them from Settings › Harnesses › Installed into the deployment box's
-  # managed store. The mac and windows server zips
-  # assembled in the `build` job above DO ship Claude Code, because those hosts
-  # can rebundle.
+  # are unnecessary here). The tarball holds the executable alone. No harness
+  # ships with any server (ADR-082 §8; Claude Code since ADR-127): a fresh
+  # server installs Claude Code's tested version into the deployment box's
+  # managed store at boot, and an admin installs the others from Settings ›
+  # Harnesses › Installed.
   server:
     name: Linux server build (${{ matrix.arch }})
     needs: version
@@ -389,18 +380,17 @@ jobs:
             ${{ runner.os }}-${{ runner.arch }}-bun-
             ${{ runner.os }}-bun-
 
-      - name: Read claude CLI version
-        id: cli-version
+      # Claude Code's managed copy (ADR-127), as setup-workspace caches it.
+      - name: Read Claude Code's tested version
+        id: claude-version
         shell: bash
-        run: echo "version=$(node -p "require('./package.json').claudeCliVersion")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "require('./src/shared/harness-manifests/claude.json').tested")" >> "$GITHUB_OUTPUT"
 
-      - name: Cache claude CLI source binary
+      - name: Cache Claude Code's managed copy
         uses: actions/cache@v6
         with:
-          path: .cache/claude-cli
-          # runner.arch matters: one fixed path per version, and an x64 ELF
-          # restored onto the arm runner would be extracted as if native.
-          key: ${{ runner.os }}-${{ runner.arch }}-claude-cli-src-${{ steps.cli-version.outputs.version }}
+          path: ~/.claude/ui/harnesses/claude/${{ steps.claude-version.outputs.version }}
+          key: ${{ runner.os }}-${{ runner.arch }}-claude-${{ steps.claude-version.outputs.version }}-${{ hashFiles('src/core/harness/install/claude-*.ts', 'src/core/harness/install/sources.ts', 'src/core/harness/install/macos-codesign.ts') }}
 
       # postinstall downloads the Electron binary even though this job never
       # runs it; the os-only restore key hits ci.yml's ubuntu gates cache (the
@@ -418,6 +408,12 @@ jobs:
 
       - name: Install dependencies
         run: bun install
+
+      # ADR-127: the tested Claude Code installed, patched and answering
+      # `dictate` on this runner (setup-workspace runs the same step).
+      - name: Verify Claude Code install
+        shell: bash
+        run: bun scripts/verify-claude-install.mjs
 
       - name: Stamp version into package.json
         run: |
@@ -559,12 +555,11 @@ jobs:
             ⚠️ This is a pre-release build for testing. Not recommended for general use.
 
             The `claudeui-server-*` artifacts are the headless server: linux x64 and
-            arm64 as `.tar.gz`, macOS arm64 and Windows x64 as `.zip`. None ships opencode
-            or pi: an admin installs them from Settings › Harnesses › Installed in the
-            server's web UI. The mac and Windows zips ship the Claude Code engine — the
-            patched `bun-claude` builds on those hosts, and no linux one exists yet — and it
-            signs in with whatever `claude` credentials already exist on that machine; the
-            server manages no Claude account of its own.
+            arm64 as `.tar.gz`, macOS arm64 and Windows x64 as `.zip`. None ships a coding
+            engine: an admin installs opencode, pi and Antigravity from Settings › Harnesses › Installed in the
+            server's web UI. Each server installs Claude Code itself on first start, into
+            its own managed store, and signs it in with whatever `claude` credentials
+            already exist on that machine; the server manages no Claude account of its own.
             Unpack the mac zip with `unzip` or Finder so the executable bits survive
             (Python's `zipfile` drops them).
 

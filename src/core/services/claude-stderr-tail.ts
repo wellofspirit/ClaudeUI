@@ -5,7 +5,6 @@
  * dispatched Claude agent (`dispatch-claude-targets.ts`) and an automation run
  * (`automation-manager.ts`); a session keeps its own stderr handling.
  */
-import { logger } from './logger'
 
 /** How much of the process's stderr a failure quotes: its last lines, each cut short. */
 const CLAUDE_STDERR_TAIL_LINES = 12
@@ -30,11 +29,6 @@ export function claudeStderrTail(log: (line: string) => void): ClaudeStderrTail 
       for (const raw of chunk.toString().split('\n')) {
         const line = raw.trim()
         if (!line) continue
-        // The voice patch's own chatter, as `ClaudeSession` files it.
-        if (line.includes('[Voice:Patch]')) {
-          logger.debug('Voice', line)
-          continue
-        }
         log(line)
         lines.push(line.slice(0, CLAUDE_STDERR_LINE_CHARS))
       }

@@ -21,42 +21,45 @@ See `src/core/sdk/query.ts`, `src/core/sdk/protocol.ts`, `src/core/sdk/args.ts`,
                  │
                  ▼
 ┌─────────────────────────────────────────┐
-│ cli.js (Node subprocess)                │
-│  13MB minified CommonJS,                │
-│  extracted from the upstream            │
-│  claude-code Bun binary                 │
+│ cli.js (native subprocess)              │
+│  Anthropic's Claude Code executable:    │
+│  a Bun binary, compiled ahead of time   │
+│  since 2.1.339                          │
 └─────────────────────────────────────────┘
 ```
 
-cli.js is not an interactive binary in this mode — it is a JSON-RPC-like protocol engine. It reads newline-delimited JSON off stdin, emits newline-delimited JSON on stdout, and writes human-readable diagnostics to stderr.
+cli.js is not an interactive binary in this mode — it is a JSON-RPC-like protocol engine. It reads newline-delimited JSON off stdin, emits newline-delimited JSON on stdout, and writes human-readable diagnostics to stderr. This manual keeps the name cli.js for the program, whatever form the executable takes.
 
 ### The executable
 
-`cli.js` runs inside a rebundled Bun standalone binary — `bun-claude[.exe]` — produced by `scripts/rebundle-cli.mjs`. We spawn it directly; no Node wrapper, no argv injection of a JS path:
+ClaudeUI spawns Anthropic's official Claude Code executable directly: ClaudeUI's managed copy, `bun-claude[.exe]` (the name is kept from the rebundled builds), or a System install. No Node wrapper, no argv injection of a JS path:
 
 ```
 <bun-claude> <flags>...
 ```
 
-Because `cli.js` is embedded in the binary and Bun's loader resolves its own baked `file:///` URLs natively, we ship no separate Node shims, no vendored ripgrep, no separate `.node` addons — they all ride along inside the Bun binary.
+Through 2.1.334 the executable was a Bun standalone binary whose module graph carried cli.js as minified JS chunks, and ClaudeUI extracted, patched and rebundled them (ADR-006, retired). Since 2.1.339 Anthropic compiles the whole program ahead of time: the executable holds a `BUNAOT01` machine-code image and no JS source, so there is nothing to extract (§1.12). ClaudeUI runs the official bytes, with one instruction changed at install time to open cli.js's own `dictate` control request (§1.12, 07 §7.3; **ADR-127** in `docs/adr/harness-installs.md`). Everything cli.js needs at run time (ripgrep, its `.node` addons) rides inside the executable; ClaudeUI ships none of it.
 
-Rationale: **[ADR-006](../adr/claude-engine.md)**. The previous pipeline unwrapped `cli.js` and spawned it under Electron-as-Node (`ELECTRON_RUN_AS_NODE=1`) with a `Module._resolveFilename` shim redirecting Bun's virtual paths to our vendored locations — fragile against CI-baked absolute paths that the shim didn't cover.
+Before ADR-006, ClaudeUI unwrapped `cli.js` and spawned it under Electron-as-Node (`ELECTRON_RUN_AS_NODE=1`) with a `Module._resolveFilename` shim redirecting Bun's virtual paths to our vendored locations — fragile against CI-baked absolute paths that the shim didn't cover.
 
 ### Where the binary lives on disk
 
-| Mode                       | Path                                                       |
-| -------------------------- | ---------------------------------------------------------- |
-| Dev (`bun run dev`)        | `<projectRoot>/vendor/claude-cli/bun-claude[.exe]`         |
-| Production (installed app) | `<Resources>/claude-cli/bun-claude[.exe]` (extraResources) |
-| Production fallback        | `<app.asar.unpacked>/vendor/claude-cli/bun-claude[.exe]`   |
+The app carries no Claude Code, in development or packaged (ADR-127). Claude Code resolves like opencode, pi and Antigravity (ADR-082 §2): the env override, then the user's selection.
 
-Resolved by `locateBunClaude()` in `src/core/sdk/locate.ts`. `locateCliJs()` is kept as a deprecated alias returning the same path — lingering external callers.
+| Selection                                                      | Path                                                                                                                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ClaudeUI's copy: Tested (default), Latest, or an exact version | `~/.claude/ui/harnesses/claude/<version>/bun-claude[.exe]`, beside `version.json` and `install.json` (`CLAUDEUI_HARNESS_STORE` moves the store root) |
+| System                                                         | The `claude` harness detection found (`src/core/harness/detect/`), e.g. the upstream installer's `~/.local/bin/claude`                               |
 
-`CLAUDEUI_CLAUDE_CLI=<path>` overrides all three rows, in dev and in a packaged build: the app spawns that binary instead (a relative path resolves against the cwd; a path that names no file falls back to the table with one warning). This is how the app runs against Anthropic's unpatched binary. What the spawned binary can do is read from the `version.json` beside it (§1.12, "version.json `patches`"); the official binary has none, so the app treats it as unpatched.
+Resolved by `resolveHarness('claude')` in `src/core/harness/resolve.ts`; `locateBunClaude()` and `locateClaudeLaunch()` in `src/core/sdk/locate.ts` delegate to it. When nothing resolves they return where the Tested copy would be, so the spawn error names that path. `locateCliJs()` is kept as a deprecated alias returning the same path — lingering external callers.
+
+**Tested-pin bridge** (ADR-127): when the selection is the Tested version and it is not installed yet (an app update moved the pin), the resolver answers with the newest installed managed version in `[floor, ceiling)`, with the reason "Running Claude Code <x> while <tested> installs". Only when no managed version is installed is Claude Code unavailable. At core boot, `src/core/harness/install/claude-boot-install.ts` starts one background install of the selected or Tested version when it is missing (managed selection, no env override; a no-op under `CLAUDEUI_DISABLE_HARNESS_DETECTION=1`).
+
+`CLAUDEUI_CLAUDE_CLI=<path>` overrides the selection, in dev and in a packaged build: the app spawns that binary instead (a relative path resolves against the cwd; a path that names no file falls back to the selection with one warning). This is how the app runs against Anthropic's unpatched binary. What the spawned binary can do is read from the `version.json` beside it (§1.12, "version.json `patches`"); the official binary and a System install have none, so the app treats them as unpatched.
 
 ### How the binary gets there
 
-`bun run ensure-cli` is the chained pipeline: `extract-cli.mjs` (download upstream Bun binary, concatenate the JS chunks out of its `__BUN`/`.bun` section) → `patch/apply-all.mjs` (the content-regex patches in `patch/`) → `rebundle-cli.mjs` (re-inject the patched chunks into the Bun binary + ad-hoc codesign + clear quarantine on macOS) → `boot-probe.mjs` (the rebuilt binary must boot offline and print its init and result lines; warn-only on macOS for now). A binary a running process holds is renamed into `vendor/.claude-cli-trash/` instead of being overwritten, and swept by a later run. Cache key: `package.json#claudeCliVersion`. Full details in §1.12 below.
+ClaudeUI's harness installer (`src/core/harness/install/`) downloads Anthropic's binary for the chosen version, checks its size and SHA-256 (and, for the Tested version, the reviewed digest in `src/shared/harness-manifests/claude.json`), checks Anthropic's signature on macOS, then applies the `dictate` patch when it can do so safely. Development runs the same installer: `bun run ensure-claude` (`postinstall` runs it) installs the Tested version, and `bun run update-claude` reinstalls it. Full details in §1.12 below.
 
 ---
 
@@ -147,6 +150,8 @@ Everything else is optional, except `--forward-subagent-text`, which follows the
 | Var                                     | Source                                                  | Effect                                                                                                                                                                                                                                                                                                           |
 | --------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `CLAUDE_CODE_ENTRYPOINT=claude-desktop` | `buildEnv()`, always (`APP_ENTRYPOINT`)                 | Claude Desktop's entrypoint. Also half of the `oauth_token_refresh` gate (08 §8.7).                                                                                                                                                                                                                              |
+| `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`  | `buildEnv()`, always                                    | Since 2.1.345 a non-interactive run stops before continuing a session another account or API key started; this lets it continue (multi-account resumes across accounts on purpose). Older builds ignore it.                                                                                                      |
+| `DISABLE_AUTOUPDATER=1`                 | The launch of ClaudeUI's managed copy (`resolve.ts`)    | Keeps cli.js's own updater from replacing the verified copy in the store; updates go through the installer (ADR-127). A System install keeps its own update policy.                                                                                                                                              |
 | `CLAUDE_CODE_OAUTH_TOKEN` and four more | `buildEnv()`, multi-account without an endpoint profile | The active account's host-owned token with its scopes, plan, tier and `CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH=1`, on Claude Desktop's contract (02 §2.14, "Host-owned OAuth token"). `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_CUSTOM_HEADERS` are removed. No readable token = the spawn is refused. |
 | `DEBUG=1`                               | `buildEnv()` when `DEBUG_CLAUDE_AGENT_SDK` is set       | Enables cli.js's internal debug trace.                                                                                                                                                                                                                                                                           |
 | `NODE_OPTIONS`                          | Deleted                                                 | Prevents the child from inheriting debug attach / loader flags that would confuse startup. Harmless under Bun but kept for defensive consistency.                                                                                                                                                                |
@@ -249,6 +254,8 @@ Default capacity 1000 entries. Override with `options.wireLogCapacity` — bump 
 
 The two outbound frames that carry an OAuth token are recorded masked (`[redacted]`): the values of `update_environment_variables` (06 §6.7) and the `accessToken` of an `oauth_token_refresh` answer (08 §8.7).
 
+A `dictate` capture (07 §7.3) is recorded without its audio or words (`src/core/sdk/dictate-wire.ts`): `audio` requests and their answers are not recorded one by one but collapse into one `{type: 'dictate_audio', count}` line before the next other `dictate` op, and every other `dictate` answer is recorded with its `text` and `interim` masked to their lengths. `DEBUG_SDK` prints mask them the same way.
+
 ---
 
 ## 1.9 Signals
@@ -304,184 +311,107 @@ const status = await handle.mcpServerStatus()
 
 ---
 
-## 1.12 Build pipeline: extract → patch → rebundle
+## 1.12 Install pipeline: download → verify → patch
 
-How `bun-claude[.exe]` gets produced. Architectural rationale: **[ADR-006](../adr/claude-engine.md)**.
+How ClaudeUI's managed `bun-claude[.exe]` gets into the store. Decision: **ADR-127** (`docs/adr/harness-installs.md`), which retired ADR-006's extract → patch → rebundle pipeline. The code is `src/core/harness/install/`: `acquireClaude` in `sources.ts`, the procedure in `claude-patch.ts`, the matcher in `claude-dictate-gate.ts` and the differential test in `claude-quick-test.ts`.
 
 ```
-downloads.claude.ai/claude-code-releases/<ver>/<plat>/claude[.exe]   (upstream Bun binary)
+downloads.claude.ai/claude-code-releases/<ver>/manifest.json         (checksum + size per platform key)
+downloads.claude.ai/claude-code-releases/<ver>/<key>/claude[.exe]    (Anthropic's binary)
           │
           ▼
-scripts/extract-cli.mjs                  (concat every JS chunk out of the Bun payload)
+acquireClaude                            (size + SHA-256 against Anthropic's manifest, and against
+                                          claude.json's reviewed digest for the Tested version;
+                                          macOS: Anthropic's Developer ID signature)
           │
           ▼
-vendor/claude-cli/cli.js                 (~1,630 minified ESM chunks joined by
-                                          `// @bun-chunk <name>` delimiter lines)
+<staging>/claude-official[.exe]          (never modified)
           │
           ▼
-patch/apply-all.mjs                      (content-regex patches, idempotent;
-                                          structural check, not a whole-file parse)
+patchClaudePayload                       (quick test → matcher → clone + one-instruction write
+                                          → ad-hoc re-sign on macOS → quick test)
           │
           ▼
-scripts/rebundle-cli.mjs                 (split back on the delimiters, Node syntax-check every
-                                          CHANGED chunk, re-inject each into its own module
-                                          slot in a fresh copy of the Bun binary;
-                                          auto-codesign on macOS)
-          │
-          ▼
-vendor/claude-cli/bun-claude[.exe]       (shipped artifact — spawned natively)
+~/.claude/ui/harnesses/claude/<ver>/bun-claude[.exe]  + version.json + install.json
 ```
 
-> **Packaging changed at 2.1.261.** Through 2.1.241 the module graph held ONE monolithic
-> wrapped-CJS `cli` module (~28 MB) plus a handful of assets, and the pipeline swapped that
-> single module's bytes. 2.1.261 (Bun 1.4.1) ships **1,815 modules** — 1,631 minified ESM
-> chunks with per-chunk JSC bytecode, plus ~184 non-JS assets. Everything below describes the
-> chunked reality; anything you remember about "the wrapped IIFE" is history.
+### Versions and pins
 
-### Directory layout
+- **Version list.** The npm registry's abbreviated metadata for `@anthropic-ai/claude-code` (`src/core/harness/install/upstream.ts`): `dist-tags.latest` is Latest, and the versions up to it in `[floor, ceiling)` are the exact choices. A version only on another dist-tag is not offered.
+- **Binaries.** Only from `downloads.claude.ai`, over HTTPS with no redirects (`CLAUDE_DOWNLOADS` in `download.ts`).
+- **Pin.** `src/shared/harness-manifests/claude.json`: `tested`, `floor` (2.1.334, the last JS build: an escape hatch for hosts where the AOT builds do not start, such as x64 CPUs without AVX2/BMI2, Linux with `vm.overcommit_memory=2` or a low `ulimit -d`, or Rosetta), `ceiling`, and per platform key the Tested build's `binarySha256` and `size`, copied from Anthropic's manifest at bump time.
+- **Platform keys.** `claudePlatformKey(platform, arch)` in `sources.ts`: `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, `win32-x64`. Linux means glibc; musl hosts are unsupported.
 
-| Path                                 | Role                                                                                                                                                                                             |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `vendor/claude-cli/bun-claude[.exe]` | Rebundled Bun binary — what ClaudeUI actually spawns. Never checked in; regenerated by `bun run ensure-cli`.                                                                                     |
-| `vendor/claude-cli/cli.js`           | All JS chunks concatenated behind `// @bun-chunk` delimiter lines, post-patch. Kept on disk for debugging, grepping, and `/bundle-analyzer`. Not shipped — already baked into `bun-claude`.      |
-| `vendor/claude-cli/version.json`     | Upstream version + extraction metadata + path to the cached source binary (`sourceBinary` feeds the rebundler in pipeline mode) + `patches`, the patches the build carries (§1.12).              |
-| `scripts/extract-cli.mjs`            | Downloads the per-platform Bun binary (SHA-verified against the manifest; cached under `.cache/claude-cli/` keyed on version), concatenates every JS chunk out of its Bun section.               |
-| `scripts/rebundle-cli.mjs`           | Splits the patched concat and re-injects each chunk into its module slot. PE writer shrinks the section + strips the Authenticode cert; Mach-O writer pads to original section size + codesigns. |
-| `patch/`                             | Content-regex patches against the concatenated `cli.js` (the set is in §1.12). Idempotent; safe to re-run. Per-patch READMEs carry the bundle-analyzer anchors.                                  |
+### Acquire
 
-### Bun standalone serialization (reverse-engineered from Bun's `src/StandaloneModuleGraph.zig`)
+1. Fetch `<ver>/manifest.json` as untrusted JSON. Its `version` must be the requested one, and `platforms[<key>]` must carry a 64-hex `checksum` and a positive integer `size`. For the Tested version both must equal `claude.json`'s `binarySha256` and `size`.
+2. Refuse a `size` over 1 GiB (`CLAUDE_MAX_BINARY_BYTES`) or the install's budget. Download `<ver>/<key>/claude[.exe]`; the byte count must equal `size` and the SHA-256 must equal `checksum`.
+3. Move it into the payload as `claude-official[.exe]` (mode 0755). On macOS, before it ever runs, `verifyCodeSignature` (`macos-codesign.ts`) requires Anthropic's Developer ID signature with Team ID `Q6L2SF6YDW` (`ANTHROPIC_TEAM_ID`), for every version; a mismatch fails the install. Windows Authenticode is not checked.
+4. The patch step (below), progress phase `patching` between `verifying` and `checking`.
+5. Write `version.json`. The installer's `--version` probe then runs `bun-claude`, the file sessions will run, and commits the version directory. `install.json` records `verified: 'reviewed'` for the Tested version and `'publisher'` otherwise; either covers the official bytes, before the patch.
 
-The serialized module graph lives inside a container section (`.bun` on PE, `__BUN,__bun` on Mach-O, `.bun` section or EOF overlay on ELF) as:
+The managed copy is about 330 MB per version (about 660 MB while the clone exists) and is collected by the store's GC like the other engines' copies.
 
-```
-[u64 blobLen (LE)] [blob] [padding to container alignment]
+### The patch: opening the `dictate` gate
 
-blob = [data buffer] [Offsets: 32 bytes] [Magic: 16 bytes "\n---- Bun! ----\n"]
+cli.js has its own cloud dictation behind the `dictate` control request (07 §7.3), but Anthropic's binary answers every entrypoint ClaudeUI could use with `Unsupported control request subtype: dictate`. The patch changes one instruction: the call that opens the gate becomes a branch past it.
 
-Offsets (LE):
-  byte_count         : u64         // size of data buffer (excludes Offsets + Magic)
-  modules_ptr.off    : u32         // offset into data buffer where modules table starts
-  modules_ptr.len    : u32         // modules table byte length (entries × 52)
-  entry_point_id     : u32         // index of the entry module
-  argv_ptr.off       : u32         // baked compile-exec-argv offset
-  argv_ptr.len       : u32
-  flags              : u32
+**Where the gate is (`claude-dictate-gate.ts`).** Byte and bit patterns only, no disassembler, and the file is never loaded whole (positional reads in 8 MB windows, yielding to the event loop between them):
 
-Module table entries (52 bytes each, back-to-back):
-  name                       : StringPointer (u32 off, u32 len)
-  contents                   : StringPointer
-  sourcemap                  : StringPointer
-  bytecode                   : StringPointer        // JSC bytecode (optional)
-  module_info                : StringPointer
-  bytecode_origin_path       : StringPointer
-  encoding                   : u8                   // 0=binary, 1=latin1
-  loader                     : u8                   // 1=js, 10=napi, ...
-  module_format              : u8
-  side                       : u8                   // 0=server, 1=client
-```
+- **Image.** Scan for `BUNAOT01` and take the first occurrence that is a header: format version (u32 at +72) 5 or 6, and `size` (u64 at +32), `codeOffset` (+40) and `codeSize` (+48) inside the file. The x64 runtimes also carry the magic as an immediate in code, which the bounds rule out. A JS build (2.1.334) has no image: "no compiled-code image was found".
+- **Architecture** from the file's own header (PE `Machine`, Mach-O `cputype`, ELF `e_machine`), which must match the host's; anything else is "no pattern".
+- **Anchor.** Bun's compiler emits `x === "dictate"` as two inline 32-bit compares, `"dict"` (0x74636964) at +0 and `"tate"` (0x65746174) at +3. x64: `cmp dword [reg], "dict"`, then within 28 bytes `cmp dword [reg+3], "tate"` and `jne rel32`. arm64: `movz/movk` pairs building both constants, `cmp`, `b.ne`.
+- **Shape.** The fall-through after that branch is the `dictate` case, and it must open with a call (`E8 rel32` / `bl`). The forward branches over the next 160 bytes (x64 `0F 8x rel32`) or 40 words (arm64 b.cond, cbz/cbnz, tbz/tbnz, b) whose targets lie more than 0x80 past the call: the most common target, with at least two hits, is the reject block; the gate ends after the last branch to it.
+- **Fail closed.** Exactly one anchor must have that shape; none or several means "pattern not found". Short `jcc rel8` forms and unknown image versions also fail.
+- **Replacement.** x64: the 5-byte call becomes `E9 rel32` to the gate end. arm64: the `bl` becomes `b imm26`. `GATE_MATCHER_REVISION` is bumped when the rules change.
 
-StringPointer offsets are **relative to the data buffer start** (`data_start = magic_offset - 32 - byte_count`). Each string is written with a trailing `\0` in the buffer (length excludes the terminator). No integrity checks — no hashes, no compression, no signatures over the graph. The only alignment rule: when `bytecode.len > 0`, `bytecode.off % 128 == 120` or JSC segfaults on load.
+The research version of this matcher found exactly one gate of the same shape (three reject branches; arm64 100 bytes, x64 92 bytes) in 2.1.339, 2.1.341 and 2.1.346 on darwin-arm64, linux-x64 and win32-x64, and in all six keys of 2.1.346, at offsets that move a lot between versions.
 
-`bytecode`, `module_info` and `bytecode_origin_path` are read as **lengths only**, never as bytes: the rebundle drops all three (it emits `{off:0,len:0}`), and 2.1.317 (Bun 1.4.x) made `bytecode.len` span from that module's bytecode start to the start of the contents region — up to 105 MB per module, ~259 GB over the 2,942 entries, where 2.1.308's largest was 14 MB. `module_info` reads `[0,0]` there too (2.1.308: `[off,0]`). Copying what those fields point at SIGKILLs the reader before the writer runs.
+**Differential quick test (`claude-quick-test.ts`).** One offline stream-json exchange: `initialize`, `dictate {op:'start', language:'en'}`, `dictate {op:'cancel'}`, in a throwaway home (HOME, USERPROFILE, APPDATA, XDG_CONFIG_HOME and CLAUDE_CONFIG_DIR inside it), with an env allowlist (PATH, the temp dirs, LANG, SystemRoot, SystemDrive, windir) plus `ANTHROPIC_BASE_URL=http://127.0.0.1:9`, a fake `ANTHROPIC_API_KEY`, `CLAUDE_CODE_MAX_RETRIES=0`, `DISABLE_AUTOUPDATER=1` and `CLAUDE_CODE_ENTRYPOINT=claude-desktop`. Nothing reaches the network. 60 s for the whole exchange (a fresh executable's first run can wait on an antivirus scan); the process tree is killed and its exit awaited before the file is touched.
 
-**`flags` and the Bun 1.4 optional records.** Bun 1.4 chains optional records _after_ the module table, each gated by a `flags` bit (`Flags` in `StandaloneModuleGraph`):
+| Outcome       | When                                                                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `cannot-run`  | No `initialize` answer: the binary does not start on this host                                                                            |
+| `unsupported` | `start` errors with `error_code: 'unsupported_request'`, or a message starting `Unsupported control request subtype` (the gate is closed) |
+| `works`       | `start` answers `status: 'ok'` or `'unavailable'` (offline: `unavailable` / `not_signed_in`), and `cancel` answers `ok` with `done: true` |
+| `broken`      | Anything else                                                                                                                             |
 
-| Bits | Meaning                                                                                                                                                                                                                                     |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0–3  | `DISABLE_DEFAULT_ENV_FILES`, `DISABLE_AUTOLOAD_BUNFIG`, `DISABLE_AUTOLOAD_TSCONFIG`, `DISABLE_AUTOLOAD_PACKAGE_JSON` — behavioural; **must be preserved**.                                                                                  |
-| 4–10 | `SOURCE_TEXT_CONTIGUOUS`, `HAS_SOURCE_HASHES`, `HAS_BUILTIN_BYTECODE`, `HAS_BYTECODE_STRING_TABLE`, `HAS_STARTUP_MODULE_COUNT`, `HAS_MODULE_INFO_STRING_TABLE`, `CROSS_COMPILED_BYTECODE` — each declares a trailing record we do not emit. |
+**Procedure (`claude-patch.ts`),** in the install's private staging directory:
 
-The 2.1.261 binary ships `flags = 0x3ff`, 2.1.285 (Bun 1.4.3) `0x1bff`, 2.1.308 `0x1fff` and 2.1.317 `0x3fff`: bits 11–13 are new and not identified in the table above (Bun's enum names are not in the binary — no `HAS_SOURCE_HASHES`/`CROSS_COMPILED_BYTECODE` string survives stripping). They are dropped with the rest, and the `0xf` output loads and runs (`--version`, the boot probe, the voice probe and the live patch harness all pass; at 2.1.317 a `0x200f` build — bit 13 kept — boots identically, so the bit is not a trailing-record selector we can observe, and it changes nothing we can measure either way). Our writer emits none of the optional records, so it writes `flags & 0xf`. Copying the flags verbatim while omitting the records makes the loader parse whatever follows the table as record data — **empirically a segfault before `main`**.
+1. Quick-test `claude-official`. `cannot-run` fails the install ("Claude Code <v> cannot run on this computer … Choose an older version or a System install."). `works` means upstream opened `dictate` itself: it is installed unmodified with `patches: ['dictate']`. `broken` skips the patch. `unsupported` goes on.
+2. Run the matcher. No pattern skips the patch.
+3. Clone `claude-official` to `bun-claude` (`COPYFILE_FICLONE`, falling back to a copy; a file that has run is never patched, since macOS caches code signatures per vnode), check that the bytes at the offset are the expected call, write the replacement, and on macOS re-sign ad hoc (`codesign --force --sign -`; this drops Anthropic's hardened runtime and entitlements, and the binary runs without them).
+4. Quick-test `bun-claude`. `works` keeps it and deletes `claude-official`; anything else restores the official binary as `bun-claude` and skips the patch.
 
-### Per-platform container wrappers
+**Skipping the patch is not a failure.** The install succeeds with Anthropic's binary, unmodified and with its signature; `version.json` records `patchSkipped` (for example "Cloud voice is unavailable with Claude Code 2.1.334: ClaudeUI could not apply its voice patch (no compiled-code image was found). Voice uses on-device transcription."), the `done` progress carries it as `notice`, and Settings › Harnesses offers Reinstall. Voice then uses the on-device worker (ADR-101). One log line records version, platform, outcome and offset, never bytes. System installs are never patched.
 
-| Platform            | Container             | Wrapper                                                                                                                 |
-| ------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Windows (PE)        | `.bun` section        | 8-byte LE blob size, then blob, then padding to FileAlignment. Authenticode cert table appended after the last section. |
-| macOS (Mach-O)      | `__BUN,__bun` section | 8-byte LE blob size, then blob. `__LINKEDIT` + `LC_CODE_SIGNATURE` data follow the `__BUN` segment.                     |
-| Linux (ELF, new)    | `.bun` section        | 8-byte LE blob size, then blob.                                                                                         |
-| Linux (ELF, legacy) | File overlay at EOF   | Blob, then 8-byte LE total-byte-count (distinct from the `byte_count` in Offsets).                                      |
+`scripts/verify-claude-install.mjs` (every CI runner) and `src/integration/sdk-contract/claude-install.integration.test.ts` (gated) check an installed copy through `claude-verify.ts`: `version.json` lists `dictate`, a fresh quick test answers `works`, and the bytes at the recorded offset are the replacement for the one gate the matcher finds once the recorded original is put back in memory.
 
-### Extraction
+### Retired: the extract → patch → rebundle pipeline (through 2.1.334)
 
-`scripts/extract-cli.mjs` downloads the per-platform binary (SHA-verified against `downloads.claude.ai/claude-code-releases/<ver>/manifest.json`), locates the `__BUN`/`.bun` section, walks the module table, and writes every **JS module (`loader == 1`)** to `vendor/claude-cli/cli.js` — in table order, each preceded by a delimiter line:
-
-```
-// @bun-chunk B:/~BUN/root/chunk-w7xy78n9.js
-<chunk contents, byte-verbatim, always ends with \n>
-// @bun-chunk B:/~BUN/root/cli
-<chunk contents>
-```
-
-The delimiter is `// @bun-chunk ` + the exact module name + `\n`, nothing else on the line. Chunk bytes are copied verbatim with no separator of their own — every chunk already ends with `\n`, so the next delimiter always starts at column 0. Extraction fails loudly if any JS module violates the assumptions that makes the split lossless: contents empty, not newline-terminated, containing a byte ≥ 0x80, `encoding != 1` (latin1), a duplicate module name, or a `// @bun-chunk ` line of its own. At 2.1.261 the win32-x64 binary yields 1,631 chunks / 32.4 MB.
-
-Module names are **host-specific**: Bun mounts its standalone FS at `B:/~BUN/root/` on Windows and `/$bunfs/root/` on macOS and Linux, and the chunk set differs per platform too (2.1.261: 1,631 chunks on win32-x64, 1,650 on darwin-arm64). Nothing downstream may key on the prefix — matching `// @bun-chunk B:` is what red-lighted every non-Windows job on the 2.1.261 bump, with extraction and all 14 patches succeeding and only the guard failing. The delimiter and its header predicate are defined once, in `scripts/lib/chunk-format.mjs`, imported by extract-cli, apply-all and rebundle-cli; `src/main/__tests__/chunk-format.test.ts` pins both namespaces.
-
-Native `.node` addons stay inside the Bun binary and get re-injected intact; cli.js loads them from its own module graph. They are no longer extracted as loose copies (ADR-098: voice capture moved into the renderer, so nothing in the Electron main process loads them).
-
-`version.json` records `{ version, source, sourceBinary, extractedAt, cliSize, cliSha256, form: "chunked", chunkCount }` (`cliSize`/`cliSha256` describe the concat file).
-
-### Caching
-
-The **source binary** is cached under `.cache/claude-cli/claude-<version>-<platform>[.exe]` and reused when its SHA256 matches the manifest. `extract-cli.mjs --force` ignores the cache and re-downloads. CI workflows (`pre-release.yml`, `release.yml`) persist this directory across runs keyed on `package.json#claudeCliVersion`.
-
-**No `vendor/` cache shortcut.** `ensure-cli` always runs the full extract → patch → rebundle → boot-probe chain. Patches often change while `claudeCliVersion` stays pinned, and patch application is idempotent, so caching intermediate artifacts buys nothing and invites staleness bugs (e.g. the version.json `sourceBinary` absolute path breaking after cache restore). Warm pipeline runs in ~4 s (`rebundle-cli.mjs` alone ~270 ms, the boot probe ~1.5 s); cold adds the ~60 s binary download.
-
-### Rebundling
-
-`scripts/rebundle-cli.mjs` mirrors the extractor on the writer side:
-
-1. Parse the container to locate the Bun section (PE `.bun` or Mach-O `__BUN,__bun`).
-2. Read the existing `[u64 blobLen][blob]`, parse the module graph into an editable structure.
-3. Split `vendor/claude-cli/cli.js` on its `// @bun-chunk <name>` delimiter lines into a `name → contents` map, and replace the `contents` of every `loader == 1` module with its entry. A guardrail rejects an input whose first line isn't a `// @bun-chunk <module>` delimiter (catches a stale wrapped-form file from a pre-2.1.261 extractor, whose header was `// @bun @bytecode`). The chunk-name set must match the binary's JS-module name set **exactly** — missing/extra names are reported and abort the rebundle, because a silent mismatch would ship an unpatched or stale chunk.
-4. **Syntax-check every changed chunk**: for each JS module whose new bytes differ from the original binary's, parse it with `node --input-type=module --check` over stdin (each chunk is standalone ESM; no evaluation or import resolution). Failure names the chunk and prints Node's diagnostic. Typical patched builds change a handful of chunks, so the check costs well under a second; zero changed chunks skips it. This is the pipeline's _only_ real syntax gate — `patch/apply-all.mjs` can no longer parse the concat as one program.
-5. Lay out a fresh blob:
-   - Emit each module's name, contents and sourcemap back-to-back, each with a `\0` terminator — except that `encoding == 2` (UTF-16LE) contents start at an even offset (one zero pad byte when needed). Bun casts UTF-16 contents to `[]u16` in place, so an odd address panics the binary (`cast_slice: … is not aligned to 2`, SIGABRT) the moment that module loads; upstream pads them the same way. The writer is `scripts/lib/standalone-blob.mjs`, and `rebundle-cli.mjs` re-reads the written blob and aborts if any module is misaligned.
-   - **Drop bytecode** — plus `module_info` and `bytecode_origin_path`, which exist only to serve it: all three `StringPointer`s become `{off: 0, len: 0}`. Bun recompiles from source on first run (+~1-2 s cold-start; blob 127 MB → ~38 MB at 2.1.261). Also sidesteps the `offset % 128 == 120` alignment rule.
-   - **Emit no optional records** and mask the trailer to `flags & 0xf` (see the flags table above). Carrying `0x3ff` forward without the records segfaults Bun at startup.
-   - Emit the argv blob (compile-time argv, e.g. 19 bytes at 2.1.321; skipped when empty) with terminator, the modules table (52 bytes per entry, same order, new StringPointers), the 32-byte Offsets struct (`byte_count` = current blob length, excluding Offsets + Magic), and the 16-byte magic.
-6. Write the container:
-   - **PE**: shrink the `.bun` section to fit the new blob, update the section header's `VirtualSize`/`SizeOfRawData`, zero the `IMAGE_DATA_DIRECTORY[Security]` to strip the now-invalid Authenticode cert reference, zero the optional-header checksum, update `SizeOfImage`. At 2.1.261: 209 MB → 124 MB.
-   - **Mach-O**: overwrite the `__BUN` section contents with `[new blob][zero padding]`, keeping section size unchanged. `__LINKEDIT` and the code-signature blob stay at their original file offsets. Output size = input size.
-7. Post-write (macOS only): `codesign --force --sign - <output>` (ad-hoc signature — required for Apple Silicon execution) and `xattr -c <output>` (clear quarantine). Cross-compiling Mac binaries from non-Mac hosts skips this with a warning.
-
-Pipeline mode (`node scripts/rebundle-cli.mjs` with no args): reads `sourceBinary` from `vendor/claude-cli/version.json`, reads the patched `cli.js` from the same directory, writes `bun-claude[.exe]` alongside. `--verbose` dumps the full module inventory (~1,800 lines — off by default). NO-OP mode (`--noop <input> <output>`) reuses the original module contents unchanged and skips the concat entirely; it still drops bytecode and masks the flags, so a runnable `--noop` output is the writer-symmetry smoke test.
-
-Module inventory (confirmed at 2.1.261, Windows PE x64): 1,815 modules — 1,631 JS (`loader == 1`: 1,627 `chunk-*.js`, the `cli` entry, `image-processor.js`, `audio-capture.js`, `hooks-worker.js`) and 184 non-JS assets (`.md`, `.zst`, `.node`, `.html`, …). At 2.1.268 the same shape holds with different counts: 1,834 modules — 1,652 JS, 182 non-JS assets. Non-JS modules round-trip verbatim, and the counts are re-derived from the binary on every extract, so nothing in the pipeline is pinned to them.
-
-**If the rebundler fails on a new Bun version**, check Bun's `StandaloneModuleGraph` source for format changes (Zig through 1.3, Rust from 1.4). The 52-byte module struct and 32-byte Offsets struct have been stable across recent Bun releases but have changed historically (pre-1.3.7 modules were 36 bytes), and Bun 1.4 added the flag-gated optional records described above.
-
-### Patch registry
-
-Content-regex patches under `patch/` (registry: `PATCH_REGISTRY` in `patch/lib/patch-registry.mjs`, run by `patch/apply-all.mjs`), applied between the extract and rebundle steps. The current set:
-
-| Patch                   | What it adds to cli.js                                                                               |
-| ----------------------- | ---------------------------------------------------------------------------------------------------- |
-| `subagent-streaming`    | Forwards subagent stream_events + messages that would otherwise be swallowed by internal aggregation |
-| `voice-server`          | Adds internal TCP voice-transcription server, control subtypes `voice_server_start`/`stop`           |
-| `bash-output-streaming` | Pushes Bash output to stream_event immediately instead of buffering 2s                               |
-
-Retired: `ci-path-remap` (obsolete once cli.js runs inside its native Bun runtime — ADR-006), `sandbox-network-fix` (upstream's "no allowed domains = no network" semantics kept deliberately), `team-streaming` (dir removed). Deleted at 2.1.280: `usage-relay` (the native `get_usage` handler answered before the injected branch, so the patch was dead code — 07 §7.3), `request-usage` (`stream_event` `message_start` / `message_delta` carry the same per-request usage, and nothing read its log), and `taskstop-notification`, `incomplete-session-resume-fix`, `mcp-tool-refresh`, whose fixes are upstream and whose apply scripts had been no-ops. Replaced by a native surface at 2.1.280: `background-task` (native `background_tasks`, 07 §7.3), `rate-limit-relay` (native `rate_limit_event.rate_limit_info.unifiedWindows`, 03 §3.11), `mcp-status` (a `reload_plugins` after initialize connects plugin MCP servers, 07 §7.4), `queue-control` (every user frame carries a client `uuid`, so native `command_lifecycle` frames report when a queued message is consumed — 03 §3.21 — and `cancel_async_message` takes one back by that uuid — 07 §7.3). Removed 2026-09-27 by owner ruling: `subprocess-proxy-strip`, which stripped the in-app proxy from Bash/MCP/LSP child env; the in-app proxy now reaches cli.js's children, as a shell-set proxy does on the unpatched binary. Removed 2026-09-27 by owner ruling: `skip-securestorage`, which forced cli.js's credential store to the plaintext file named by `CLAUDE_SECURESTORAGE_CONFIG_DIR` when `SKIP_SECURESTORAGE` was set, so cli.js read and refreshed each multi-account file itself. Multi-account now hands cli.js the active account's token through `CLAUDE_CODE_OAUTH_TOKEN` and the app keeps it fresh (02 §2.14, 08 §8.7), as Claude Desktop does. Removed 2026-09-28 by owner ruling: `automode-verdict`, which emitted `system/permission_allowed` when the auto-mode classifier allowed a call and flagged no-verdict decisions with `no_verdict`; allow verdicts were not worth a patch, and the denial half is native `permission_denied` (04 §4.25).
-
-Patches operate on the chunk concat at `vendor/claude-cli/cli.js` — a plain text search-and-replace across all ~1,630 chunks at once, so a patch neither knows nor cares which chunk its anchor lives in. Two consequences of the 2.1.261 chunking worth remembering when re-anchoring: code that used to sit in one file is now split across chunks and crosses module boundaries as `import`/`export` bindings, and a single minified name may now be reused in several chunks — an anchor that was unique in the monolith may match more than once, so `verify pattern matches exactly once` earns its keep. When the minifier changes variable names between versions, a patch fails with "cannot locate anchor" — update that patch's regex using its README's bundle-analyzer anchors.
-
-`patch/apply-all.mjs` finishes with a **structure** check (starts with a `// @bun-chunk <module>` delimiter line, more than 1,000 of them), not a parse — the concat is not a single program. Actual syntax validation is per-changed-chunk inside `scripts/rebundle-cli.mjs`, which runs immediately after in the same `ensure-cli` chain.
-
-`apply.mjs` conventions:
-
-1. Read `vendor/claude-cli/cli.js`, check for `/*PATCHED:<name>*/` marker (idempotency).
-2. Find code by **content patterns/string literals** — never char offsets or minified names.
-3. Extract minified variable names dynamically from regex captures.
-4. Use `const V = '[\\w$]+'` for matching minified identifiers.
-5. Verify pattern matches exactly once, apply replacement with marker, write back.
-
-Register new patches in `PATCH_REGISTRY` (`patch/lib/patch-registry.mjs`), with a `marker` regex that matches every `/*PATCHED:…*/` comment the patch's apply script writes and no other patch's; `src/main/__tests__/patch-registry.test.ts` fails otherwise. Skills for patch work: `/bundle-analyzer` (locate targets in minified cli.js), `/patch-readme` (per-patch README with anchors), `/patch-test-harness` (behavioral tests).
+Until ADR-127, `bun run ensure-cli` downloaded the Bun binary, concatenated the JS chunks out of its standalone module graph into `vendor/claude-cli/cli.js`, applied content-regex patches (`subagent-streaming`, `voice-server`, `bash-output-streaming`), re-injected the chunks into the binary as `vendor/claude-cli/bun-claude[.exe]`, and boot-probed it; the packaged app carried that binary. 2.1.339's ahead-of-time build left no JS to extract, so the pipeline, its scripts and the three patches were deleted. ClaudeUI already passes `--forward-subagent-text` (02 §2.1), so subagent text and thinking still arrive as complete messages; the token deltas and the unbuffered Bash output those patches added are gone, and voice moved to `dictate`. The full description of the pipeline and of Bun's standalone module-graph format is this section as of commit `5e7938a4` (`git show 5e7938a4:docs/protocol-cc/01-transport.md`).
 
 ### version.json `patches`
 
-After the structure check, `apply-all.mjs` records which patches the build carries: it searches the patched `cli.js` for each registry entry's `marker` and merges the names it finds, in registry order, into `vendor/claude-cli/version.json` as `patches` (every other field kept; written to a temp file and renamed over the original). It prints the list as one `patches: a, b, c` line, `--quiet` included. The list comes from the bytes, not from the registry: a patch whose apply script finds its fix already upstream writes no marker and is not listed (`taskstop-notification`, `incomplete-session-resume-fix` and `mcp-tool-refresh` read that way at 2.1.280, before they were deleted). `extract-cli.mjs` rewrites version.json without the field on every run, so a binary rebundled without patching carries no `patches`. `rebundle-cli.mjs` reads only `sourceBinary` and ignores the rest.
+The installer writes `version.json` beside the managed binary. A patched copy (2.1.341, linux-x64):
 
-The app reads the list back through `src/core/sdk/harness.ts`: `readHarnessInfo(binaryPath)` parses the version.json beside whatever binary `locateBunClaude()` returns (cached per path until the file's mtime changes), and `harnessHasPatch(name)` answers for the binary the app spawns. A missing or malformed file, or a missing field, reads as version `'unknown'` with no patches, so a surface that needs a patch goes dark rather than failing on use (ADR-030). Anthropic's binary ships no version.json and reads as unpatched. Consumers today: `ClaudeSession.capabilities.voice` requires `voice-server`; `getCliVersion()` reads `version` from the same file.
+```jsonc
+{
+  "version": "2.1.341",
+  "patches": ["dictate"],
+  "patch": {
+    "revision": 1, // GATE_MATCHER_REVISION
+    "arch": "x64",
+    "fileOffset": 158798384, // 0x9771230
+    "original": "e8d9beb106", // call rel32
+    "replacement": "e957000000" // jmp rel32 past the gate
+  }
+}
+```
+
+A skipped patch writes `patches: []` and `patchSkipped` (the user-readable reason) and no `patch`; a binary whose `dictate` upstream already opened writes `patches: ["dictate"]` and no `patch`.
+
+The app reads it back through `src/core/sdk/harness.ts`: `readHarnessInfo(binaryPath)` parses the version.json beside whatever binary `locateBunClaude()` returns (cached per path until the file's mtime changes), and `harnessHasPatch(name)` answers for the binary the app spawns. A missing or malformed file, or a missing field, reads as version `'unknown'` with no patches, so a surface that needs a patch falls back or goes dark rather than failing on use (ADR-030). Anthropic's binary and a System install ship no version.json and read as unpatched. Consumers today: `ClaudeSession` reads `dictate` for the binary it spawned (cloud voice through `dictate`, else the on-device worker), the harness state shows `patches` / `patchSkipped` in Settings › Harnesses, and `getCliVersion()` reads `version` from the same file.
 
 ---
 
@@ -491,7 +421,7 @@ The app reads the list back through `src/core/sdk/harness.ts`: `readHarnessInfo(
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `index.ts`          | Public exports: `query`, `tool`, `createSdkMcpServer`, `locateBunClaude`, `locateCliJs` (deprecated alias), `readHarnessInfo`, `harnessHasPatch`, `getCliVersion`, + types.                                                          |
 | `types.ts`          | `QueryOptions`, `QueryHandle`, `SDKMessage`, `McpServerConfig`, `PermissionUpdate`, `HooksConfig`, etc. `QueryOptions.standaloneExecutable` defaults to `true` — skips `cliPath` argv injection for self-contained binaries.         |
-| `locate.ts`         | Resolves `bun-claude[.exe]` path in dev (`vendor/claude-cli/`) and prod (`<Resources>/claude-cli/`), or the `CLAUDEUI_CLAUDE_CLI` override (§1.1).                                                                                   |
+| `locate.ts`         | Resolves the Claude Code binary through the harness resolver: the `CLAUDEUI_CLAUDE_CLI` override, else the selected managed copy or System install (§1.1).                                                                           |
 | `harness.ts`        | Reads the `version.json` beside the spawned binary: `readHarnessInfo`, `harnessHasPatch`, `getCliVersion` (§1.12, "version.json `patches`").                                                                                         |
 | `args.ts`           | Builds argv. Exact port of sdk.mjs arg-builder (flag order + syntax). `buildEnv()` / `buildSpawnEnv()` merge the `options.env` overlay onto `process.env` and apply the scoped proxy, endpoint, model and host-token env.            |
 | `host-token.ts`     | The multi-account host-token seam: `hostTokenDir()`, `readHostTokenSpawn()`, `ensureHostTokenFresh()`, `HostTokenUnavailableError`, and the `HostTokenSource` the token keeper (`src/core/services/claude-host-token.ts`) publishes. |
@@ -501,6 +431,7 @@ The app reads the list back through `src/core/sdk/harness.ts`: `readHarnessInfo(
 | `create-sdk-mcp.ts` | `createSdkMcpServer()` + `tool()` helpers. Zod-raw-shape passes directly through to `McpServer.registerTool()`.                                                                                                                      |
 | `query.ts`          | Orchestration: spawn child, wire reader/writer, initialize control_request, inbound dispatch, expose QueryHandle.                                                                                                                    |
 | `wire-log.ts`       | Per-query ring buffer of every ndjson line (§1.8). Snapshot via `queryHandle.wireLog()`.                                                                                                                                             |
+| `dictate-wire.ts`   | `DictateWireTap`: what the wire log keeps of `dictate` (§1.8): audio requests collapsed, transcripts masked.                                                                                                                         |
 
 `SDKMessage` is a discriminated union over `type`; each variant carries an index signature (`[k: string]: unknown`) so unknown upstream fields stay forward-compatible. `UnknownSDKMessage` is exported but NOT part of `SDKMessage` — it's for raw stream-json parsing (wire log, tests) where unknown types may appear.
 
