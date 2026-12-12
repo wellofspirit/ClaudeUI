@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import agyManifest from '../../../shared/harness-manifests/antigravity.json'
 
 const { killTreeNow, treeReaped, killProcessTree, harnessListeners, revision, emitEvent, logger } =
   vi.hoisted(() => ({
@@ -155,7 +156,7 @@ const MANAGED: HarnessLaunch = {
 const INIT = {
   protocolVersion: 1,
   agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, load: {} } },
-  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.25' },
+  agentInfo: { name: 'Antigravity ACP Server', version: agyManifest.tested },
   authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }]
 }
 
@@ -426,7 +427,7 @@ function makeHost(
   const gates: FakeAuxGate[] = []
   const dir = { value: path.join(base, 'gem-default') }
   const host = new AgyAuxHost({
-    locate: () => ({ launch: MANAGED, version: '1.5.25' }),
+    locate: () => ({ launch: MANAGED, version: agyManifest.tested }),
     connect: async (launch, opts) => {
       const p = spawnFake(launch, opts, { exitOnEof, diesOnKill })
       spawned.push(p)
@@ -531,7 +532,7 @@ function makeLive(
       ready: false,
       close: async () => {}
     }),
-    locate: () => ({ launch: MANAGED, version: '1.5.25' }),
+    locate: () => ({ launch: MANAGED, version: agyManifest.tested }),
     connect,
     createGate
   })
@@ -1745,7 +1746,7 @@ describe('Fix round — risky paths the review found untested', () => {
 
   it('a changed launch between jobs ends the old process and spawns the new launch', async () => {
     let launch: HarnessLaunch = MANAGED
-    const { host, spawned } = makeHost({ locate: () => ({ launch, version: '1.5.25' }) })
+    const { host, spawned } = makeHost({ locate: () => ({ launch, version: agyManifest.tested }) })
     await host.run(list, LIST)
     launch = { command: '/usr/local/bin/agy', args: [] }
     await host.run(list, LIST)

@@ -24,7 +24,7 @@
  *
  * Turn ends (ADR-090): `succeeded` → `result`; `failed` → `error` (or
  * `auth-required` for `provider.auth`); `interrupted` → `stopped` with its
- * reason. `reason:'shutdown'` after a REJECT in the same turn is a denial-ended
+ * reason. `user` (formerly `shutdown`) after a rejected call aborts is a denial-ended
  * turn (`stopped/denied`: a reject without a message is a hard stop, ADR-097
  * §3), never a server shutdown nor a user stop.
  *
@@ -105,7 +105,7 @@ export interface OpencodeStepUsage {
 export type OpencodeStopReason =
   /** The user's Stop (`POST /interrupt`). */
   | 'user'
-  /** A reject without a message ended it (its call failed `aborted`, then `interrupted{shutdown}`). */
+  /** A reject without a message ended it (its call failed `aborted`, then an interrupt). */
   | 'denied'
   /** A form (question) cancelled without a message ended it, the same way. */
   | 'form-cancelled'
@@ -405,12 +405,12 @@ interface SessionState {
    * Calls of the running execution the host declined WITHOUT a message: a
    * messageless reject (`DeclinedError`) or a messageless form cancel
    * (`QuestionTool.CancelledError`). Either dies as a self-interrupt that ends
-   * the turn `interrupted{shutdown}` (`runner/step.ts`), and its tool fails
+   * the turn `interrupted{user}` (formerly `shutdown`), and its tool fails
    * `aborted`; a reject or cancel WITH a message fails the tool with that
    * message and the turn goes on.
    */
   readonly declined: Map<string, 'denied' | 'form-cancelled'>
-  /** Set when a declined call failed `aborted`: how a following `shutdown` end reads. */
+  /** Only a declined call failing `aborted` distinguishes this from an explicit Stop. */
   armedStop?: 'denied' | 'form-cancelled'
   /** A reconnect ended the turn without an idle row (shutdown): drop the late terminal event. */
   endedWithoutIdle: boolean
@@ -1574,7 +1574,7 @@ export class OpencodeEventMapper {
   ): void {
     if (tool.settled) return
     tool.settled = true
-    // A messageless decline: the call dies `aborted` and the turn ends `shutdown`.
+    // A messageless decline: the call dies `aborted` and interrupts the turn.
     const declined = s.declined.get(tool.id)
     if (declined && !outcome.ok && outcome.error.type === 'aborted') s.armedStop = declined
     const result = outcome.ok
@@ -1727,7 +1727,7 @@ export class OpencodeEventMapper {
     const reason: OpencodeStopReason | undefined =
       end.outcome !== 'interrupted'
         ? undefined
-        : end.reason === 'shutdown' && s.armedStop
+        : (end.reason === 'user' || end.reason === 'shutdown') && s.armedStop
           ? s.armedStop
           : end.reason
     this.finishTurn(
@@ -1815,22 +1815,34 @@ export class OpencodeEventMapper {
     this.approvals.set(request.id, { sessionID: s.id, ...(callID ? { callID } : {}) })
     const tool = callID ? s.tools.get(callID) : undefined
     if (tool) tool.asked = true
-    const metadata = request.metadata ?? {}
+    // Policy comes from the request, never the model's tool arguments. Reconcile
+    // uses this same path, including when the original call is no longer known.
+    const { required, ...metadata } = request.metadata ?? {}
+    const save = required === true ? undefined : request.save
     const input =
       tool && Object.keys(tool.input).length > 0
         ? { ...tool.input }
         : Object.keys(metadata).length > 0
           ? { ...metadata }
           : {}
+    if (SHELL_TOOL_NAMES.has(request.action) && input.cwd !== undefined) {
+      // Match plugin/tool-input-repair.ts. The read-only checker rejects
+      // unmodelled directory overrides, so pass only the effective spelling.
+      if (input.workdir === undefined) input.workdir = input.cwd
+      delete input.cwd
+    }
     const suggestion =
-      s === this.own ? this.suggest?.(request.action, request.resources) : undefined
+      s === this.own && save?.length
+        ? this.suggest?.(request.action, request.action === 'skill' ? save : request.resources)
+        : undefined
     const approval: PendingApproval = {
       requestId: request.id,
       ...(callID ? { toolUseId: callID } : {}),
       toolName: request.action,
       input,
       ...(request.resources.length > 0 ? { patterns: [...request.resources] } : {}),
-      ...(request.save && request.save.length > 0 ? { always: [...request.save] } : {}),
+      ...(required === true ? { required: true } : {}),
+      ...(save?.length ? { always: [...save] } : {}),
       ...(s.owner ? { subagent: { sessionId: s.id, parentToolUseId: s.owner } } : {}),
       ...(suggestion ? { suggestions: [suggestion] } : {})
     }
@@ -2193,6 +2205,12 @@ export class OpencodeEventMapper {
     this.at = row.time.completed ?? row.time.created
     let changed = false
     const seen = { text: 0, reasoning: 0 }
+    // Since 2.5, runner/live-text.ts overlays the last text part of an in-flight
+    // step with a prefix. Only its live end or a completed read can seal it.
+    const liveText =
+      row.time.completed === undefined
+        ? row.content.findLast((part) => part.type === 'text')
+        : undefined
     for (const part of row.content) {
       if (part.type === 'tool') {
         if (!s.tools.has(part.id)) changed = true
@@ -2247,8 +2265,18 @@ export class OpencodeEventMapper {
         }
         message.items.push(item)
       }
-      // A stored text/reasoning is final once it has text (opencode stores the
-      // `*.ended` text; an unfinished one is still ""), or a reasoning has its end time.
+      if (part === liveText && !item.ended) {
+        item.gapped = true
+        // Keep the best prefix for the step-end seal if text.ended was in
+        // the gap. Reserve its position before any tools first seen here.
+        if (part.text && item.text !== part.text) {
+          item.text = part.text
+          if (item.index === null) this.place(message, item)
+          else message.blocks[item.index] = this.textBlock(item)
+          if (!item.open) changed = true
+        }
+        continue
+      }
       const final =
         part.text !== '' || (part.type === 'reasoning' && part.time?.completed !== undefined)
       if (!final || item.ended) continue
@@ -2409,10 +2437,12 @@ export class OpencodeEventMapper {
           (row): row is Session_Message_Assistant =>
             row.type === 'assistant' && row.error !== undefined
         )
+      // A decline we saw before the gap can only explain the first idle.
+      const interruptedReason = unseen.length === 1 ? s.armedStop : undefined
       this.finishTurn(
         s,
         last.outcome,
-        last.outcome === 'interrupted' ? 'unknown' : undefined,
+        last.outcome === 'interrupted' ? (interruptedReason ?? 'unknown') : undefined,
         last.outcome === 'failed' ? failedStep?.error : undefined,
         Math.max(0, last.time.created - (s.turnStartedAt ?? last.time.created)),
         out

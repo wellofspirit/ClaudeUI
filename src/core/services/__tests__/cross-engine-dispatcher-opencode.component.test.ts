@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { addSyncSubscriber } from '../sync-host'
 
 vi.mock('electron', async () => await import('../../../test/stubs/electron-shim'))
 vi.mock('../logger', () => ({
@@ -747,6 +748,7 @@ describe('opencode target — lifecycle', () => {
       // ClaudeUI's own paid media tools: gated like opencode's (MEDIA_ASK_RULES).
       { action: 'claudeui_generate_image', resource: '*', effect: 'ask' },
       { action: 'claudeui_generate_video', resource: '*', effect: 'ask' },
+      { action: 'skill', resource: '*@sha256:*', effect: 'ask' },
       { action: 'external_directory', resource: '*', effect: 'ask' },
       { action: 'claudeui_dispatch_agent', resource: '*', effect: 'ask' },
       { action: 'claudeui_session_*', resource: '*', effect: 'ask' },
@@ -756,6 +758,9 @@ describe('opencode target — lifecycle', () => {
       { action: 'execute', resource: '*', effect: 'deny' },
       // The direct tools of 2.2.0+ (Code Mode's, offered directly while `execute` is hidden).
       { action: 'opencode_session_*', resource: '*', effect: 'deny' },
+      { action: 'classify', resource: '*', effect: 'deny' },
+      { action: 'cancel', resource: '*', effect: 'deny' },
+      { action: 'request_secret', resource: '*', effect: 'deny' },
       { action: 'opencode_worktree_*', resource: '*', effect: 'deny' },
       { action: 'opencode_artifact_*', resource: '*', effect: 'deny' },
       { action: 'opencode_automation_*', resource: '*', effect: 'deny' },
@@ -1665,6 +1670,64 @@ describe('opencode target — approvals', () => {
     const autoDeps = (judge: ReturnType<typeof makeScriptedJudge>): Partial<DispatcherDeps> => ({
       loadEngineConfig: judgedConfig,
       makeJudgeTransport: judge.make
+    })
+
+    it('rejects a required ask with no subscriber instead of judging or parking the target', async () => {
+      const judge = makeScriptedJudge()
+      const { fake, client, ctx, running } = await runningTarget(autoDeps(judge), {
+        autonomyMode: 'auto'
+      })
+      fake.ask('oc-sess-1', {
+        id: 'no-human',
+        action: 'edit',
+        resources: ['a'],
+        metadata: { required: true }
+      })
+      await tick()
+      expect(client.replyPermission).toHaveBeenCalledWith('oc-sess-1', 'no-human', {
+        decision: 'reject',
+        message: expect.stringContaining('Human approval')
+      })
+      expect(judge.requests).toHaveLength(0)
+      expect(emitted(ctx, 'session:approval-request')).toHaveLength(0)
+      fake.finish('oc-sess-1')
+      await running
+    })
+
+    it('required child calls bypass the judge and forward a one-shot card to the parent', async ({
+      onTestFinished
+    }) => {
+      onTestFinished(addSyncSubscriber(() => {}))
+      const judge = makeScriptedJudge()
+      const { fake, dispatcher, client, ctx, running } = await runningTarget(autoDeps(judge), {
+        autonomyMode: 'auto'
+      })
+      fake.child('oc-sess-1', 'ses_child', 'call_sub')
+      await tick()
+      fake.ask('ses_child', {
+        id: 'per_required',
+        action: 'shell',
+        resources: ['ls'],
+        callID: 'call_ls',
+        input: { command: 'ls' },
+        metadata: { required: true }
+      })
+      await tick(6)
+      expect(judge.requests).toHaveLength(0)
+      expect(client.replyPermission).not.toHaveBeenCalled()
+      const [card] = emitted(ctx, 'session:approval-request')
+      expect(card).toMatchObject({
+        required: true,
+        toolName: 'dispatch:shell',
+        input: { command: 'ls' }
+      })
+      dispatcher.resolveApproval(String(card.requestId), 'allowForSession')
+      expect(client.replyPermission).toHaveBeenCalledWith('ses_child', 'per_required', {
+        decision: 'once'
+      })
+      fake.finish('ses_child', { steps: [] })
+      fake.finish('oc-sess-1')
+      await running
     })
 
     it('the judge allows → once, no card', async () => {

@@ -117,12 +117,15 @@ describe('opencodeMcpServerNames', () => {
     expect(opencodeMcpServerNames(cwd)).toEqual(['extra'])
   })
 
-  it('a cwd that is the global config dir has no project sources', () => {
+  it('at the global config dir reads the nested project but not ancestors', () => {
+    write(path.join(root, 'opencode.json'), json({ mcp: { servers: { ancestor: {} } } }))
     write(path.join(globalDir, 'opencode.json'), json({ mcp: { servers: { g: {} } } }))
     write(
       path.join(globalDir, '.opencode', 'opencode.json'),
-      json({ mcp: { servers: { nope: {} } } })
+      json({ mcp: { servers: { nested: {} } } })
     )
+    expect(opencodeMcpServerNames(globalDir)).toEqual(['g', 'nested'])
+    process.env.OPENCODE_CONFIG_PROJECT_DISABLE = '1'
     expect(opencodeMcpServerNames(globalDir)).toEqual(['g'])
   })
 

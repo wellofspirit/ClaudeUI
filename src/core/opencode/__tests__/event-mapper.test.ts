@@ -1803,30 +1803,33 @@ describe('steps, usage, turn ends', () => {
     expect(mapper.running).toBe(false)
   })
 
-  it('a shutdown after a REJECT is a denial-ended turn, not a server shutdown nor a user stop', () => {
-    const out = map(
-      ev('session.execution.started', { sessionID: SID }),
-      step(),
-      ...tool('call_1', 'shell', { command: 'rm -rf x' }),
-      ev('permission.asked', {
-        id: 'per_1',
-        sessionID: SID,
-        action: 'shell',
-        resources: ['rm -rf x'],
-        source: { type: 'tool', messageID: MSG, id: 'call_1' }
-      }),
-      ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' }),
-      ev('session.tool.failed', {
-        sessionID: SID,
-        assistantMessageID: MSG,
-        id: 'call_1',
-        error: { type: 'aborted', message: 'Tool execution aborted' },
-        executed: false
-      }),
-      ev('session.execution.interrupted', { sessionID: SID, reason: 'shutdown' })
-    )
-    expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason: 'denied' })
-  })
+  it.each(['user', 'shutdown'] as const)(
+    'a %s interrupt after an aborted REJECT is a denial-ended turn',
+    (reason) => {
+      const out = map(
+        ev('session.execution.started', { sessionID: SID }),
+        step(),
+        ...tool('call_1', 'shell', { command: 'rm -rf x' }),
+        ev('permission.asked', {
+          id: 'per_1',
+          sessionID: SID,
+          action: 'shell',
+          resources: ['rm -rf x'],
+          source: { type: 'tool', messageID: MSG, id: 'call_1' }
+        }),
+        ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' }),
+        ev('session.tool.failed', {
+          sessionID: SID,
+          assistantMessageID: MSG,
+          id: 'call_1',
+          error: { type: 'aborted', message: 'Tool execution aborted' },
+          executed: false
+        }),
+        ev('session.execution.interrupted', { sessionID: SID, reason })
+      )
+      expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason: 'denied' })
+    }
+  )
 
   it('the turn end seals a stream left open', () => {
     const out = map(
@@ -1912,6 +1915,36 @@ describe('compaction', () => {
 })
 
 describe('approvals', () => {
+  it('keeps managed policy independent of model input and normalizes shell cwd only without workdir', () => {
+    const out = map(
+      step(),
+      ...tool('call_1', 'shell', { command: 'ls', cwd: '/outside', required: false }),
+      ev('permission.asked', {
+        id: 'per_1',
+        sessionID: SID,
+        action: 'shell',
+        resources: ['ls'],
+        save: ['ls'],
+        metadata: { required: true },
+        source: { type: 'tool', messageID: MSG, id: 'call_1' }
+      }),
+      ev('permission.asked', {
+        id: 'per_2',
+        sessionID: SID,
+        action: 'shell',
+        resources: ['ls'],
+        metadata: { cwd: '/alias', workdir: '/explicit' }
+      })
+    )
+    const [one, two] = of(out, 'approval')
+    expect(one.approval).toMatchObject({
+      required: true,
+      input: { command: 'ls', required: false, workdir: '/outside' }
+    })
+    expect(one.approval.always).toBeUndefined()
+    expect(two.approval.input.workdir).toBe('/explicit')
+  })
+
   it('an own ask takes the call’s real input and the suggestion; replied retracts it once', () => {
     mapper = new OpencodeEventMapper({
       sessionID: SID,
@@ -2277,45 +2310,69 @@ describe('reconnect', () => {
     active
   })
 
-  it('an item open across the gap shows nothing more until its end, which seals the whole text', () => {
-    const before = map(
-      ev('session.execution.started', { sessionID: SID }),
-      step(),
-      ev('session.text.started', { sessionID: SID, assistantMessageID: MSG, ordinal: 0 }),
-      ev('session.text.delta', {
-        sessionID: SID,
-        assistantMessageID: MSG,
-        ordinal: 0,
-        delta: 'Hel'
-      })
-    )
-    expect(kinds(before)).toContain('item-open')
-    // The read: the step is in progress, its text not ended yet (stored as "").
+  it.each(['', 'Hello, w'])(
+    'an open stream read as "%s" across a gap seals only at the authoritative end',
+    (text) => {
+      const before = map(
+        ev('session.execution.started', { sessionID: SID }),
+        step(),
+        ev('session.text.started', { sessionID: SID, assistantMessageID: MSG, ordinal: 0 }),
+        ev('session.text.delta', {
+          sessionID: SID,
+          assistantMessageID: MSG,
+          ordinal: 0,
+          delta: 'Hel'
+        })
+      )
+      expect(kinds(before)).toContain('item-open')
+      // 2.5 overlays a prefix where older engines returned an empty string.
+      const rec = mapper.reconcile(
+        snapshot(
+          [assistant(MSG, 1, [{ type: 'text', text }], false)],
+          {},
+          { [SID]: { type: 'running' } }
+        )
+      )
+      expect(rec).toEqual([])
+      const after = map(
+        ev('session.text.delta', {
+          sessionID: SID,
+          assistantMessageID: MSG,
+          ordinal: 0,
+          delta: 'lo, wor'
+        }),
+        ev('session.text.ended', {
+          sessionID: SID,
+          assistantMessageID: MSG,
+          ordinal: 0,
+          text: 'Hello, world'
+        })
+      )
+      expect(kinds(after)).toEqual(['item-seal'])
+      expect(of(after, 'item-seal')[0].seal.message.content).toEqual([
+        { type: 'text', text: 'Hello, world' }
+      ])
+    }
+  )
+
+  it('a text part first seen in a running read is replaced, not appended to, by its live end', () => {
+    map(ev('session.execution.started', { sessionID: SID }), step())
     const rec = mapper.reconcile(
       snapshot(
-        [assistant(MSG, 1, [{ type: 'text', text: '' }], false)],
+        [assistant(MSG, 1, [{ type: 'text', text: 'partial' }], false)],
         {},
         { [SID]: { type: 'running' } }
       )
     )
-    expect(rec).toEqual([])
+    expect(of(rec, 'message')[0].message.content).toEqual([{ type: 'text', text: 'partial' }])
+    const target = { sessionID: SID, assistantMessageID: MSG, ordinal: 0 }
     const after = map(
-      ev('session.text.delta', {
-        sessionID: SID,
-        assistantMessageID: MSG,
-        ordinal: 0,
-        delta: 'lo, wor'
-      }),
-      ev('session.text.ended', {
-        sessionID: SID,
-        assistantMessageID: MSG,
-        ordinal: 0,
-        text: 'Hello, world'
-      })
+      ev('session.text.delta', { ...target, delta: 'ial answer' }),
+      ev('session.text.ended', { ...target, text: 'partial answer' })
     )
-    expect(kinds(after)).toEqual(['item-seal'])
-    expect(of(after, 'item-seal')[0].seal.message.content).toEqual([
-      { type: 'text', text: 'Hello, world' }
+    expect(kinds(after)).toEqual(['message'])
+    expect(of(after, 'message')[0].message.content).toEqual([
+      { type: 'text', text: 'partial answer' }
     ])
   })
 
@@ -2358,55 +2415,59 @@ describe('reconnect', () => {
     expect(kinds(restarted)).toEqual(['turn-start', 'result'])
   })
 
-  it('not active and no idle row: the turn ended by shutdown — or by a messageless reject', () => {
-    map(ev('session.execution.started', { sessionID: SID }))
-    expect(mapper.reconcile(snapshot([]))).toEqual([
-      expect.objectContaining({ kind: 'stopped', reason: 'shutdown' })
-    ])
-    // Its late `interrupted{shutdown}` is not a second end.
-    expect(
-      map(ev('session.execution.interrupted', { sessionID: SID, reason: 'shutdown' }))
-    ).toEqual([])
-
-    // The reject was seen live; its call's `aborted` failure only in the read.
-    mapper = new OpencodeEventMapper({ sessionID: SID })
-    map(
-      ev('session.execution.started', { sessionID: SID }),
-      step(),
-      ...tool('call_1', 'shell', { command: 'x' }),
-      ev('permission.asked', {
-        id: 'per_1',
-        sessionID: SID,
-        action: 'shell',
-        resources: ['x'],
-        source: { type: 'tool', messageID: MSG, id: 'call_1' }
-      }),
-      ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' })
-    )
-    const rec = mapper.reconcile(
-      snapshot([
-        assistant(
-          MSG,
-          1,
-          [
-            {
-              type: 'tool',
-              id: 'call_1',
-              name: 'shell',
-              state: {
-                status: 'error',
-                input: { command: 'x' },
-                error: { type: 'aborted', message: 'Tool execution aborted' }
-              },
-              time: { created: 1 }
-            }
-          ],
-          false
-        )
+  it.each([false, true])(
+    'reconciles an aborted messageless reject (interrupted idle present: %s)',
+    (hasIdle) => {
+      map(ev('session.execution.started', { sessionID: SID }))
+      expect(mapper.reconcile(snapshot([]))).toEqual([
+        expect.objectContaining({ kind: 'stopped', reason: 'shutdown' })
       ])
-    )
-    expect(rec.at(-1)).toMatchObject({ kind: 'stopped', reason: 'denied' })
-  })
+      // Its late `interrupted{shutdown}` is not a second end.
+      expect(
+        map(ev('session.execution.interrupted', { sessionID: SID, reason: 'shutdown' }))
+      ).toEqual([])
+
+      // The reject was seen live; its call's `aborted` failure only in the read.
+      mapper = new OpencodeEventMapper({ sessionID: SID })
+      map(
+        ev('session.execution.started', { sessionID: SID }),
+        step(),
+        ...tool('call_1', 'shell', { command: 'x' }),
+        ev('permission.asked', {
+          id: 'per_1',
+          sessionID: SID,
+          action: 'shell',
+          resources: ['x'],
+          source: { type: 'tool', messageID: MSG, id: 'call_1' }
+        }),
+        ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' })
+      )
+      const rec = mapper.reconcile(
+        snapshot([
+          assistant(
+            MSG,
+            1,
+            [
+              {
+                type: 'tool',
+                id: 'call_1',
+                name: 'shell',
+                state: {
+                  status: 'error',
+                  input: { command: 'x' },
+                  error: { type: 'aborted', message: 'Tool execution aborted' }
+                },
+                time: { created: 1 }
+              }
+            ],
+            false
+          ),
+          ...(hasIdle ? [idle('evt_stop', 3, 'interrupted')] : [])
+        ])
+      )
+      expect(rec.at(-1)).toMatchObject({ kind: 'stopped', reason: 'denied' })
+    }
+  )
 
   it('a turn the read shows ended retracts the cards it still had up', () => {
     map(
@@ -2436,7 +2497,16 @@ describe('reconnect', () => {
     )
     const rec = mapper.reconcile(
       snapshot([], {
-        permissions: [{ id: 'per_new', sessionID: SID, action: 'edit', resources: ['a'] }],
+        permissions: [
+          {
+            id: 'per_new',
+            sessionID: SID,
+            action: 'edit',
+            resources: ['a'],
+            metadata: { required: true },
+            save: ['*']
+          }
+        ],
         forms: [
           { id: 'frm_1', sessionID: SID, title: 'Q', fields: [{ key: 'q0', type: 'string' }] }
         ]
@@ -2451,6 +2521,13 @@ describe('reconnect', () => {
             : o.kind
       )
     ).toEqual(['-per_old', 'per_new', 'frm_1'])
+    expect(of(rec, 'approval')[0].approval).toEqual({
+      requestId: 'per_new',
+      toolName: 'edit',
+      input: {},
+      patterns: ['a'],
+      required: true
+    })
   })
 
   it('the inbox: new items enqueued, gone ones delivered (stored as a row) or cancelled', () => {
@@ -2622,35 +2699,41 @@ describe('turn ends: cards, classification, background order, overhead', () => {
     expect(of(out, 'approval-resolved').map((o) => o.requestId)).toEqual(['per_fg'])
   })
 
-  it('a form cancelled WITHOUT a message ends the turn as `form-cancelled`, not a shutdown', () => {
-    const out = map(
-      ev('session.execution.started', { sessionID: SID }),
-      step(),
-      ...tool('call_q', 'question', { questions: [] }),
-      questionForm('frm_1', 'call_q'),
-      ev('form.cancelled', { sessionID: SID, id: 'frm_1' }),
-      failed('call_q', 'aborted', 'Tool execution aborted'),
-      ev('session.execution.interrupted', { sessionID: SID, reason: 'shutdown' })
-    )
-    expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason: 'form-cancelled' })
-  })
+  it.each(['user', 'shutdown'] as const)(
+    'a form cancelled WITHOUT a message ends as `form-cancelled` on %s',
+    (reason) => {
+      const out = map(
+        ev('session.execution.started', { sessionID: SID }),
+        step(),
+        ...tool('call_q', 'question', { questions: [] }),
+        questionForm('frm_1', 'call_q'),
+        ev('form.cancelled', { sessionID: SID, id: 'frm_1' }),
+        failed('call_q', 'aborted', 'Tool execution aborted'),
+        ev('session.execution.interrupted', { sessionID: SID, reason })
+      )
+      expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason: 'form-cancelled' })
+    }
+  )
 
-  it('a reject or cancel WITH a message does not arm the stop: a later real shutdown is a shutdown', () => {
-    const out = map(
-      ev('session.execution.started', { sessionID: SID }),
-      step(),
-      ...tool('call_1', 'shell', { command: 'x' }),
-      asked('per_1', 'call_1'),
-      ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' }),
-      failed('call_1', 'permission.rejected', 'ClaudeUI denied: no'),
-      ...tool('call_q', 'question', { questions: [] }),
-      questionForm('frm_1', 'call_q'),
-      ev('form.cancelled', { sessionID: SID, id: 'frm_1' }),
-      failed('call_q', 'tool.execution', 'The user skipped this'),
-      ev('session.execution.interrupted', { sessionID: SID, reason: 'shutdown' })
-    )
-    expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason: 'shutdown' })
-  })
+  it.each(['user', 'shutdown'] as const)(
+    'a reject or cancel WITH a message does not mask a later %s interrupt',
+    (reason) => {
+      const out = map(
+        ev('session.execution.started', { sessionID: SID }),
+        step(),
+        ...tool('call_1', 'shell', { command: 'x' }),
+        asked('per_1', 'call_1'),
+        ev('permission.replied', { sessionID: SID, requestID: 'per_1', reply: 'reject' }),
+        failed('call_1', 'permission.rejected', 'ClaudeUI denied: no'),
+        ...tool('call_q', 'question', { questions: [] }),
+        questionForm('frm_1', 'call_q'),
+        ev('form.cancelled', { sessionID: SID, id: 'frm_1' }),
+        failed('call_q', 'tool.execution', 'The user skipped this'),
+        ev('session.execution.interrupted', { sessionID: SID, reason })
+      )
+      expect(out.at(-1)).toMatchObject({ kind: 'stopped', reason })
+    }
+  )
 
   it('the arming is per execution', () => {
     map(

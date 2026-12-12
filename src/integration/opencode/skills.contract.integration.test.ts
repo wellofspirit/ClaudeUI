@@ -22,6 +22,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest'
 import type { ClaudeSkillCatalog, ClaudeSkillEntry } from '../../core/services/claude-skill-catalog'
 import { startMcpHttpHost, type McpHttpHost } from '../../core/opencode/mcp-http-host'
 import { buildServerEnv } from '../../core/opencode/opencode-server-spawn'
+import { buildSessionRuleset } from '../../core/opencode/permission-v2'
 import type { Config_InfoEncoded } from '../../core/opencode/protocol-v2/openapi'
 import {
   describeV2,
@@ -34,6 +35,68 @@ import {
 import type { FixtureProvider } from './harness/fixture-provider'
 
 const PLUGIN_SRC = join(__dirname, '..', '..', '..', 'resources', 'opencode', 'claudeui-xeng')
+
+describeV2('opencode 2.5.1: versioned skill permissions', () => {
+  const rig = useRig('skill-permissions', { config: (fixture) => fixtureConfig(fixture) })
+  // A missing agent fails closed while the location's plugins are still loading.
+  beforeAll(async () => {
+    await untilPluginsLoaded(rig().api)
+  })
+  // Skill.approval sends both resources for MCP skills; local skills send only the id.
+  const id = 'remote-demo'
+  const version = `${id}@sha256:${'a'.repeat(64)}`
+  const versioned = [id, version]
+
+  async function check(sessionID: string, resources: string[]) {
+    const { api } = rig()
+    const { data } = await api.ok('session.permission.create', {
+      params: { sessionID },
+      body: { action: 'skill', resources }
+    })
+    if (data.effect === 'ask') {
+      await api.ok('session.permission.reply', {
+        params: { sessionID, requestID: data.id },
+        body: { decision: 'reject' }
+      })
+    }
+    return data.effect
+  }
+
+  function create(mode: string, allow: string[] = [], deny: string[] = []) {
+    const { rules, agent } = buildSessionRuleset({
+      mode,
+      autoMode: mode === 'auto',
+      mcpServers: [],
+      permissions: { allow, deny, ask: [], additionalDirectories: [], defaultMode: undefined }
+    })
+    return rig().createSession({ permissions: rules, ...(agent ? { agent } : {}) })
+  }
+
+  it('control: the bare 2.5.1 agent allows a versioned skill', async () => {
+    expect(await check(await rig().createSession({}), versioned)).toBe('allow')
+  })
+
+  it.each(['default', 'acceptEdits', 'plan', 'auto'])(
+    '%s: digest asks on parent and child',
+    async (mode) => {
+      const parentID = await create(mode)
+      const child = await rig().createSession({ parentID, agent: 'general' })
+      for (const session of [parentID, child]) {
+        expect(await check(session, versioned)).toBe('ask')
+        expect(await check(session, [id])).toBe(mode === 'auto' ? 'ask' : 'allow')
+      }
+    }
+  )
+
+  it('only a covering allow bypasses the digest ask; denies still win and judged auto drops allows', async () => {
+    expect(await check(await create('default', [`Skill(${id})`]), versioned)).toBe('ask')
+    expect(await check(await create('default', [`Skill(${version})`]), versioned)).toBe('allow')
+    expect(await check(await create('default', ['Skill'], [`Skill(${id})`]), versioned)).toBe(
+      'deny'
+    )
+    expect(await check(await create('auto', ['Skill']), versioned)).toBe('ask')
+  })
+})
 
 const skillMd = (name: string, body: string) =>
   `---\nname: ${name}\ndescription: on-disk ${name}\n---\n${body}\n`

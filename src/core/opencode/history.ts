@@ -2,7 +2,7 @@
  * Cold history for opencode 2.x (ADR-097 S4): the stored `Session.Message`
  * rows of `GET /api/session/:id/message` → the same engine-neutral transcript
  * the live mapper (`event-mapper.ts`) streams, so a reopened chat reads
- * exactly as it did live. Parity is pinned by recorded 2.0.24 sequences
+ * exactly as it did live. Parity is pinned by recorded engine sequences
  * (`__tests__/history-parity.test.ts`) and a contract case against the real
  * engine.
  *
@@ -23,8 +23,8 @@
  *   `<subagent … state="…">` report to its parent (2.3.0: one per idle round,
  *   `running` while its own background work still runs): the run's card says it;
  *   the turn it woke shows as the assistant rows that follow;
- * - a child's move-only wake (a root move wakes each child: a `location-switched` + `idle`
- *   pair with no assistant row) ends no run: `lastWorkIdle`;
+ * - moving an idle child appends only `location-switched` since 2.5. In older histories
+ *   the move also woke the child; its extra `idle` ends no run (`lastWorkIdle`);
  * - a subagent call's child transcript goes under `subagentMessages[callID]`
  *   (grandchildren under the child's own call), with one terminal
  *   `TaskNotification` per call.

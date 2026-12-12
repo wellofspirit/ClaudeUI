@@ -56,10 +56,9 @@ export const PI_API_KEY_VENDOR_IDS: readonly string[] = [
 /**
  * Subscription (OAuth-capable) provider ids — VERIFIED against the pinned pi
  * source (`packages/ai/src/providers/{anthropic,openai-codex,github-copilot,
- * xai,radius}.ts`'s `id:` fields; `openai-codex` has NO apiKey auth path at
- * all — oauth only), matching providers.md's "Subscriptions" section (ChatGPT
- * Plus/Pro, Claude Pro/Max, GitHub Copilot, xAI, Radius = 5, not 4 — do not
- * guess, per the kickoff spec). `github-copilot` has no auth.json-key row in
+ * xai,radius,google-ai-ultra}.ts`). The coding agent registers Google AI Ultra
+ * separately from builtinProviders() in core/model-runtime.ts. It and
+ * `openai-codex` are OAuth-only. `github-copilot` has no auth.json-key row in
  * providers.md's API-key TABLE (even though its provider source also accepts
  * COPILOT_GITHUB_TOKEN) — so it gets the oauth option only here, consistent
  * with deriving the api-key catalog strictly from the docs table.
@@ -68,6 +67,7 @@ export const PI_SUBSCRIPTION_VENDOR_IDS: readonly string[] = [
   'anthropic',
   'openai-codex',
   'github-copilot',
+  'google-ai-ultra',
   'xai',
   'radius'
 ]

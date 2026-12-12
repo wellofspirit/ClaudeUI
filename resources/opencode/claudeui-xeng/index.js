@@ -356,6 +356,17 @@ export default {
     // Read per `setup`, never cached across a location eviction: the options
     // belong to the entry opencode re-runs `setup` with.
     const allowlist = readAllowlist(ctx.options)
+    // OpenCode requests summaries for explicit effort variants, but omits the
+    // entire reasoning object on Astra's default. Leave effort to the provider
+    // and preserve configured settings. Transform existing models only.
+    await ctx.model?.transform((models) => {
+      for (const model of models.list('openai')) {
+        if (model.id !== 'gpt-6.3-astra' && model.id !== 'gpt-6.3-astra-fast') continue
+        models.update(model.providerID, model.id, (draft) => {
+          draft.settings = { reasoningSummary: 'auto', ...draft.settings }
+        })
+      }
+    })
     await ctx.tool.hook('execute.before', async (event) => {
       if (!event) return
       if (event.tool === WORKTREE_REMOVE_TOOL) throw new Error(WORKTREE_REMOVE_MESSAGE)

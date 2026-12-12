@@ -10,6 +10,26 @@ import { isPiAuthStatus, piErrorStatusCode } from '../pi-error-status'
 const turn = (message: string): PiAgentFailureInput => ({ kind: 'turn-error', message })
 const classify = (message: string) => classifyPiAgentFailure(turn(message))
 
+describe('pi 1.9.1 failure compatibility', () => {
+  it.each([
+    'Throttling error: too many tokens',
+    'upstream_error: upstream SSE stream failed',
+    'Provider stopped with: MALFORMED_RESPONSE',
+    'You reached your monthly Gemini allowance',
+    "You reached today's usage limit",
+    'Monthly Google AI Ultra allowance reached'
+  ])('allows a later resume: %s', (message) => {
+    expect(classify(message)).toBe('transient')
+  })
+
+  it.each([
+    '400: Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes',
+    '429 rate limit exceeded: this model is not available on the Google AI Ultra plan'
+  ])('rejects a resume despite transient wording: %s', (message) => {
+    expect(classify(message)).toBe('permanent')
+  })
+})
+
 describe('pi 1.5.0 failure compatibility', () => {
   it.each([
     'upstream request failed',

@@ -149,7 +149,15 @@ describeV2('opencode 2.x contract: the production OpencodeSession', () => {
     fixture = await startFixtureProvider()
     const configDir = join(home.env.XDG_CONFIG_HOME, 'opencode')
     mkdirSync(configDir, { recursive: true })
-    writeFileSync(join(configDir, 'opencode.json'), JSON.stringify(fixtureConfig(fixture)))
+    writeFileSync(
+      join(configDir, 'opencode.json'),
+      JSON.stringify({
+        ...fixtureConfig(fixture),
+        policies: [
+          { action: 'experimental.tool.auto', resource: 'read:*mandatory.txt', effect: 'deny' }
+        ]
+      })
+    )
     cwd = home.workspace('main')
     const env = isolatedEnv(home, proxy)
     const launch: HarnessLaunch = SANDBOX_AVAILABLE
@@ -266,6 +274,26 @@ describeV2('opencode 2.x contract: the production OpencodeSession', () => {
     (of('session:status').at(-1) as { state?: string } | undefined)?.state === 'idle'
   const userTexts = (request: FixtureProvider['requests'][number]) =>
     request.messages.filter((m) => m.role === 'user').map((m) => messageText(m.content))
+
+  it('managed policy requires fresh human approval even for an otherwise allowed read', async () => {
+    const file = join(cwd, 'mandatory.txt')
+    writeFileSync(file, 'fixture')
+    const session = newSession()
+    for (const index of [0, 1]) {
+      await session.run(`[readabs:${file}] ${nonce('required')}`)
+      await until(
+        () => of('session:approval-request').length > index || results() > index,
+        'the mandatory read ask'
+      )
+      const ask = of('session:approval-request')[index]
+      expect(ask).toMatchObject({ required: true, toolName: 'read' })
+      expect(ask).not.toHaveProperty('always')
+      expect(ask).not.toHaveProperty('suggestions')
+      session.resolveApproval(String(ask.requestId), index === 0 ? 'allowForSession' : 'deny')
+      await until(() => results() > index, 'the turn end')
+    }
+    expect(of('session:tool-result').at(-1)).toMatchObject({ isError: true })
+  })
 
   it('a tool ask the user approves: the edit lands', async () => {
     writeFileSync(join(cwd, NOTES_FILE), 'alpha\n')

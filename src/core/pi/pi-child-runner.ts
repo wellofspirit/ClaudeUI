@@ -29,7 +29,7 @@ import { collectToolUseIds, recordTrajectoryMessage } from '../automode/trajecto
 import { harnessUnavailableMessage } from '../harness/resolve'
 import { logger } from '../services/logger'
 import type { UsageTurnTokens } from '../services/usage-recorder'
-import { createPiMapperState, finishPiMessage, mapPiEvent } from './event-mapper'
+import { bindPiSessionId, createPiMapperState, finishPiMessage, mapPiEvent } from './event-mapper'
 import type { PiMapperOutput, PiMapperState } from './event-mapper'
 import { PiBridgeHost, writeBridgeExtension } from './PiBridgeHost'
 import type { PiBridgeAbandoned, PiBridgeHandler, PiHostedToolHandler } from './PiBridgeHost'
@@ -384,7 +384,9 @@ export class PiChildRunner {
         throw new Error(stateResp.error ?? 'pi target did not report a session id')
       }
       runner._sessionId = stateResp.data.sessionId
-      runner.mapperState.sessionId = runner._sessionId
+      for (const output of bindPiSessionId(runner.mapperState, runner._sessionId)) {
+        runner.handleOutput(output)
+      }
 
       const ref = engineMeta('pi').decodeModelValue(opts.model)
       const setModelResp = await runner.client.request({
@@ -781,9 +783,9 @@ export class PiChildRunner {
     // return here is what keeps it out of the stream, exactly as the switch's
     // own `case` did.
     if (out.kind === 'usage') {
-      // A cache warm (possibly between turns) is ledger spend only: it must not
+      // A usage entry (possibly between turns) is ledger spend only: it must not
       // enter the turn's totals, cap or cost rule.
-      if (out.cacheWarm) {
+      if (out.usageEntryKind !== undefined) {
         this.opts.onUsage?.(out)
         return
       }

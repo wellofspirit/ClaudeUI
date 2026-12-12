@@ -2,6 +2,35 @@
 
 Per-bump compatibility assessments for pi, newest first. A bump's assessment is written here; the wire reference is in [README.md](README.md).
 
+## 1.7.0 → 1.9.1 compatibility assessment (2026-12-12)
+
+All six Windows, Darwin and Linux x64/arm64 archives individually matched the
+[release SHA256SUMS](https://github.com/earendil-works/pi/releases/download/v1.9.1/SHA256SUMS).
+`bun run update-pi` installed and verified the host archive in an isolated store.
+
+- `vendor/pi-src/packages/coding-agent/` has no changes to `docs/rpc.md`, `src/modes/rpc/`
+  or `src/cli/args.ts`. The plain `--tools` list still works. Prompt preflight now rechecks
+  streaming after awaits; the host still serializes prompts. The system prompt names the
+  selected model. Model rank and label affect fuzzy selection, not explicit model ids.
+- `src/core/agent-session.ts` now emits `entry_appended` for extension `appendUsage`
+  calls, using the existing usage entry with arbitrary kind. See [accounting](README.md#cache-warming)
+  for deduplication, headline totals, child caps and the dispatch limitation.
+- `vendor/pi-src/packages/ai/src/utils/{retry,overflow}.ts`: Bedrock throttling, upstream SSE
+  failures and Gemini `MALFORMED_RESPONSE` are transient. Google AI Ultra allowance resets
+  permit later resume under ADR-089; a model excluded from the plan cannot be fixed by resuming
+  the same child, even on HTTP 429. OpenCode Go decoded-body overflow overrides gateway errors.
+- pi now bounds stdio MCP shutdown at about 2.5 seconds; the host EOF grace is 3 seconds.
+  MCP adds stateless 2026-07-28 negotiation and codemode adds `api()` lookup.
+  A direct tool with provider-incompatible parameter names can be demoted to codemode.
+  Restricted children explicitly exclude unlisted MCP tools and check nested calls at the bridge.
+- `google-ai-ultra` is a native subscription id, registered separately from the ordinary provider
+  list. Sign-in stays with pi. The 1.9.1 Codex catalog predates the upstream Astra 6.3 addition;
+  a catalog refresh on December 12 still returned only the earlier Astra ids.
+- Upstream 1.8 breaking changes: Windows Git Bash `getShellConfig()` uses environment transport;
+  `SessionManager.open` without a custom directory defaults new sessions to cwd-based storage.
+  ClaudeUI drives the CLI over RPC rather than calling these APIs. Custom OpenRouter chat image
+  entries need `openrouter-chat-images`; `openrouter-images` now denotes `POST /images`.
+
 ## 1.6.0 → 1.7.0 compatibility assessment (2026-12-01)
 
 No RPC command, event or field was added or removed: `docs/rpc.md`, `docs/session-format.md`

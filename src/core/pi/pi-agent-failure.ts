@@ -12,8 +12,8 @@
  *
  * PORTED PATTERNS. The message patterns below are copied from pi's own
  * classifiers so the host agrees with pi on what "retryable" means. Source
- * tree: `vendor/pi-src/packages/ai/src/utils/`, re-diffed at pi 1.7.0
- * (`src/shared/harness-manifests/pi.json#tested`; `retry.ts` and `overflow.ts` last changed in 1.6.1). A pin bump must re-diff
+ * tree: `vendor/pi-src/packages/ai/src/utils/`, re-diffed at pi 1.9.1
+ * (`src/shared/harness-manifests/pi.json#tested`). A pin bump must re-diff
  * `overflow.ts` and `retry.ts` against the three blocks marked PORTED.
  *
  * Pure: no I/O, no imports beyond the shared status parse.
@@ -33,13 +33,14 @@ export type PiAgentFailureInput =
   /** A `/cui-` prompt the runner refused to send. */
   | { kind: 'refused-command' }
 
-// ── PORTED from vendor/pi-src/packages/ai/src/utils/overflow.ts (pi 1.7.0) ──
+// ── PORTED from vendor/pi-src/packages/ai/src/utils/overflow.ts (pi 1.9.1) ──
 // OVERFLOW_PATTERNS, NON_OVERFLOW_PATTERNS and the Cerebras body-less case.
 // The silent-overflow cases (usage vs. context window) are not message
 // patterns and need the assistant message, so they are not ported.
 const OVERFLOW_PATTERNS: readonly RegExp[] = [
   /prompt (?:is )?too long/i, // Anthropic and z.ai token overflow
   /prompt exceeds max length/i, // z.ai CN endpoint token overflow
+  /decoded body exceeds \d+ bytes/i, // OpenCode Go HTTP 400
   /(?<![a-z0-9_])request_too_large(?![a-z0-9_])/i, // Anthropic request byte-size error code, not a longer identifier
   /input is too long for requested model/i, // Amazon Bedrock
   /exceeds the context window/i, // OpenAI (Completions & Responses API)
@@ -79,7 +80,7 @@ const NON_OVERFLOW_PATTERNS: readonly RegExp[] = [
   /too many requests/i // Generic HTTP 429 style
 ]
 
-// ── PORTED from vendor/pi-src/packages/ai/src/utils/retry.ts (pi 1.7.0) ─────
+// ── PORTED from vendor/pi-src/packages/ai/src/utils/retry.ts (pi 1.9.1) ─────
 function buildProviderErrorPattern(patterns: readonly string[]): RegExp {
   return new RegExp(patterns.join('|'), 'i')
 }
@@ -112,8 +113,14 @@ const PROVIDER_LIMIT_ERROR_PATTERN = buildProviderErrorPattern([
 
   // Zhipu/Z.ai (open.bigmodel.cn) error code 1308: the plan's usage limit is
   // reached, sent as HTTP 429. It resets after hours, not seconds (#11537).
-  '"code"\\s*:\\s*"?1308(?![0-9])'
+  '"code"\\s*:\\s*"?1308(?![0-9])',
+  "reached (?:your monthly|today's) .*?(?:allowance|limit)",
+  'Monthly Google AI Ultra allowance reached'
 ])
+
+// The remaining upstream limit is a model exclusion, not a resetting quota.
+// Resuming a fixed-model child would hit the same 429 again.
+const MODEL_EXCLUDED = /is not available on the Google AI Ultra plan/i
 
 /** RETRYABLE_PROVIDER_ERROR_PATTERN: pi's own "restart the turn" errors. */
 const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
@@ -128,6 +135,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'admission ceiling',
   'rate.?limit',
   'too many requests',
+  '^throttling error:',
   // OpenAI 429 `slow_down` (Codex) and Alibaba Qwen throttle wording (#12240, #2952).
   'rate increased too quickly',
   // Status codes must not be part of a longer word or number.
@@ -159,6 +167,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   'upstream_stream_read_error',
   'stream was interrupted',
   'http/?2 stream failed',
+  'upstream.?sse.?stream.?failed',
 
   // Network, proxy, and fetch transport failures. This includes OpenAI Codex
   // raw-fetch failures such as "upstream connect", "connection refused", and
@@ -209,6 +218,7 @@ const RETRYABLE_PROVIDER_ERROR_PATTERN = buildProviderErrorPattern([
   // Mistral's `finish_reason: "error"` for a transient server failure; see `mapChatStopReason`
   // in mistral-conversations.ts (#10487).
   'provider stopped with: error',
+  'provider stopped with: malformed_response',
   // OpenRouter: "Provider returned an empty response", and its wrapper for a provider that
   // gave up, e.g. "Upstream error from Relace: The model stopped before completing the response."
   'returned an empty response',
@@ -259,8 +269,7 @@ function isContextOverflowMessage(message: string): boolean {
 /**
  * Whether a failed run may be resumed. First match wins:
  *
- *  1. context overflow → permanent (the history is the problem; a resume
- *     rebuilds the same context);
+ *  1. context overflow or plan-excluded model → permanent (same context and model);
  *  2. a rejected credential (401/403, the anchored status parse the event
  *     mapper's sign-in dialog uses) → transient: the user can sign in again;
  *  3. quota / usage limits → transient: they reset or get topped up;
@@ -275,7 +284,7 @@ export function classifyPiAgentFailure(input: PiAgentFailureInput): PiAgentFailu
   switch (input.kind) {
     case 'turn-error': {
       const { message } = input
-      if (isContextOverflowMessage(message)) return 'permanent'
+      if (isContextOverflowMessage(message) || MODEL_EXCLUDED.test(message)) return 'permanent'
       if (isPiAuthStatus(piErrorStatusCode(message))) return 'transient'
       if (PROVIDER_LIMIT_ERROR_PATTERN.test(message)) return 'transient'
       if (RETRYABLE_PROVIDER_ERROR_PATTERN.test(message)) return 'transient'

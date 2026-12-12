@@ -166,13 +166,13 @@ describe('PiAuthProvider.listVendorAuthOptions', () => {
     expect(types).toContain('oauth')
   })
 
-  it('gives openai-codex ONLY an oauth option (no apiKey auth path in the pinned source)', async () => {
+  it.each(['openai-codex', 'google-ai-ultra'])('gives %s only an OAuth option', async (id) => {
     const provider = new PiAuthProvider()
     const options = await provider.listVendorAuthOptions()
-    expect(options['openai-codex'].map((o) => o.type)).toEqual(['oauth'])
+    expect(options[id].map((o) => o.type)).toEqual(['oauth'])
   })
 
-  it('gives github-copilot, xai, radius the oauth option (verified 5 subscription ids)', async () => {
+  it('gives github-copilot, xai, radius the oauth option', async () => {
     const provider = new PiAuthProvider()
     const options = await provider.listVendorAuthOptions()
     for (const id of ['github-copilot', 'xai', 'radius']) {

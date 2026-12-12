@@ -555,13 +555,8 @@ export class AgyRunner {
       }
       await current()
       if (!state) {
-        const append = this.options.systemPromptAppend?.()
         const created = await client.newSession(
-          {
-            cwd: this.cwd,
-            mcpServers: this.servers(),
-            ...(append ? { _meta: { antigravity: { systemPrompt: { append } } } } : {})
-          },
+          this.sessionParams(this.options.systemPromptAppend?.()),
           { timeoutMs: HANDSHAKE_TIMEOUT_MS }
         )
         if (typeof created?.sessionId !== 'string' || created.sessionId === '') {
@@ -742,9 +737,19 @@ export class AgyRunner {
     if (this.agySessionId) this.options.onConversationChanged?.(this.agySessionId)
   }
 
-  private servers(): AcpMcpServerStdio[] {
+  private sessionParams(append?: string) {
     const catalog = this.options.mcp()
-    return this.hosted ? [...catalog, this.hosted.entry] : catalog
+    const mcpServers = this.hosted ? [...catalog, this.hosted.entry] : catalog
+    // Since 1.5.26 lazy tools use call_mcp_tool instead of the names our gate and hosted grants match.
+    const antigravity = {
+      ...(mcpServers.length ? { eagerMcpServers: mcpServers.map((server) => server.name) } : {}),
+      ...(append ? { systemPrompt: { append } } : {})
+    }
+    return {
+      cwd: this.cwd,
+      mcpServers,
+      ...(mcpServers.length || append ? { _meta: { antigravity } } : {})
+    }
   }
 
   /** Stop a gate; the session's own when it is the one. */
@@ -799,7 +804,7 @@ export class AgyRunner {
   ): Promise<AcpSessionStateResponse | undefined> {
     try {
       return await client.resumeSession(
-        { sessionId, cwd: this.cwd, mcpServers: this.servers() },
+        { sessionId, ...this.sessionParams() },
         { timeoutMs: HANDSHAKE_TIMEOUT_MS }
       )
     } catch (err) {

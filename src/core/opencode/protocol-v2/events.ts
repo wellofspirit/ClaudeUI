@@ -39,6 +39,10 @@
  * `transcription`, `Agent.Info` an optional `instructions` and the baseline rule
  * `skill *@sha256:* ask`, and `Skill.Info.content` / `Session.Inbox.Delivery` only descriptions
  * (`model.updated`, `agent.updated` and `skill.updated` carry no data, so no curated payload changes).
+ * Reviewed at 2.5.1: `session.tool.durable` (server restart data for a running tool) and
+ * `env_secret.updated` (environment secret changes) stay uncurated. `Model.Info` gains optional
+ * `experimental.promotion`, `Provider.Info` optional `experimental.identity`, and the agent
+ * example drops the versioned skill rule. All three catalog update events still carry no data.
  * Behaviour that is not in the shapes: a background compaction summary (2.3.2's
  * default) is billed as `session.usage.recorded {source:'compaction'}` when it
  * finishes, often while the session is idle, and `session.compaction.ended`

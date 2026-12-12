@@ -1306,7 +1306,7 @@ export function resolveOpencodeCapabilitiesFromModel(m?: {
  *     to credentialSync.beginLogin/completeLogin/cancelLogin — and PiVendors.tsx
  *     surfaces a real in-app "Connect ChatGPT" flow (shared with opencode,
  *     same `authorizeVendorOAuth` store action) instead of a run-in-a-terminal
- *     hint. pi's OTHER subscription vendors (anthropic, github-copilot, xai,
+ *     hint. pi's OTHER subscription vendors (anthropic, github-copilot, google-ai-ultra, xai,
  *     radius — PiAuthProvider.ts's PI_SUBSCRIPTION_VENDOR_IDS) remain
  *     undriven: `pi /login` in a terminal is still the only path for those,
  *     and PiVendors.tsx keeps the terminal hint for them. This flag itself

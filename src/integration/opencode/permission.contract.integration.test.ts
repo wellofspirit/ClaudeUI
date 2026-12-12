@@ -56,8 +56,8 @@ describeV2('opencode 2.x contract: permission replies', () => {
     // The model is never asked again.
     expect(requests).toHaveLength(1)
     expect(end.type).toBe('session.execution.interrupted')
-    // Not 'user': a mapper must not read this reason as "the server shut down".
-    if (end.type === 'session.execution.interrupted') expect(end.data.reason).toBe('shutdown')
+    // Since 2.5 this shares the explicit Stop reason; the aborted reject distinguishes it.
+    if (end.type === 'session.execution.interrupted') expect(end.data.reason).toBe('user')
   })
 
   it('once: the shell runs and the model sees its output', async () => {

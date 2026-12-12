@@ -95,9 +95,9 @@ describe('buildServerEnv', () => {
     expect(env.KEEP_ME).toBe('1')
   })
 
-  it('strips an inherited OPENCODE_FLAGS: experimental features are opted into through config only', () => {
+  it('replaces inherited flag overrides with the managed server exclusions', () => {
     const env = buildServerEnv({ PATH: '/bin', OPENCODE_FLAGS: 'all' }, 'pw', '{}')
-    expect(env).not.toHaveProperty('OPENCODE_FLAGS')
+    expect(env.OPENCODE_FLAGS).toBe('-home_memory,-identities,-env_secrets')
   })
 
   it('never overrides the data dir (ADR-097 §6: shared with the user)', () => {

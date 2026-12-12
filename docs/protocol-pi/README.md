@@ -1,6 +1,6 @@
 # pi wire protocol — verified integration notes
 
-Current tested release: **1.7.0** ([stable release](https://github.com/earendil-works/pi/releases/tag/v1.7.0)); floor = tested = **1.7.0**, ceiling **2.0.0** (ADR-082's next-major rule; owner, 2026-10-06). A version in [1.7.0, 2.0.0) other than 1.7.0 runs as _untested_; only **1.7.0** was measured. The dated 0.84.3 findings below are historical probes, not fresh verification of every behavior on 1.7.0. The prior Windows 0.87.1 run passed all 13 gated tests, including live approval, hosted tools, subagents, dispatch, fork and clone. It used an isolated `PI_CODING_AGENT_DIR`, an explicit `openai-codex/gpt-5.6-luna` model entry, and a credential command that supplied the active vault access token over a pipe without copying tokens to disk or refreshing them. The credential gates honor `PI_CODING_AGENT_DIR`. Pi 0.87.1 persists system messages; fork/clone tests compare the complete expected transcript rather than assuming only user/assistant messages contribute to `messageCount`.
+Current tested release: **1.9.1** ([stable release](https://github.com/earendil-works/pi/releases/tag/v1.9.1)); floor = tested = **1.9.1**, ceiling **2.0.0** (ADR-082's next-major rule; owner, 2026-10-06). Later versions below 2.0.0 run as _untested_. The dated 0.84.3 findings below are historical probes, not fresh verification of every behavior on 1.9.1. The prior Windows 0.87.1 run passed all 13 gated tests, including live approval, hosted tools, subagents, dispatch, fork and clone. It used an isolated `PI_CODING_AGENT_DIR`, an explicit `openai-codex/gpt-5.6-luna` model entry, and a credential command that supplied the active vault access token over a pipe without copying tokens to disk or refreshing them. The credential gates honor `PI_CODING_AGENT_DIR`. Pi 0.87.1 persists system messages; fork/clone tests compare the complete expected transcript rather than assuming only user/assistant messages contribute to `messageCount`.
 
 Per-bump compatibility assessments (and the credential recipe for the gated model-call suites) are in [bumps.md](bumps.md).
 
@@ -17,7 +17,7 @@ and emitted as
 (`cache-warmer.ts` `onWarmed`, `agent-session.ts`).
 
 ClaudeUI records each such entry in the usage ledger (`event-mapper.ts` `mapUsageEntry` → a `usage`
-output flagged `cacheWarm`, ledger key `pi-warm:<pi session id>:<entry id>`, since pi entry ids are
+output with `usageEntryKind: 'cache_warm'`, ledger key `pi-warm:<pi session id>:<entry id>`, since pi entry ids are
 unique only within a session) for the session, or host-run subagent, whose process emitted it.
 
 A session's own warm also counts toward its headline cost and token sums (owner, 2026-11-10: it is
@@ -26,12 +26,21 @@ billed spend), and `PiSession` sends a fresh status line and status, because bet
 totals from `get_session_stats`, which in 1.5.1 counts usage entries. A warm is not a conversation
 step: it does not move the context meter, add a transcript row, or start or end a turn. A host-run
 subagent's warm is ledger-only, as a parent's resumed headline does not include child sessions
-either. Other `entry_appended` types stay ignored.
+either.
 
-Known gap: **dispatch targets** don't record warms, and an error or timeout turn's reconciled cost
+Since 1.8.0 an extension can use `pi.appendUsage()` for model spend absent from messages.
+The same rules apply to arbitrary string kinds, including the empty string. Only `cache_warm`
+uses the warm key; all others use `pi-usage:<pi session id>:<entry id>`. Duplicate events
+are ignored. A successful resume stats seed replaces startup spend already in the snapshot.
+Child usage entries never advance turn progress or consume the turn token cap.
+
+Known gap: **dispatch targets** don't record usage entries separately, and an error or timeout turn's reconciled cost
 absorbs them ([#213](https://github.com/wellofspirit/ClaudeUI/issues/213)).
 
 ## Transport
+
+On stdin EOF the host allows 3 seconds before tree kill, covering pi 1.9.1's roughly 2.5-second
+stdio MCP shutdown timeout when a descendant holds the output pipe open.
 
 - Spawn: `<store>/pi/<version>/pi.exe --mode rpc [-e <extension.ts>] [--session <path>] [--no-session] [--session-dir <dir>]`,
   one process per ClaudeUI session (pi has no server mode; this is the claude-shaped lifecycle,
@@ -396,9 +405,11 @@ OpenAI-compatible provider in `models.json`, a stdio fixture server):
 - **OAuth**: an HTTP server without an `Authorization` header that answers 401 is "needs sign-in";
   nothing prompts and nothing hangs. `/mcp login` opens a browser and waits on an `input` dialog
   ClaudeUI does not answer (untested from ClaudeUI).
-- **`--tools` without an `mcp__` entry** keeps MCP tools registered but never activates a `direct`
-  one (`agent-session.ts` `_isActivatable`), so a subagent with an explicit list gets none —
-  Claude's rule.
+- **`--tools` without an `mcp__` entry** keeps MCP tools registered. In 1.9.1 a `direct` tool
+  with provider-invalid parameter names becomes `codemode`, callable through `ctx.executeTool()`
+  even when undeclared (`agent-session.ts` `_getCallableTools`). For these child allowlists
+  ClaudeUI explicitly excludes `mcp__*` and unlisted MCP resource tools, and checks the same
+  restrictions at the child bridge before the parent's gate, including on resume.
 
 ClaudeUI's side: `src/core/pi/pi-mcp-bridge.ts` (translation, filtering, escaping, pi's own
 names), `PiBridgeHost` `POST /mcp-servers` (the spawn-time snapshot, bearer-authenticated,

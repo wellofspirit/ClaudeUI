@@ -16,7 +16,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 
-const TMP_HOME = vi.hoisted(() => `${__dirname}/.tmp-home-handback-${process.pid}`)
+// Keep transient transcripts outside src: concurrent source scans walk the entire tree.
+const TMP_HOME = vi.hoisted(() => {
+  const home = process.env.CLAUDEUI_TEST_HOME
+  if (!home) throw new Error('Expected an isolated test home')
+  return `${home}/handback`
+})
 
 vi.mock('os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('os')>()

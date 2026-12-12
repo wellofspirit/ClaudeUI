@@ -106,21 +106,14 @@ export function buildServerEnv(
   // opencode's own `.claude/skills` reader is off: the claudeui-xeng plugin serves the shared
   // Claude skill catalog under Claude's names instead (cli/src/server-process.ts `claude`).
   env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS = '1'
-  // 2.2.6 reads OPENCODE_FLAGS (packages/core/src/flag.ts). A flag is on by default in local
-  // and dev builds and off in releases, except the opt-in-only ones (at 2.4.3: only
-  // todo; `opencode_api` moved to `localOnly`, never on in a release build); `all` would
-  // switch on every other registered flag (media_blob, artifacts, console_watches,
-  // machines, model_speeds, home_memory, project_overlay, sqlite_fts, and
-  // since 2.4.3 codemode_agents, mcp_skills, compaction_jobs, browser_stream_tunnel, ...:
-  // packages/schema/src/config/flag.ts) in our server. Users opt in through their config
-  // instead (`experimental.<key>`, or `experimental.all_flags`), so an inherited value must
-  // not widen that. (Automations are not a flag since 2.4.0: they are on by default, and
-  // ClaudeUI hides their tools by permission.)
+  // Replace inherited overrides. Explicit negatives outrank experimental.* and
+  // all_flags (core/src/flag/resolve.ts). Managed sessions must not start
+  // cross-project memory jobs, execute identity commands or inject shell secrets.
+  env.OPENCODE_FLAGS = '-home_memory,-identities,-env_secrets'
   // OPENCODE_DISABLE_CLAUDE_CODE_PROMPT stays unset on purpose: 2.3.2+ reads
   // CLAUDE.md where a directory has no AGENTS.md, and `~/.claude/CLAUDE.md` when the
   // global AGENTS.md is missing (config/plugin/instruction.ts), as a Claude session
   // would (owner ruling 2026-11-23, ADR-097 §2).
-  delete env.OPENCODE_FLAGS
   return env
 }
 
