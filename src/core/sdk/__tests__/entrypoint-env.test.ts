@@ -12,3 +12,13 @@ describe('buildEnv entrypoint identification', () => {
     expect(env.CLAUDE_CODE_ENTRYPOINT).toBe('claude-desktop')
   })
 })
+
+describe('buildEnv account switching (2.1.345)', () => {
+  it('lets every spawn continue a session another account started', () => {
+    expect(buildEnv({}).CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG).toBe('1')
+    // An inherited value cannot turn the dialog back on: multi-account relies on it.
+    expect(
+      buildEnv({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }).CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
+    ).toBe('1')
+  })
+})
