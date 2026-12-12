@@ -2,6 +2,19 @@
 
 Per-bump compatibility assessments for pi, newest first. A bump's assessment is written here; the wire reference is in [README.md](README.md).
 
+## 1.9.1 → 1.10.0 compatibility assessment (2026-12-12)
+
+All six platform archives matched the [release checksums](https://github.com/earendil-works/pi/releases/download/v1.10.0/SHA256SUMS).
+On macOS arm64, the isolated binary listed `openai-codex/gpt-6.3-astra` over RPC.
+`set_model` and `get_state` confirmed low, medium, high, xhigh and max. The map
+disables `off` and maps `minimal` to low. The picker honors explicit nulls,
+including base tiers disabled by llama.cpp chat templates.
+
+RPC framing, event types, CLI tool lists and retry/overflow patterns are unchanged.
+Codemode now waits for pending namespaces at each lookup or call instead of using
+`reachesTools` to discover dependencies up front. The bridge does not use that
+API; nested calls still reach the tool gate through `ctx.executeTool`.
+
 ## 1.7.0 → 1.9.1 compatibility assessment (2026-12-12)
 
 All six Windows, Darwin and Linux x64/arm64 archives individually matched the
