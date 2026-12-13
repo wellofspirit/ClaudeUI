@@ -245,7 +245,7 @@ replica, so `app.emit` folds through the shared reducer and projects into the st
 
 ## Layer 4: Integration Tests
 
-**Purpose:** Verify that the real SDK produces the event sequences our other tests assume. When the SDK upgrades or patches change, these tests break first — telling you the contract changed before your app code silently breaks.
+**Purpose:** Verify that the real SDK produces the event sequences our other tests assume. When the SDK upgrades or ClaudeUI's install-time patch changes, these tests break first — telling you the contract changed before your app code silently breaks.
 
 **What to test:**
 
@@ -264,7 +264,9 @@ replica, so `app.emit` folds through the shared reducer and projects into the st
 
 **Running:** `CLAUDE_INTEGRATION_TESTS=1 bun run test:integration`
 
-**Engine binaries.** Claude Code comes from `vendor/claude-cli`. opencode and pi are not vendored (ADR-082 §8): the suites run the ones in ClaudeUI's managed store, `~/.claude/ui/harnesses` (`postinstall`, or `bun run ensure-<id>`, installs the tested versions). The test setup moves HOME to a throwaway directory, so `vitest.config.ts` (which captures the real home first) names the real store through `CLAUDEUI_HARNESS_STORE` for the `integration` project only; set it yourself to run against another store. A suite whose engine is not installed skips. The `unit`, `unit-node` and `unit-forks` projects get the same store read-only as `CLAUDEUI_TEST_HARNESS_STORE`, for the one unit test that runs a real binary (`opencode-protocol-v2.test.ts`); every other unit test keeps the throwaway store.
+**Engine binaries.** No engine is vendored (ADR-082 §8, ADR-127): the suites run Claude Code, opencode and pi from ClaudeUI's managed store, `~/.claude/ui/harnesses` (`postinstall`, or `bun run ensure-<id>`, installs the tested versions). The test setup moves HOME to a throwaway directory, so `vitest.config.ts` (which captures the real home first) names the real store through `CLAUDEUI_HARNESS_STORE` for the `integration` project only; set it yourself to run against another store. A suite whose engine is not installed skips. The `unit`, `unit-node` and `unit-forks` projects get the same store read-only as `CLAUDEUI_TEST_HARNESS_STORE`, for the unit tests that read a real installed binary: `opencode-protocol-v2.test.ts` runs one, and `src/main/__tests__/cli-permission-tells.test.ts` searches the managed Tested Claude Code's bytes for the auto-mode wording ClaudeUI matches (Latin-1, or UTF-16LE for a string with a character above U+00FF, as JavaScriptCore keeps it in the compiled image) and skips, saying so, when it is not installed. Every other unit test keeps the throwaway store.
+
+**The Claude Code install check.** `src/integration/sdk-contract/claude-install.integration.test.ts` (gated by `CLAUDE_INTEGRATION_TESTS=1`; skips when the Tested version is not installed) checks the real bytes no unit fixture can hold, since no Anthropic bytes are committed: the managed Tested copy lists the `dictate` patch, answers `dictate` in a fresh offline quick test, and its patched bytes are exactly the one gate the matcher finds in the official bytes. CI runs the same check on every runner as its own step, `bun scripts/verify-claude-install.mjs`. The matcher, the quick test and the install procedure have unit tests over synthetic, hand-assembled executables in `src/core/harness/install/__tests__/`.
 
 **The opencode contract suite.** `src/integration/opencode/*.contract.integration.test.ts` (gated by `OPENCODE_V2_INTEGRATION=1`; the name predates the 1.x removal) runs a real `opencode serve --stdio` of the pinned 2.x version against an in-process localhost fixture model (`harness/fixture-provider.ts`, scripted by markers in the last user message), with `HOME`/`XDG_*` under `.cache/opencode-v2-it/`, a refusing proxy and, on darwin, a loopback-only `sandbox-exec` profile. It is the per-pin-bump gate of ADR-097 §8.1; details in `docs/protocol-opencode/README.md` §Contract suite. It is the only opencode integration suite: the 1.x one was deleted with the 1.x adapter (ADR-097 S10a).
 
@@ -387,7 +389,7 @@ Or use `bootTestApp()` which registers stub IPC handlers for these channels auto
 - **Bug that spans multiple subsystems** → E2E test
 - **A claim about geometry** (fits, overlaps, truncates, collapses at width N, paints above) → Layout test; jsdom cannot evaluate it
 - **SDK upgrade** → Run integration tests, update factories if event shapes changed
-- **New patch** → Integration test verifying the patched behavior
+- **A change to the Claude Code patch or its matcher** → Synthetic-fixture unit tests in `src/core/harness/install/__tests__/`, then the gated install check above against a real install
 
 ### What to assert
 

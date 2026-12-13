@@ -58,8 +58,6 @@ describe('precheckTree', () => {
     name: string,
     opts: {
       targets?: string
-      pin?: string | null
-      vendored?: string | null
       lock?: string
       modules?: 'own' | 'none' | { linkTo: string }
     } = {}
@@ -70,20 +68,7 @@ describe('precheckTree', () => {
       path.join(dir, 'scripts', 'lib', 'build-targets.mjs'),
       opts.targets ?? "export const t = { 'build:stage': [] }"
     )
-    fs.writeFileSync(
-      path.join(dir, 'package.json'),
-      JSON.stringify({
-        name: 'claudui',
-        ...(opts.pin === null ? {} : { claudeCliVersion: opts.pin ?? '2.1.330' })
-      })
-    )
-    if (opts.vendored !== null) {
-      fs.mkdirSync(path.join(dir, 'vendor', 'claude-cli'), { recursive: true })
-      fs.writeFileSync(
-        path.join(dir, 'vendor', 'claude-cli', 'version.json'),
-        JSON.stringify({ version: opts.vendored ?? '2.1.330' })
-      )
-    }
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'claudui' }))
     fs.writeFileSync(path.join(dir, 'bun.lock'), opts.lock ?? 'lock v1')
     const modules = opts.modules ?? 'own'
     if (modules === 'own') fs.mkdirSync(path.join(dir, 'node_modules'))
@@ -114,13 +99,6 @@ describe('precheckTree', () => {
 
   it.each<[string, Parameters<typeof tree>[1], RegExp]>([
     ['old build scripts', { targets: "export const t = { 'build:mac': [] }" }, /predate rebuilds/],
-    ['no Claude Code pin', { pin: null }, /does not pin a Claude Code version/],
-    ['no vendored Claude Code', { vendored: null }, /vendor\/claude-cli is missing/],
-    [
-      'a vendored Claude Code other than the pin',
-      { vendored: '2.1.329' },
-      /pins Claude Code 2\.1\.330, but vendor\/claude-cli holds 2\.1\.329/
-    ],
     ['no node_modules', { modules: 'none' }, /node_modules is missing/]
   ])('refuses %s, saying why', (_name, opts, reason) => {
     const dir = tree('t', opts)
@@ -130,23 +108,17 @@ describe('precheckTree', () => {
   })
 
   describe('with the install (the build starts with bun install)', () => {
-    it.each<[string, Parameters<typeof tree>[1]]>([
-      ['no vendored Claude Code', { vendored: null }],
-      ['a vendored Claude Code other than the pin', { vendored: '2.1.329' }],
-      ['no node_modules', { modules: 'none' }]
-    ])('passes %s, which the install fixes', (_name, opts) => {
-      const dir = tree('t', opts)
-      expect(precheckTree(dir)).not.toBeNull()
-      expect(precheckTree(dir, { install: true })).toBeNull()
-    })
+    it.each<[string, Parameters<typeof tree>[1]]>([['no node_modules', { modules: 'none' }]])(
+      'passes %s, which the install fixes',
+      (_name, opts) => {
+        const dir = tree('t', opts)
+        expect(precheckTree(dir)).not.toBeNull()
+        expect(precheckTree(dir, { install: true })).toBeNull()
+      }
+    )
 
     it.each<[string, Parameters<typeof tree>[1], RegExp]>([
-      [
-        'old build scripts',
-        { targets: "export const t = { 'build:mac': [] }" },
-        /predate rebuilds/
-      ],
-      ['no Claude Code pin', { pin: null }, /does not pin a Claude Code version/]
+      ['old build scripts', { targets: "export const t = { 'build:mac': [] }" }, /predate rebuilds/]
     ])('still refuses %s', (_name, opts, reason) => {
       expect(precheckTree(tree('t', opts), { install: true })).toMatch(reason)
     })
@@ -269,10 +241,7 @@ describe('createRebuilder', () => {
       dirty: 0,
       main: true
     }
-    fs.writeFileSync(
-      path.join(treeDir, 'package.json'),
-      JSON.stringify({ name: 'claudui', claudeCliVersion: '2.1.330' })
-    )
+    fs.writeFileSync(path.join(treeDir, 'package.json'), JSON.stringify({ name: 'claudui' }))
   })
 
   /** The tree's build scripts take the install flag (what `treeSupportsInstall` looks for). */
@@ -321,7 +290,6 @@ describe('createRebuilder', () => {
         FAKE_BUILD_MODE: mode,
         FAKE_PLATFORM: HOST,
         FAKE_VERSION: '1.0.0',
-        FAKE_CLI_VERSION: '2.1.330',
         FAKE_MARKER: marker('1.0.0'),
         ...extraEnv
       }),
@@ -541,29 +509,9 @@ describe('createRebuilder', () => {
     })
   })
 
-  describe('the packaged Claude Code must be the pin, for every tree', () => {
-    it.each<[string, string, Record<string, string>, RegExp]>([
-      ['a version other than the pin', 'ok', { FAKE_CLI_VERSION: '2.1.329' }, /holds 2\.1\.329/],
-      ['no claude-cli in the app', 'nocli', {}, /carries none/],
-      ['version.json without the binary', 'nobin', {}, /incomplete \(2\.1\.330\): .*no bun-claude/]
-    ])('%s: fails, stages nothing, removes the output', async (_n, mode, env, why) => {
-      const r = rig(mode, {}, env)
-      const started = await r.start()
-      await expect(started.done).rejects.toThrow(why)
-      await expect(started.done).rejects.toThrow(
-        /Claude Code (does not match the pin|is incomplete) \(2\.1\.330\)/
-      )
-      expect(siblings()).toEqual([])
-      expect(r.rebuilder.built()).toBeNull()
-      expect(fs.existsSync(outDir())).toBe(false)
-    })
-
-    it('a linked tree is checked too', async () => {
-      TREE = { ...TREE, main: false }
-      const r = rig('ok', {}, { FAKE_CLI_VERSION: '2.1.329' })
-      await expect((await r.start()).done).rejects.toThrow(/does not match the pin/)
-      expect(siblings()).toEqual([])
-    })
+  it('stages a built app that carries no Claude Code (ADR-127: nothing is bundled)', async () => {
+    const r = rig('ok')
+    await expect((await r.start()).done).resolves.toMatchObject({ version: expect.any(String) })
   })
 
   it('one at a time', async () => {

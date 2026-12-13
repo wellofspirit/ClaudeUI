@@ -21,12 +21,12 @@
  * with a summary of every failed stage (quiet and -v alike).
  *
  * Targets mirror the package.json scripts: build, build:mac, build:win,
- * build:linux, build:unpack, ensure (the CLI and three managed harnesses together),
- * postinstall, ensure-cli, update-cli, ensure-opencode, update-opencode,
+ * build:linux, build:unpack, ensure (the four managed harnesses together),
+ * postinstall, ensure-claude, update-claude, ensure-opencode, update-opencode,
  * ensure-pi, update-pi, ensure-antigravity, update-antigravity; plus build:stage, the desktop app's
- * local rebuild (needs CLAUDEUI_BUILD_OUT; no ensure-cli of its own, but with --install,
- * accepted by build:stage only, it starts with `bun install --frozen-lockfile`, whose
- * postinstall runs ensure-cli, ensure-opencode, ensure-pi and ensure-antigravity). The stage lists live in
+ * local rebuild (needs CLAUDEUI_BUILD_OUT; with --install, accepted by build:stage only,
+ * it starts with `bun install --frozen-lockfile`, whose postinstall runs the four
+ * ensure-<harness> targets). The stage lists live in
  * `scripts/lib/build-targets.mjs`; `-h` prints them.
  */
 
@@ -36,8 +36,7 @@ import {
   BUILD_STAGE_INSTALL,
   stageInstallRefusal,
   stageTargetRefusal,
-  targets,
-  vendorOverrideRefusal
+  targets
 } from './lib/build-targets.mjs'
 
 const args = process.argv.slice(2)
@@ -83,10 +82,7 @@ if (!stages) {
   console.error(`build.mjs: unknown target "${target}" (run with -h for the target list)`)
   process.exit(2)
 }
-const refusal =
-  vendorOverrideRefusal(target, process.env) ??
-  stageInstallRefusal(target, install) ??
-  stageTargetRefusal(target, process.env)
+const refusal = stageInstallRefusal(target, install) ?? stageTargetRefusal(target, process.env)
 if (refusal) {
   console.error(refusal)
   process.exit(2)

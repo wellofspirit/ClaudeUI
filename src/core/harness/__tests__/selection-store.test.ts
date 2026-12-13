@@ -38,8 +38,7 @@ function write(content: string): void {
 describe('loadHarnessesConfig', () => {
   it('reads a missing file as the defaults', () => {
     expect(loadHarnessesConfig(file)).toEqual({})
-    expect(harnessSelection('claude', loadHarnessesConfig(file))).toEqual({ source: 'bundled' })
-    for (const id of ['opencode', 'pi'] as const) {
+    for (const id of ['claude', 'opencode', 'pi', 'antigravity'] as const) {
       expect(harnessSelection(id, loadHarnessesConfig(file))).toEqual({
         source: 'managed',
         version: 'tested'
@@ -62,6 +61,7 @@ describe('loadHarnessesConfig', () => {
         selections: {
           opencode: { source: 'from-the-moon' },
           pi: { source: 'managed', version: '../../evil' },
+          // Claude Code's `bundled` before ADR-127 is no source any more: the default.
           claude: { source: 'bundled', version: 7 },
           // Engines this build does not ship (a retired `codex`, an unknown one) are ignored.
           codex: { source: 'managed' },
@@ -72,10 +72,10 @@ describe('loadHarnessesConfig', () => {
     const config = loadHarnessesConfig(file)
     expect(config.selections).toEqual({
       // An unsafe version is dropped, so managed means Tested again.
-      pi: { source: 'managed' },
-      claude: { source: 'bundled' }
+      pi: { source: 'managed' }
     })
     expect(harnessSelection('opencode', config)).toEqual(defaultSelection('opencode'))
+    expect(harnessSelection('claude', config)).toEqual({ source: 'managed', version: 'tested' })
   })
 
   it('keeps an exact version, latest and tested', () => {

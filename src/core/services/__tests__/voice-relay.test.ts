@@ -47,6 +47,19 @@ const deliveries = vi.hoisted(
   () => [] as Array<{ connectionId: string; channel: string; args: unknown[] }>
 )
 const emitted = vi.hoisted(() => [] as Array<{ channel: string; args: unknown[] }>)
+// The host's speech runtime, overridable so a fallback can meet a host without one.
+const platformKey = vi.hoisted(() => ({ override: undefined as string | null | undefined }))
+vi.mock('../../../shared/voice-pack', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shared/voice-pack')>()
+  return {
+    ...actual,
+    voicePackPlatformKey: (...args: Parameters<typeof actual.voicePackPlatformKey>) =>
+      platformKey.override === undefined
+        ? actual.voicePackPlatformKey(...args)
+        : platformKey.override
+  }
+})
+
 vi.mock('../sync-host', () => ({
   sendToStreamConnection: (connectionId: string, frame: { channel: string; args: unknown[] }) => {
     deliveries.push({ connectionId, channel: frame.channel, args: frame.args })
@@ -64,8 +77,10 @@ import {
   desktopVoiceOwner,
   desktopVoiceOwnerKey,
   MAX_VOICE_FRAME_BYTES,
+  VOICE_MOVED_MESSAGE,
   VOICE_PACK_MISSING_MESSAGE
 } from '../voice-relay'
+import type { DictateReply, DictateRequest } from '../../sdk/types'
 import {
   VoicePackMissingError,
   VoicePlatformUnsupportedError
@@ -578,10 +593,11 @@ describe('remote voice capture', () => {
     expect(remoteVoice.isCapturing(CONNECTION_ID)).toBe(false)
   })
 
-  it('tells a Claude session on an unpatched binary why, and opens no voice socket', async () => {
+  it('tells a Claude session that can neither dictate nor run on-device voice why, and opens no voice socket', async () => {
     // ClaudeSession.capabilities.voice is false exactly when the spawned Claude
-    // Code binary lacks the voice-server patch; "provider does not support
-    // voice" would send the user looking at the wrong thing.
+    // Code binary lacks the dictate patch AND this host has no speech runtime
+    // (ADR-127); "provider does not support voice" would send the user looking
+    // at the wrong thing.
     await expect(
       remoteVoice.start(
         makeManager(voiceServer.port, { voice: false, engineId: 'claude' }),
@@ -589,7 +605,7 @@ describe('remote voice capture', () => {
         ROUTING_ID,
         'en'
       )
-    ).rejects.toThrow(/voice-server patch/)
+    ).rejects.toThrow(/Cloud voice needs ClaudeUI's copy of Claude Code/)
     expect(voiceServer.connections).toBe(0)
     expect(remoteVoice.isCapturing(CONNECTION_ID)).toBe(false)
   })
@@ -1211,5 +1227,270 @@ describe('on-device voice server', () => {
 
       expect(calls()).toBe(1)
     })
+  })
+})
+
+describe('Claude cloud dictation (ADR-127)', () => {
+  const A = 'conn-dictate-a'
+  const B = 'conn-dictate-b'
+  let voiceServer: FakeVoiceServer
+
+  beforeEach(async () => {
+    deliveries.length = 0
+    emitted.length = 0
+    loggerMock.debug.mockClear()
+    loggerMock.info.mockClear()
+    loggerMock.warn.mockClear()
+    loggerMock.error.mockClear()
+    platformKey.override = undefined
+    voiceServer = await startFakeVoiceServer()
+  })
+
+  afterEach(async () => {
+    voiceRelay.clearForTests()
+    platformKey.override = undefined
+    await voiceServer.close()
+  })
+
+  /** A fake cli.js `dictate`: each audio adds a word; `hold(op)` parks that op until released. */
+  function fakeDictate(start: Partial<DictateReply> = {}) {
+    const ops: DictateRequest[] = []
+    const held = new Map<string, Promise<void>>()
+    let text = ''
+    const channel = {
+      request: async (req: DictateRequest): Promise<DictateReply> => {
+        ops.push(req)
+        await held.get(req.op)
+        switch (req.op) {
+          case 'start':
+            text = ''
+            return { status: 'ok', text: '', ...start }
+          case 'audio':
+            text = text ? `${text} word` : 'word'
+            return { status: 'ok', text, interim: '' }
+          case 'stop':
+            return { status: 'ok', text: `${text}.`, done: true }
+          default:
+            return { status: 'ok', text: '', done: true }
+        }
+      }
+    }
+    const hold = (op: string): (() => void) => {
+      let release!: () => void
+      held.set(op, new Promise<void>((r) => (release = r)))
+      return () => {
+        held.delete(op)
+        release()
+      }
+    }
+    return { channel, ops, hold, names: () => ops.map((o) => o.op) }
+  }
+
+  /** A Claude session that dictates until told it cannot, then answers on-device. */
+  function dictatingSession(fake: ReturnType<typeof fakeDictate>) {
+    let unsupported = 0
+    const session = {
+      routingId: ROUTING_ID,
+      engineId: 'claude',
+      capabilities: { voice: true },
+      voiceStartServer: async () =>
+        unsupported > 0
+          ? { kind: 'socket', port: voiceServer.port }
+          : { kind: 'dictate', channel: fake.channel, unsupported: () => void unsupported++ }
+    }
+    return {
+      manager: { get: () => session } as unknown as SessionManager,
+      unsupported: () => unsupported
+    }
+  }
+
+  const start = (manager: SessionManager, owner: string): Promise<void> =>
+    voiceRelay.start(manager, remoteVoiceOwner(owner), ROUTING_ID, 'en')
+
+  it('runs a Claude capture over dictate: transcripts back to the owner, no socket', async () => {
+    const fake = fakeDictate()
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    await waitFor(() => framesFor(A, 'voice:state').some((f) => f[1] === 'recording'))
+    voiceRelay.feed(A, secondOfPcm(3000))
+    await waitFor(() => framesFor(A, 'voice:transcript').length === 1)
+    await voiceRelay.stop(A)
+    await waitFor(() => framesFor(A, 'voice:state').at(-1)?.[1] === 'idle')
+
+    expect(fake.names()).toEqual(['start', 'audio', 'stop'])
+    expect(framesFor(A, 'voice:transcript')).toEqual([
+      [ROUTING_ID, { text: 'word', isFinal: false }],
+      [ROUTING_ID, { text: 'word.', isFinal: true }]
+    ])
+    expect(framesFor(A, 'voice:state').map((f) => f[1])).toEqual([
+      'connecting',
+      'connecting',
+      'recording',
+      'processing',
+      'idle'
+    ])
+    expect(voiceServer.connections).toBe(0)
+    expect(voiceRelay.isCapturing(A)).toBe(false)
+  })
+
+  it('moves on-device, with the audio so far, when cli.js turns dictation down', async () => {
+    const fake = fakeDictate({ status: 'unavailable', reason: 'provider' })
+    const release = fake.hold('start')
+    const { manager, unsupported } = dictatingSession(fake)
+    await start(manager, A)
+    voiceRelay.feed(A, secondOfPcm(1))
+    voiceRelay.feed(A, secondOfPcm(2))
+    release()
+    await waitFor(() => voiceServer.received.some((m) => m.type === 'voice_start'))
+    // Frames that arrive while the on-device endpoint is acquired are kept too.
+    voiceRelay.feed(A, secondOfPcm(3))
+    voiceServer.push({ type: 'ready' })
+    await waitFor(() => voiceServer.received.filter((m) => m.type === 'audio').length === 3)
+
+    expect(unsupported()).toBe(1)
+    expect(
+      voiceServer.received
+        .filter((m) => m.type === 'audio')
+        .map((m) => Buffer.from(m.data as string, 'base64').readInt16LE(0))
+    ).toEqual([1, 2, 3])
+    // The owner saw a capture that works: no message.
+    expect(framesFor(A, 'voice:error')).toEqual([])
+    expect(voiceRelay.isCapturing(A)).toBe(true)
+  })
+
+  it('a release before the fallback still finalizes on-device', async () => {
+    const fake = fakeDictate({ status: 'unavailable', reason: 'not_available_here' })
+    const release = fake.hold('start')
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    voiceRelay.feed(A, secondOfPcm(5))
+    await voiceRelay.stop(A)
+    release()
+    await waitFor(() => voiceServer.received.some((m) => m.type === 'voice_start'))
+    voiceServer.push({ type: 'ready' })
+    await waitFor(() => voiceServer.received.some((m) => m.type === 'voice_stop'))
+    expect(voiceServer.received.map((m) => m.type)).toEqual(['voice_start', 'audio', 'voice_stop'])
+  })
+
+  it('says why instead of ending silently on a host with no speech runtime', async () => {
+    platformKey.override = null
+    const fake = fakeDictate({ status: 'unavailable', reason: 'provider' })
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    await waitFor(() => framesFor(A, 'voice:error').length === 1)
+    expect(framesFor(A, 'voice:error')[0][1]).toMatch(
+      /^On-device voice input is not available on this host/
+    )
+    expect(framesFor(A, 'voice:state').at(-1)).toEqual([ROUTING_ID, 'idle'])
+    expect(voiceServer.connections).toBe(0)
+  })
+
+  it('one dictation per session: a second owner ends the first, keeping its words', async () => {
+    const fake = fakeDictate()
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    await waitFor(() => framesFor(A, 'voice:state').some((f) => f[1] === 'recording'))
+    voiceRelay.feed(A, secondOfPcm(3000))
+    await waitFor(() => framesFor(A, 'voice:transcript').length === 1)
+
+    await start(manager, B)
+    await waitFor(() => framesFor(B, 'voice:state').some((f) => f[1] === 'recording'))
+    expect(framesFor(A, 'voice:transcript').at(-1)).toEqual([
+      ROUTING_ID,
+      { text: 'word', isFinal: true }
+    ])
+    expect(framesFor(A, 'voice:error')).toEqual([[ROUTING_ID, VOICE_MOVED_MESSAGE, 'info']])
+    expect(framesFor(A, 'voice:state').at(-1)).toEqual([ROUTING_ID, 'idle'])
+    // cli.js's one slot: the first capture is cancelled before the second starts.
+    expect(fake.names()).toEqual(['start', 'audio', 'cancel', 'start'])
+    expect(voiceRelay.isCapturing(A)).toBe(false)
+    expect(voiceRelay.isCapturing(B)).toBe(true)
+  })
+
+  it("a start waits for the session's released dictation to finish", async () => {
+    const fake = fakeDictate()
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    await waitFor(() => framesFor(A, 'voice:state').some((f) => f[1] === 'recording'))
+    const release = fake.hold('stop')
+    await voiceRelay.stop(A)
+    await waitFor(() => fake.names().includes('stop'))
+
+    const second = start(manager, A)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(fake.names()).toEqual(['start', 'stop'])
+    release()
+    await second
+    await waitFor(() => fake.names().length === 3)
+    expect(fake.names()).toEqual(['start', 'stop', 'start'])
+    expect(framesFor(A, 'voice:error')).toEqual([])
+  })
+
+  it('a release while waiting for the previous dictation opens nothing', async () => {
+    for (const end of ['stop', 'release'] as const) {
+      deliveries.length = 0
+      const fake = fakeDictate()
+      const { manager } = dictatingSession(fake)
+      await start(manager, A)
+      await waitFor(() => framesFor(A, 'voice:state').some((f) => f[1] === 'recording'))
+      const release = fake.hold('stop')
+      await voiceRelay.stop(A)
+      await waitFor(() => fake.names().includes('stop'))
+
+      // A quick second press, let go before the first one has finished.
+      const second = start(manager, A)
+      await new Promise((r) => setTimeout(r, 20))
+      if (end === 'stop') await voiceRelay.stop(A)
+      else voiceRelay.releaseOwner(A)
+      release()
+      await second
+      await new Promise((r) => setTimeout(r, 20))
+
+      expect(fake.names(), end).toEqual(['start', 'stop'])
+      expect(voiceRelay.isCapturing(A), end).toBe(false)
+      if (end === 'stop') expect(framesFor(A, 'voice:state').at(-1)).toEqual([ROUTING_ID, 'idle'])
+    }
+  })
+
+  it("a second owner's start waits until the first owner's start in flight is cancelled", async () => {
+    const fake = fakeDictate()
+    const { manager } = dictatingSession(fake)
+    const answerFirst = fake.hold('start')
+    await start(manager, A)
+    await waitFor(() => fake.names().length === 1)
+
+    const second = start(manager, B)
+    await new Promise((r) => setTimeout(r, 20))
+    // cli.js has one slot: nothing more goes out while A's start is unanswered.
+    expect(fake.names()).toEqual(['start'])
+    answerFirst()
+    await second
+    await waitFor(() => framesFor(B, 'voice:state').some((f) => f[1] === 'recording'))
+
+    expect(fake.names()).toEqual(['start', 'cancel', 'start'])
+    expect(framesFor(A, 'voice:error')).toEqual([[ROUTING_ID, VOICE_MOVED_MESSAGE, 'info']])
+    expect(voiceRelay.isCapturing(A)).toBe(false)
+    expect(voiceRelay.isCapturing(B)).toBe(true)
+  })
+
+  it('never logs audio or transcripts', async () => {
+    const fake = fakeDictate()
+    const { manager } = dictatingSession(fake)
+    await start(manager, A)
+    await waitFor(() => framesFor(A, 'voice:state').some((f) => f[1] === 'recording'))
+    const secret = Buffer.alloc(64, 0x5a).toString('base64')
+    voiceRelay.feed(A, secret)
+    await waitFor(() => framesFor(A, 'voice:transcript').length === 1)
+    await voiceRelay.stop(A)
+    await waitFor(() => framesFor(A, 'voice:state').at(-1)?.[1] === 'idle')
+
+    const logged = JSON.stringify([
+      loggerMock.debug.mock.calls,
+      loggerMock.info.mock.calls,
+      loggerMock.warn.mock.calls,
+      loggerMock.error.mock.calls
+    ])
+    expect(logged).not.toContain(secret)
+    expect(logged).not.toContain('word')
   })
 })

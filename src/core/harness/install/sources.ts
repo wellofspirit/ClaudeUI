@@ -27,6 +27,15 @@
  *             `macos-codesign.ts`) before it runs. The archive holds one
  *             file, the executable `antigravity[.exe]`, kept flat. There is
  *             no Authenticode check on Windows: the digest is the proof.
+ *   Claude Code  `downloads.claude.ai/claude-code-releases/<version>/manifest.json`
+ *             (ADR-127): the host's `checksum` (SHA-256) and `size`, then
+ *             `<version>/<platform>/claude[.exe]`, which must have exactly that
+ *             size and hash. Tested: both must also equal the reviewed
+ *             `binarySha256` and `size`. On macOS, every version must carry a
+ *             valid Developer ID signature from Anthropic's team
+ *             (`ANTHROPIC_TEAM_ID`) before it runs. Then `claude-patch.ts`
+ *             quick-tests it and applies ClaudeUI's one patch when it can; the
+ *             payload is `bun-claude[.exe]` plus `version.json`.
  *
  * Every check fails closed with the reason; there is no override.
  */
@@ -34,8 +43,16 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { HarnessId, HarnessManifest } from '../../../shared/harness-types'
 import { ArchiveError, extractTarGz, extractZip, type ExtractedFile } from './archive'
-import type { CodesignOptions, CodesignResult } from './macos-codesign'
 import {
+  ClaudeCannotRunError,
+  EXECUTABLE_NAME,
+  OFFICIAL_NAME,
+  patchClaudePayload
+} from './claude-patch'
+import type { CodesignOptions, CodesignResult } from './macos-codesign'
+import { renameWithRetry } from './store-writer'
+import {
+  CLAUDE_DOWNLOADS,
   DownloadError,
   GITHUB_API,
   GITHUB_API_HEADERS,
@@ -54,7 +71,7 @@ export class VerifyError extends Error {
   override name = 'VerifyError'
 }
 
-export type AcquirePhase = 'resolving' | 'downloading' | 'verifying' | 'extracting'
+export type AcquirePhase = 'resolving' | 'downloading' | 'verifying' | 'extracting' | 'patching'
 
 export interface AcquireContext {
   id: HarnessId
@@ -83,12 +100,16 @@ export interface AcquireContext {
    * Antigravity versions other than the reviewed pin must be Google's.
    */
   verifyCodeSignature(file: string, opts: CodesignOptions): Promise<CodesignResult>
+  /** Claude Code's quick test and patch (default `claude-patch.ts`); tests stub it. */
+  patchClaude?: typeof patchClaudePayload
 }
 
 export interface Acquired {
   /** The executable `--version` is asked of. */
   executable: string
   verified: 'reviewed' | 'publisher'
+  /** Something the user should know about the install (Claude Code: a skipped voice patch). */
+  notice?: string
 }
 
 const METADATA_MAX_BYTES = 1024 * 1024
@@ -103,12 +124,16 @@ function isHex64(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 }
 
-/** Download one file of the install into `downloadsDir`, within the install's budget. */
+/**
+ * Download one file of the install into `downloadsDir`, within the install's
+ * budget, and within `maxBytes` when the publisher states the file's size.
+ */
 async function download(
   ctx: AcquireContext,
   url: string,
   name: string,
-  policy: HostPolicy
+  policy: HostPolicy,
+  maxBytes = Infinity
 ): Promise<{ file: string } & DownloadedFile> {
   ctx.phase('downloading')
   const file = path.join(ctx.downloadsDir, name)
@@ -117,7 +142,7 @@ async function download(
     fetch: ctx.fetch,
     policy,
     signal: ctx.signal,
-    maxBytes: ctx.budget.remaining,
+    maxBytes: Math.min(ctx.budget.remaining, maxBytes),
     onProgress: (received, total) =>
       ctx.progress(before + received, total !== undefined ? before + total : undefined)
   })
@@ -159,6 +184,9 @@ export function opencodePlatformKey(platform: string, arch: string): string | nu
  * included) is refused before a request is made.
  */
 export const OPENCODE_PLATFORM_PACKAGE = /^@opencode\/cli-[a-z0-9]+-[a-z0-9]+$/
+
+/** Claude Code's npm package: the version list only; binaries come from `CLAUDE_RELEASES` (ADR-127). */
+export const CLAUDE_NPM_PACKAGE = '@anthropic-ai/claude-code'
 
 /** A package's registry document URL (`@scope/name` → `@scope%2fname`, as npm escapes it). */
 export function npmPackageUrl(pkg: string): string {
@@ -474,9 +502,146 @@ async function installAgyArchive(
   return { executable: bin.dest, verified: ctx.tested ? 'reviewed' : 'publisher' }
 }
 
+// ── Claude Code ───────────────────────────────────────────────────────────────
+
+export const CLAUDE_RELEASES = 'https://downloads.claude.ai/claude-code-releases'
+
+/**
+ * Anthropic's Apple Developer Team ID, which signs every macOS Claude Code
+ * release (read from 2.1.341's signature; the bump checklist re-reads it).
+ */
+export const ANTHROPIC_TEAM_ID = 'Q6L2SF6YDW'
+
+/** The most a Claude Code binary may be (its manifest states the exact size; 2.1.346's are 298-331 MB). */
+export const CLAUDE_MAX_BINARY_BYTES = 1024 * 1024 * 1024
+
+/** A release manifest is small (~3 KB for 2.1.346). */
+const CLAUDE_MANIFEST_MAX_BYTES = 256 * 1024
+
+/**
+ * The release that runs on this host: macOS, glibc Linux and Windows on arm64
+ * or x64 (Anthropic's `<os>-<arch>` names); null elsewhere. musl is not used.
+ */
+export function claudePlatformKey(platform: string, arch: string): string | null {
+  if (
+    (platform === 'darwin' || platform === 'linux' || platform === 'win32') &&
+    (arch === 'arm64' || arch === 'x64')
+  ) {
+    return `${platform}-${arch}`
+  }
+  return null
+}
+
+async function acquireClaude(ctx: AcquireContext): Promise<Acquired> {
+  ctx.phase('resolving')
+  const key = claudePlatformKey(ctx.platform, ctx.arch)
+  if (!key) throw new VerifyError(`Claude Code has no release for ${ctx.platform}-${ctx.arch}`)
+  const reviewed = platformEntry(ctx.manifest, key)
+  if (
+    ctx.tested &&
+    (!reviewed || !isHex64(reviewed.binarySha256) || !Number.isSafeInteger(reviewed.size))
+  ) {
+    throw new VerifyError(`the Claude Code manifest has no reviewed digest for ${key}`)
+  }
+
+  const release = (await fetchJson(`${CLAUDE_RELEASES}/${ctx.version}/manifest.json`, {
+    fetch: ctx.fetch,
+    policy: CLAUDE_DOWNLOADS,
+    signal: ctx.signal,
+    maxBytes: CLAUDE_MANIFEST_MAX_BYTES
+  })) as { version?: unknown; platforms?: unknown } | null
+  if (release?.version !== ctx.version) {
+    throw new VerifyError(`Anthropic's manifest for Claude Code ${ctx.version} is not that release`)
+  }
+  const platforms = release.platforms
+  const listed =
+    platforms && typeof platforms === 'object' && Object.hasOwn(platforms, key)
+      ? ((platforms as Record<string, unknown>)[key] as {
+          checksum?: unknown
+          size?: unknown
+        } | null)
+      : null
+  const checksum = listed?.checksum
+  const size = listed?.size
+  if (!isHex64(checksum) || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) {
+    throw new VerifyError(`Anthropic lists no ${key} build of Claude Code ${ctx.version}`)
+  }
+  if (ctx.tested && (checksum !== reviewed?.binarySha256 || size !== reviewed?.size)) {
+    throw new VerifyError(
+      `Anthropic's ${key} build of Claude Code ${ctx.version} does not match the reviewed digest`
+    )
+  }
+  if (size > CLAUDE_MAX_BINARY_BYTES || size > ctx.budget.remaining) {
+    throw new VerifyError(
+      `Claude Code ${ctx.version} for ${key} is ${Math.round(size / 1e6)} MB, more than ClaudeUI allows`
+    )
+  }
+
+  const ext = ctx.platform === 'win32' ? '.exe' : ''
+  const name = `claude${ext}`
+  const file = await download(
+    ctx,
+    `${CLAUDE_RELEASES}/${ctx.version}/${key}/${name}`,
+    name,
+    CLAUDE_DOWNLOADS,
+    // Never more than the manifest's size: a longer body stops at that byte.
+    size
+  )
+  ctx.phase('verifying')
+  if (file.bytes !== size) {
+    throw new VerifyError(
+      `Claude Code ${ctx.version}'s download is ${file.bytes} bytes; Anthropic's manifest says ${size}`
+    )
+  }
+  if (file.sha256 !== checksum) {
+    throw new VerifyError(
+      `Claude Code ${ctx.version}'s SHA-256 ${file.sha256} does not match Anthropic's ${checksum}`
+    )
+  }
+  const official = path.join(ctx.payloadDir, `${OFFICIAL_NAME}${ext}`)
+  await renameWithRetry(file.file, official)
+  if (ctx.platform !== 'win32') fs.chmodSync(official, 0o755)
+  // Before it ever runs: on macOS, Anthropic must have signed it (every version).
+  const signed = await ctx.verifyCodeSignature(official, {
+    platform: ctx.platform,
+    teamId: ANTHROPIC_TEAM_ID,
+    signal: ctx.signal
+  })
+  if (signed.status === 'refused') {
+    throw new VerifyError(
+      `Claude Code ${ctx.version} could not be confirmed as Anthropic's build (Developer ID, Team ID ${ANTHROPIC_TEAM_ID}): ${signed.reason}`
+    )
+  }
+
+  ctx.phase('patching')
+  let record
+  try {
+    record = await (ctx.patchClaude ?? patchClaudePayload)({
+      payloadDir: ctx.payloadDir,
+      version: ctx.version,
+      platform: ctx.platform,
+      arch: ctx.arch === 'arm64' ? 'arm64' : 'x64',
+      signal: ctx.signal
+    })
+  } catch (err) {
+    if (err instanceof ClaudeCannotRunError) throw new VerifyError(err.message, { cause: err })
+    throw err
+  }
+  fs.writeFileSync(
+    path.join(ctx.payloadDir, 'version.json'),
+    `${JSON.stringify({ version: ctx.version, ...record }, null, 2)}\n`
+  )
+  return {
+    executable: path.join(ctx.payloadDir, `${EXECUTABLE_NAME}${ext}`),
+    verified: ctx.tested ? 'reviewed' : 'publisher',
+    ...(record.patchSkipped ? { notice: record.patchSkipped } : {})
+  }
+}
+
 // ── Dispatch ──────────────────────────────────────────────────────────────────
 
 const ACQUIRERS: Partial<Record<HarnessId, (ctx: AcquireContext) => Promise<Acquired>>> = {
+  claude: acquireClaude,
   opencode: acquireOpencode,
   pi: acquirePi,
   antigravity: acquireAntigravity

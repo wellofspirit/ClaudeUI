@@ -1,30 +1,44 @@
 /**
- * What the Claude Code binary we spawn is: its version and which of our cli.js
- * patches it carries.
+ * What the Claude Code binary we spawn is: its version and which of ClaudeUI's
+ * patches it carries (ADR-079, ADR-127).
  *
  * Chat works on any Claude Code binary. A surface that exists only because of a
- * patch (voice today) must go dark when the binary lacks that patch, rather than
- * offer a control that fails (ADR-030). This module is the one place that
- * answers "does the harness have patch X".
+ * patch (cloud voice through `dictate`) must fall back or go dark when the
+ * binary lacks it, rather than offer a control that fails. This module is the
+ * one place that answers "does the harness have patch X".
  *
- * Source: `version.json` beside the binary. `scripts/extract-cli.mjs` writes
- * `version`; `patch/apply-all.mjs` merges `patches`, the patches whose markers
- * it found in the patched cli.js bytes (docs/protocol-cc/01-transport.md
- * §1.12). Anthropic's own binary ships no version.json, so it reads as
- * version `'unknown'` with no patches, which is what it is to us.
+ * Source: `version.json` beside the binary, written by the installer
+ * (`harness/install/sources.ts`, `claude-patch.ts`): `version`, `patches`
+ * (`['dictate']` when cloud voice works), `patchSkipped` (why it does not) and
+ * `patchRetryable` (whether installing the same version again could apply it).
+ * A System install ships no version.json, so it reads as version `'unknown'`
+ * with no patches, which is what it is to us.
  *
  * Electron-free, like everything in core.
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { GATE_MATCHER_REVISION } from '../harness/install/claude-dictate-gate'
 import { onHarnessChanged, resolveHarness } from '../harness/resolve'
 import { locateBunClaude } from './locate'
 
 export interface HarnessInfo {
   /** Upstream Claude Code version, or `'unknown'`. */
   readonly version: string
-  /** Names of the patches the binary carries (`patch/lib/patch-registry.mjs`). */
+  /** Names of the patches the binary carries (`dictate`). */
   readonly patches: ReadonlySet<string>
+  /** User-readable: why the installer skipped the patch on this copy. */
+  readonly patchSkipped?: string
+  /**
+   * With `patchSkipped`: installing the same version again could apply the
+   * patch. True when version.json says so (`patchRetryable: true`), or when an
+   * older matcher than this build's decided the skip (`patchRevision` below
+   * `GATE_MATCHER_REVISION`). A version.json written before either field
+   * existed reads as not retryable: the common skips repeat (a JavaScript
+   * build, a pattern that moved), and a needless Reinstall downloads the whole
+   * binary again to the same state.
+   */
+  readonly patchRetryable?: boolean
 }
 
 const UNKNOWN: HarnessInfo = Object.freeze({
@@ -43,12 +57,24 @@ function parse(text: string): HarnessInfo {
     return UNKNOWN
   }
   if (meta === null || typeof meta !== 'object') return UNKNOWN
-  const { version, patches } = meta as { version?: unknown; patches?: unknown }
+  const { version, patches, patchSkipped, patchRetryable, patchRevision } = meta as {
+    version?: unknown
+    patches?: unknown
+    patchSkipped?: unknown
+    patchRetryable?: unknown
+    patchRevision?: unknown
+  }
+  const skipped = typeof patchSkipped === 'string' && patchSkipped !== ''
+  const retryable =
+    patchRetryable === true ||
+    (typeof patchRevision === 'number' && patchRevision < GATE_MATCHER_REVISION)
   return {
     version: typeof version === 'string' && version !== '' ? version : 'unknown',
     patches: new Set(
       Array.isArray(patches) ? patches.filter((p): p is string => typeof p === 'string') : []
-    )
+    ),
+    ...(skipped ? { patchSkipped } : {}),
+    ...(skipped && retryable ? { patchRetryable: true } : {})
   }
 }
 
@@ -100,6 +126,20 @@ function spawnedInfo(): HarnessInfo {
 /** Does the binary the app spawns (`locateBunClaude()`) carry patch `name`? */
 export function harnessHasPatch(name: string): boolean {
   return spawnedInfo().patches.has(name)
+}
+
+/** The spawned binary's patch state, for the Installed page (`harness:state`). */
+export function harnessPatchState(): {
+  patches: string[]
+  patchSkipped?: string
+  patchRetryable?: boolean
+} {
+  const info = spawnedInfo()
+  return {
+    patches: [...info.patches],
+    ...(info.patchSkipped ? { patchSkipped: info.patchSkipped } : {}),
+    ...(info.patchRetryable ? { patchRetryable: true } : {})
+  }
 }
 
 /**

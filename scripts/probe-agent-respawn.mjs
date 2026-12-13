@@ -3,7 +3,7 @@
  *
  * Run: PROBE_MODEL=claude-haiku-4-5-20251001 node scripts/probe-agent-respawn.mjs
  *
- * Needs the vendored binary (`vendor/claude-cli/`); spends real tokens (a short agent
+ * Needs ClaudeUI's managed Claude Code (`bun run ensure-claude`); spends real tokens (a short agent
  * run plus two short turns). Companion to `probe-agent-resume.mjs`, which covers a resume
  * inside one process.
  *
@@ -24,7 +24,7 @@
 import { appendFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createStreamingQuery, userMessage } from '../patch/test-helpers.mjs'
+import { createStreamingQuery, userMessage } from './lib/claude-stream-query.mjs'
 
 // Temp dirs, not the repo: the session this persists and the raw log are one run's evidence.
 const CWD = join(tmpdir(), 'probe-agent-respawn-cwd')

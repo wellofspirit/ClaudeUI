@@ -446,7 +446,7 @@ function ReleaseStatus({ release }: { release: AppRelease }): React.JSX.Element 
   const s = release.status
   const ships = release.claudeCodeVersion ? (
     <>
-      Ships Claude Code{' '}
+      Tested with Claude Code{' '}
       <span className="font-mono text-text-primary">{release.claudeCodeVersion}</span>.
     </>
   ) : null

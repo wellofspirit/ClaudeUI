@@ -39,7 +39,9 @@ as-built map: modules, the files they write, the protocols between them, and the
   size cap, sha256), and hands it to the host. The desktop vets a mac zip's central directory (no absolute or `..`
   names, nothing outside `ClaudeUI.app`, no symlink escaping the bundle) before `ditto`, unpacks into an extract
   container, checks the marker and version (and on macOS `codesign --verify --deep --strict` plus the running app's
-  designated requirement when it is certificate-signed), then renames it to the staging name.
+  designated requirement when it is certificate-signed), then renames it to the staging name. The manifest's
+  `claudeCodeVersion` is `src/shared/harness-manifests/claude.json#tested` at release time (the release ships no Claude
+  Code since ADR-127); the Updates view shows it as "Tested with Claude Code <version>".
 - **Restart.** `requestRelaunch` refuses unless eligible and nothing is in flight, takes the lock, writes the job,
   spawns the helper and waits for `.ready` (5 s, 15 s on Windows; otherwise it cancels and the app keeps running;
   on Windows an attached launcher starts the helper with `Start-Process` from `<t>.helper-args`), collects the restore
@@ -59,10 +61,13 @@ as-built map: modules, the files they write, the protocols between them, and the
   after the marker (`build:unpack` never signs). A swap names the install's build as `fromBuild` (what it backs up
   and rolls back to); a relaunch names the running process's.
 - **Rebuild.** A tree from the host's list is built with `bun scripts/build.mjs build:stage` into
-  `updates/desktop/rebuild-<t8>`: a worktree without `ensure-cli`, the main checkout with `--install` (first stage
-  `bun install --frozen-lockfile`, whose postinstall runs ensure-cli and rewrites the shared `vendor/claude-cli`;
-  ADR-121). The packaged `claude-cli/version.json` must equal the tree's pin, with a non-empty `bun-claude` beside it, before staging. The result is copied
+  `updates/desktop/rebuild-<t8>`: a worktree as it stands, the main checkout with `--install` (first stage
+  `bun install --frozen-lockfile`, whose postinstall also ensures the managed harnesses in the user's store;
+  ADR-121). The app carries no Claude Code (ADR-127), so no Claude Code pin is checked. The result is copied
   through an extract container to the staging name, and applied as a swap with `source: 'rebuild'` (an equal or older version is allowed; no codesign identity check).
+  One-time migration: an app built before ADR-127 refuses a tree from after it (its pre-check wants
+  `package.json#claudeCliVersion` and `vendor/claude-cli`); update it once through the release feed or by a manual
+  build (`docs/commands.md`).
 - **Server.** See [remote.md](remote.md): the monitor restarts the worker on exit code 75; an update lands in
   `versions/<v>/`, `current` switches, and a worker that is not healthy within 90 s is replaced by the previous one.
 

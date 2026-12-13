@@ -1,7 +1,7 @@
 /**
  * Settings › Harnesses › Installed (ADR-082 §2-§4, §7; mockup `8bf84c23`
- * design 1): one row per harness, each with a source segment (Bundled or
- * ClaudeUI | System) and a version control, plus the page's own actions
+ * design 1): one row per harness, each with a source segment (ClaudeUI |
+ * System) and a version control, plus the page's own actions
  * (Detect again, and the install progress pill at the top right).
  *
  * The rows are the page's one setting item; the actions are its header
@@ -48,6 +48,7 @@ import {
   progressPercent,
   progressText,
   rowLine,
+  runsMeanwhile,
   systemOffReason,
   systemVerdict,
   upstreamLatest
@@ -168,7 +169,7 @@ const installName = (p: HarnessInstallProgress): string => `${HARNESS_LABEL[p.id
 
 const VERSION_WIDTH = 'w-[168px]'
 
-/** A value the user cannot change: Bundled Claude Code. */
+/** A version the user cannot change: Antigravity's copy is locked to the tested one. */
 function LockedVersion({ text, title }: { text: string; title: string }): React.JSX.Element {
   return (
     <span
@@ -290,7 +291,7 @@ function HarnessRow({
   // Latest + Automatically is allowed, with a warning (ADR-082 §6).
   const autoLatest = state.snapshot ? autoLatestWarning(entry, state.snapshot.updates.mode) : false
 
-  const onSource = (source: 'bundled' | 'managed' | 'system'): void => {
+  const onSource = (source: 'managed' | 'system'): void => {
     if (!writable || source === entry.selection.source) return
     void harnessStore.setSelection(id, { source })
   }
@@ -342,14 +343,7 @@ function HarnessRow({
   )
 
   let version: React.JSX.Element
-  if (id === 'claude') {
-    version = (
-      <LockedVersion
-        text={entry.bundledVersion ? `Bundled · ${entry.bundledVersion}` : 'Bundled'}
-        title="Claude Code's bundled copy moves with ClaudeUI releases"
-      />
-    )
-  } else if (!hasVersionChoice(id)) {
+  if (!hasVersionChoice(id)) {
     version = (
       <LockedVersion
         text={entry.manifest.tested}
@@ -386,12 +380,26 @@ function HarnessRow({
   )
 
   // ── Description: ONE line for the active side (design 1's uiNote / sysNote) ──
+  const meanwhile = runsMeanwhile(entry, versions)
   const lineText = active
     ? `Installing ${active.version} · ${progressText(active)}`
     : failed
-      ? `Installing ${failed.version} failed: ${failed.reason ?? 'unknown error'}`
+      ? `Installing ${failed.version} failed: ${failed.reason ?? 'unknown error'}${
+          meanwhile ? ` · running ${meanwhile}` : ''
+        }`
       : line.text
   const lineTone = active ? 'normal' : failed ? 'danger' : line.tone
+  // ADR-127: a ClaudeUI copy of Claude Code whose voice patch was skipped for
+  // a reason a second try can change can be installed again. Not while the
+  // Tested-pin bridge runs it: the row's action is then installing Tested.
+  const reinstallVersion =
+    id === 'claude' &&
+    entry.resolved.source === 'managed' &&
+    entry.patchSkipped &&
+    entry.patchRetryable &&
+    !need
+      ? entry.resolved.version
+      : null
   const description = (
     <>
       <span
@@ -404,6 +412,22 @@ function HarnessRow({
         }`}
       >
         {lineText}
+        {reinstallVersion && !active && (
+          <>
+            {' · '}
+            <button
+              type="button"
+              data-testid="HarnessRow.reinstall"
+              data-id={reinstallVersion}
+              disabled={!writable}
+              title="Download this version again and retry ClaudeUI's voice patch"
+              onClick={() => void harnessStore.install(id, reinstallVersion, { reinstall: true })}
+              className="text-accent hover:text-accent-hover transition-colors cursor-default disabled:opacity-40"
+            >
+              Reinstall
+            </button>
+          </>
+        )}
         {need && !active && (
           <>
             {' · '}
@@ -415,7 +439,7 @@ function HarnessRow({
               onClick={() => void harnessStore.install(id, need.request)}
               className="text-accent hover:text-accent-hover transition-colors cursor-default disabled:opacity-40"
             >
-              Install
+              {failed?.version === need.version ? 'Retry' : 'Install'}
             </button>
           </>
         )}
@@ -576,7 +600,7 @@ function InstallListItem({
             dataId={key}
             onClick={() => harnessStore.dismiss(install.id, install.version)}
           />
-        ) : (
+        ) : install.phase === 'done' ? null : (
           <IconButton
             label="Cancel install"
             testid="HarnessInstallPill.cancel"
@@ -675,13 +699,16 @@ export function HarnessInstallPill({
         >
           {progressText(p)}
         </span>
-        <IconButton
-          label="Cancel install"
-          testid="HarnessInstallPill.cancel"
-          dataId={key}
-          disabled={!writable}
-          onClick={() => void harnessStore.cancel(p.id, p.version)}
-        />
+        {/* Finished, waiting for the re-read (`finishInstall`): nothing to cancel. */}
+        {p.phase !== 'done' && (
+          <IconButton
+            label="Cancel install"
+            testid="HarnessInstallPill.cancel"
+            dataId={key}
+            disabled={!writable}
+            onClick={() => void harnessStore.cancel(p.id, p.version)}
+          />
+        )}
       </div>
     )
   }

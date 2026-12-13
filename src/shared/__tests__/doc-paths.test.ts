@@ -27,10 +27,10 @@ import { join } from 'node:path'
 const REPO = process.cwd()
 
 /** Roots whose contents are tracked, so a path under them can be checked on any checkout. */
-const CHECKED_ROOTS = ['src/', 'scripts/', 'patch/', 'docs/', '.github/', '.claude/skills/']
+const CHECKED_ROOTS = ['src/', 'scripts/', 'docs/', '.github/', '.claude/skills/']
 
 /** Where a bare source-file name in a note may live, and where `CLAUDE.md` files are looked for. */
-const SOURCE_ROOTS = ['src', 'scripts', 'patch', 'docs']
+const SOURCE_ROOTS = ['src', 'scripts', 'docs']
 
 /** A token that names a source file without a root: `PiSession.ts`, `kinds/index.ts`. */
 const BARE_SOURCE_FILE = /^[\w@][\w@./-]*\.(?:ts|tsx|mjs|sh)$/

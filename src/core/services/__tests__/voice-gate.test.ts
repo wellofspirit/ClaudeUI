@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { VOICE_NEEDS_PATCHED_HARNESS, VOICE_UNSUPPORTED, voiceRefusal } from '../voice-gate'
+import { VOICE_UNSUPPORTED, voiceRefusal } from '../voice-gate'
 import { voicePlatformUnsupportedMessage } from '../../../shared/voice-pack'
 import { onHostPlatform } from '../../../test/helpers/host-platform'
 import type { EngineId } from '../../../shared/types'
@@ -23,8 +23,11 @@ describe('voiceRefusal', () => {
     }
   })
 
-  it('names the missing patch for Claude — unchanged', () => {
-    expect(voiceRefusal(session('claude', false))).toBe(VOICE_NEEDS_PATCHED_HARNESS)
+  it('says both causes for Claude: no cloud dictation, and no speech runtime here (ADR-127)', () => {
+    const message = onHostPlatform('win32', 'arm64', () => voiceRefusal(session('claude', false)))
+    expect(message).toBe(
+      "Cloud voice needs ClaudeUI's copy of Claude Code, and on-device voice input is not available on this host (win32-arm64)"
+    )
   })
 
   it.each(['opencode', 'pi', 'antigravity'] as const)(

@@ -20,15 +20,19 @@ import { harnessesConfigPath } from '../../selection-store'
 import { HARNESS_STORE_ENV, LAST_USED_FILE, readInstallRecord } from '../../store'
 import { createInstaller, type InstallerDeps, type InstallProgress } from '../installer'
 import { verifyCodeSignature, type CodesignOptions, type CodesignResult } from '../macos-codesign'
+import { ClaudeCannotRunError, type PatchRecord } from '../claude-patch'
 import {
+  ANTHROPIC_TEAM_ID,
   ANTIGRAVITY_TEAM_ID,
+  CLAUDE_RELEASES,
   antigravityPlatformKey,
+  claudePlatformKey,
   npmPackageUrl,
   opencodePlatformKey,
   piPlatformKey,
   releaseAssetDigest
 } from '../sources'
-import { STAGING_DIR, TRASH_DIR } from '../store-writer'
+import { STAGING_DIR, TRASH_DIR, commitStaging } from '../store-writer'
 import {
   fakeFetch,
   hangingBody,
@@ -162,7 +166,7 @@ const unexpectedCodesign: NonNullable<InstallerDeps['verifyCodeSignature']> = as
   reason: 'unexpected signature check'
 })
 
-function installerFor(
+function installerForAny(
   fixture: { f: FakeFetch; manifest: HarnessManifest },
   version: string,
   extra: Partial<InstallerDeps> = {}
@@ -176,6 +180,8 @@ function installerFor(
     ...extra
   })
 }
+
+const installerFor = installerForAny
 
 describe.skipIf(!OC_KEY)('opencode', () => {
   it('installs the tested version as reviewed, in the resolver layout, with install.json', async () => {
@@ -642,6 +648,102 @@ function agyFixture(
   return { f, manifest, archive, record: () => requests }
 }
 
+describe('a failed install is kept until an install retries it', () => {
+  const AT = Date.parse('2026-12-12T10:00:00.000Z')
+
+  /** One installer whose fixture a test swaps between attempts. */
+  function swappable(first: { f: FakeFetch; manifest: HarnessManifest }): {
+    installer: ReturnType<typeof createInstaller>
+    use: (fx: { f: FakeFetch; manifest: HarnessManifest }) => void
+    events: InstallProgress[]
+    clock: { at: number }
+  } {
+    let fx = first
+    const clock = { at: AT }
+    const installer = createInstaller({
+      fetch: async () => fx.f.fetch,
+      manifest: (id) => (id === 'pi' ? fx.manifest : harnessManifest(id)),
+      // Answers whatever version was asked for.
+      probe: async (_id, launch) => ({
+        status: 'ok',
+        version: launch.command.includes(untested(PI_TESTED)) ? untested(PI_TESTED) : PI_TESTED
+      }),
+      invalidate: () => {},
+      now: () => clock.at
+    })
+    const events: InstallProgress[] = []
+    installer.onInstallProgress((p) => events.push(p))
+    return { installer, use: (next) => (fx = next), events, clock }
+  }
+
+  it('lists the failure with its time, the same in the result, the event and the snapshot list', async () => {
+    const { installer, events } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    const result = await installer.installHarness('pi', 'tested')
+    const failedAt = new Date(AT).toISOString()
+    expect(result).toMatchObject({ status: 'failed', failedAt })
+    const reason = (result as { reason: string }).reason
+    expect(events.at(-1)).toEqual({
+      id: 'pi',
+      version: PI_TESTED,
+      phase: 'failed',
+      reason,
+      failedAt
+    })
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([
+      { id: 'pi', version: PI_TESTED, phase: 'failed', reason, failedAt }
+    ])
+  })
+
+  it('a retry that fails again replaces it with its own time; one that succeeds leaves nothing', async () => {
+    const { installer, use, clock } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    await installer.installHarness('pi', 'tested')
+    clock.at = AT + 60_000
+    await installer.installHarness('pi', 'tested')
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([
+      expect.objectContaining({ version: PI_TESTED, failedAt: new Date(AT + 60_000).toISOString() })
+    ])
+    use(piFixture(PI_TESTED))
+    expect(await installer.installHarness('pi', 'tested')).toMatchObject({ status: 'installed' })
+    expect(installer.failedInstalls()).toEqual([])
+  })
+
+  it('any install of the harness that succeeds drops its other versions’ failures', async () => {
+    const other = untested(PI_TESTED)
+    const { installer, use } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    await installer.installHarness('pi', 'tested')
+    await vi.waitFor(() => expect(installer.failedInstalls()).toHaveLength(1))
+    // The user moved on: another version installs.
+    use(piFixture(other, { reviewed: 'c'.repeat(64) }))
+    expect(await installer.installHarness('pi', other)).toMatchObject({ status: 'installed' })
+    expect(installer.failedInstalls()).toEqual([])
+  })
+
+  it('keeps no cancellation, and no refusal made before any install ran', async () => {
+    const fx = piFixture(PI_TESTED)
+    const controller = new AbortController()
+    const asset = [...fx.f.routes.keys()].find((u) => u.includes('release-assets'))!
+    fx.f.routes.set(
+      asset,
+      hangingBody(Buffer.from('PK'), () => setTimeout(() => controller.abort(), 10))
+    )
+    const { installer } = swappable(fx)
+    const cancelled = await installer.installHarness('pi', 'tested', { signal: controller.signal })
+    expect(cancelled).toEqual({
+      status: 'failed',
+      id: 'pi',
+      version: PI_TESTED,
+      reason: 'The install was cancelled'
+    })
+    const refused = await installer.installHarness('pi', '0.0.1')
+    expect(refused).toMatchObject({ status: 'failed' })
+    expect('failedAt' in refused).toBe(false)
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([])
+  })
+})
+
 describe('releaseAssetDigest', () => {
   it("reads exactly one asset's sha256 digest from a release record", () => {
     const hex = 'A'.repeat(64)
@@ -747,7 +849,8 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
       status: 'failed',
       id: 'antigravity',
       version,
-      reason: `Antigravity ${version} could not be confirmed as Google's build (Developer ID, Team ID EQHXZ8M8AV): it is signed by Team ID ABCDE12345`
+      reason: `Antigravity ${version} could not be confirmed as Google's build (Developer ID, Team ID EQHXZ8M8AV): it is signed by Team ID ABCDE12345`,
+      failedAt: expect.any(String)
     })
     expect(probe.calls).toEqual([])
     expect(invalidated).toEqual([])
@@ -911,18 +1014,6 @@ describe('a harness ClaudeUI cannot install on this host', () => {
   })
 })
 
-describe('Claude Code', () => {
-  it('has no managed copy to install', async () => {
-    const installer = createInstaller({ fetch: async () => fakeFetch().fetch })
-    expect(await installer.installHarness('claude', 'tested')).toEqual({
-      status: 'failed',
-      id: 'claude',
-      version: 'tested',
-      reason: 'Claude Code has no ClaudeUI-managed copy'
-    })
-  })
-})
-
 describe('concurrency', () => {
   it.skipIf(!OC_KEY)('runs at most the cap at once; the rest wait', async () => {
     const versions = [OC_TESTED, untested(OC_TESTED), `${untested(OC_TESTED)}9`]
@@ -956,5 +1047,343 @@ describe('concurrency', () => {
     expect(results.map((r) => r.status)).toEqual(['installed', 'installed', 'installed'])
     expect(peak).toBe(1)
     expect(storeState().versions).toHaveLength(3)
+  })
+})
+
+// ── Claude Code (ADR-127) ─────────────────────────────────────────────────────
+
+const CC_KEY = claudePlatformKey(process.platform, process.arch)
+const CC_TESTED = harnessManifest('claude').tested
+const ccManifestUrl = (v: string): string => `${CLAUDE_RELEASES}/${v}/manifest.json`
+const ccBinaryUrl = (v: string): string => `${CLAUDE_RELEASES}/${v}/${CC_KEY}/${exe('claude')}`
+
+function claudeFixture(
+  version: string,
+  opts: {
+    bin?: Buffer
+    listedSize?: number
+    listedChecksum?: string
+    manifestVersion?: string
+    /** The manifest's reviewed entry (default: the binary's); null: none. */
+    reviewed?: { binarySha256: string; size: number } | null
+  } = {}
+): { f: FakeFetch; manifest: HarnessManifest; bin: Buffer } {
+  const bin = opts.bin ?? Buffer.from(`claude ${version} binary`)
+  const f = fakeFetch({
+    [ccManifestUrl(version)]: {
+      body: JSON.stringify({
+        version: opts.manifestVersion ?? version,
+        platforms: {
+          [CC_KEY as string]: {
+            binary: 'claude',
+            checksum: opts.listedChecksum ?? sha256(bin),
+            size: opts.listedSize ?? bin.length
+          }
+        }
+      })
+    },
+    [ccBinaryUrl(version)]: { body: bin }
+  })
+  const entry =
+    opts.reviewed === null
+      ? null
+      : (opts.reviewed ?? { binarySha256: sha256(bin), size: bin.length })
+  const manifest = withPlatforms('claude', entry ? { [CC_KEY as string]: entry } : {})
+  return { f, manifest, bin }
+}
+
+/** A patch step that ships the official binary under the shipped name and records `record`. */
+function stubPatch(
+  record: PatchRecord,
+  calls: string[] = [],
+  opts: { cannotRun?: boolean } = {}
+): NonNullable<InstallerDeps['patchClaude']> {
+  return async (input) => {
+    calls.push(input.version)
+    if (opts.cannotRun) {
+      throw new ClaudeCannotRunError(
+        `Claude Code ${input.version} cannot run on this computer (exited (4)). Choose an older version or a System install.`
+      )
+    }
+    const ext = input.platform === 'win32' ? '.exe' : ''
+    fs.renameSync(
+      path.join(input.payloadDir, `claude-official${ext}`),
+      path.join(input.payloadDir, `bun-claude${ext}`)
+    )
+    return record
+  }
+}
+
+const anthropicSigned = vi.fn(
+  async (_file: string, opts: CodesignOptions): Promise<CodesignResult> =>
+    opts.teamId === ANTHROPIC_TEAM_ID
+      ? { status: 'ok', teamId: opts.teamId }
+      : { status: 'refused', reason: 'wrong team' }
+)
+
+describe.skipIf(!CC_KEY)('Claude Code', () => {
+  beforeEach(() => {
+    anthropicSigned.mockClear()
+  })
+  /** The fixture manifests list this host; the real one may not yet (its entries move with a bump). */
+  const installerFor = (
+    fixture: { f: FakeFetch; manifest: HarnessManifest },
+    version: string,
+    extra: Partial<InstallerDeps> = {}
+  ): ReturnType<typeof createInstaller> =>
+    installerForAny(fixture, version, { installable: () => true, ...extra })
+
+  it('installs the tested version as reviewed: bun-claude plus version.json, Anthropic’s signature checked first', async () => {
+    const fx = claudeFixture(CC_TESTED)
+    const probe = okProbe(CC_TESTED)
+    const patchCalls: string[] = []
+    const result = await installerFor(fx, CC_TESTED, {
+      probe: probe.probe,
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: ['dictate'] }, patchCalls)
+    }).installHarness('claude', 'tested')
+
+    expect(result).toEqual({
+      status: 'installed',
+      id: 'claude',
+      version: CC_TESTED,
+      verified: 'reviewed'
+    })
+    const dir = path.join(store, 'claude', CC_TESTED)
+    expect(fs.readFileSync(path.join(dir, exe('bun-claude')))).toEqual(fx.bin)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'version.json'), 'utf-8'))).toEqual({
+      version: CC_TESTED,
+      patches: ['dictate']
+    })
+    expect(fs.existsSync(path.join(dir, exe('claude-official')))).toBe(false)
+    expect(path.basename(probe.calls[0].command)).toBe(exe('bun-claude'))
+    expect(anthropicSigned).toHaveBeenCalledTimes(1)
+    expect(anthropicSigned.mock.calls[0][0]).toMatch(/claude-official(\.exe)?$/)
+    expect(patchCalls).toEqual([CC_TESTED])
+  })
+
+  it('installs another version against Anthropic’s manifest only (publisher)', async () => {
+    const version = untested(CC_TESTED)
+    const fx = claudeFixture(version, { reviewed: null })
+    const result = await installerFor(fx, version, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: ['dictate'] })
+    }).installHarness('claude', version)
+    expect(result).toMatchObject({ status: 'installed', verified: 'publisher' })
+    expect(anthropicSigned).toHaveBeenCalledTimes(1)
+  })
+
+  it('succeeds with a notice when the voice patch is skipped, and says so in version.json', async () => {
+    const fx = claudeFixture(CC_TESTED)
+    const why =
+      'Cloud voice is unavailable with Claude Code x: … (the pattern was not found). Voice uses on-device transcription.'
+    const installer = installerFor(fx, CC_TESTED, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: [], patchSkipped: why })
+    })
+    const seen: InstallProgress[] = []
+    installer.onInstallProgress((p) => seen.push(p))
+    const result = await installer.installHarness('claude', 'tested')
+    expect(result).toMatchObject({ status: 'installed', notice: why })
+    expect(seen.find((p) => p.phase === 'done')?.notice).toBe(why)
+    expect(seen.some((p) => p.phase === 'patching')).toBe(true)
+    const record = JSON.parse(
+      fs.readFileSync(path.join(store, 'claude', CC_TESTED, 'version.json'), 'utf-8')
+    )
+    expect(record).toEqual({ version: CC_TESTED, patches: [], patchSkipped: why })
+  })
+
+  it('fails, installing nothing, when the official binary cannot run here', async () => {
+    const fx = claudeFixture(CC_TESTED)
+    const result = await installerFor(fx, CC_TESTED, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: [] }, [], { cannotRun: true })
+    }).installHarness('claude', 'tested')
+    expect(result).toMatchObject({ status: 'failed' })
+    expect((result as { reason: string }).reason).toMatch(/cannot run on this computer/)
+    expect(storeState()).toEqual({ versions: [], staging: [], trash: [] })
+  })
+
+  it('refuses a binary Anthropic did not sign, before it ever runs', async () => {
+    const fx = claudeFixture(CC_TESTED)
+    const patchCalls: string[] = []
+    const result = await installerFor(fx, CC_TESTED, {
+      verifyCodeSignature: async () => ({
+        status: 'refused',
+        reason: 'it is signed by Team ID XXXXXXXXXX'
+      }),
+      patchClaude: stubPatch({ patches: [] }, patchCalls)
+    }).installHarness('claude', 'tested')
+    expect((result as { reason: string }).reason).toMatch(
+      /could not be confirmed as Anthropic's build/
+    )
+    expect(patchCalls).toEqual([])
+  })
+
+  it('refuses the tested version when Anthropic’s manifest disagrees with the reviewed digest, without downloading', async () => {
+    const fx = claudeFixture(CC_TESTED, { reviewed: { binarySha256: 'a'.repeat(64), size: 10 } })
+    const result = await installerFor(fx, CC_TESTED, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: [] })
+    }).installHarness('claude', 'tested')
+    expect((result as { reason: string }).reason).toMatch(/does not match the reviewed digest/)
+    expect(fx.f.calls).not.toContain(ccBinaryUrl(CC_TESTED))
+  })
+
+  it('refuses the tested version when the manifest has no reviewed entry for this host', async () => {
+    const fx = claudeFixture(CC_TESTED, { reviewed: null })
+    const result = await installerFor(fx, CC_TESTED).installHarness('claude', 'tested')
+    expect((result as { reason: string }).reason).toMatch(/has no reviewed digest/)
+    expect(fx.f.calls).toEqual([])
+  })
+
+  it.each([
+    [
+      'the size differs from the manifest',
+      { listedSize: 999 },
+      /bytes; Anthropic's manifest says 999/
+    ],
+    [
+      'the SHA-256 differs from the manifest',
+      { listedChecksum: 'b'.repeat(64) },
+      /does not match Anthropic's/
+    ],
+    ['the manifest is for another release', { manifestVersion: '9.9.9' }, /is not that release/]
+  ])('fails when %s', async (_label, opts, reason) => {
+    const version = untested(CC_TESTED)
+    const fx = claudeFixture(version, { reviewed: null, ...opts })
+    const result = await installerFor(fx, version, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: [] })
+    }).installHarness('claude', version)
+    expect((result as { reason: string }).reason).toMatch(reason)
+    expect(storeState().versions).toEqual([])
+  })
+
+  describe('Reinstall (ADR-127: retry a skipped voice patch)', () => {
+    const skipped = 'Cloud voice is unavailable: the pattern was not found.'
+    const versionJson = (): unknown =>
+      JSON.parse(fs.readFileSync(path.join(store, 'claude', CC_TESTED, 'version.json'), 'utf-8'))
+
+    it('downloads and patches again over a valid copy, replacing it', async () => {
+      const fx = claudeFixture(CC_TESTED)
+      await installerFor(fx, CC_TESTED, {
+        verifyCodeSignature: anthropicSigned,
+        patchClaude: stubPatch({ patches: [], patchSkipped: skipped })
+      }).installHarness('claude', 'tested')
+      expect(versionJson()).toMatchObject({ patchSkipped: skipped })
+
+      // Without `reinstall`, a valid copy is kept as it is.
+      const calls = fx.f.calls.length
+      const patchCalls: string[] = []
+      const kept = await installerFor(fx, CC_TESTED, {
+        verifyCodeSignature: anthropicSigned,
+        patchClaude: stubPatch({ patches: ['dictate'] }, patchCalls)
+      }).installHarness('claude', 'tested')
+      expect(kept).toMatchObject({ status: 'installed' })
+      expect(fx.f.calls.length).toBe(calls)
+      expect(patchCalls).toEqual([])
+
+      const again = await installerFor(fx, CC_TESTED, {
+        verifyCodeSignature: anthropicSigned,
+        patchClaude: stubPatch({ patches: ['dictate'] }, patchCalls)
+      }).installHarness('claude', 'tested', { reinstall: true })
+      expect(again).toEqual({
+        status: 'installed',
+        id: 'claude',
+        version: CC_TESTED,
+        verified: 'reviewed'
+      })
+      expect(fx.f.calls).toContain(ccBinaryUrl(CC_TESTED))
+      expect(fx.f.calls.length).toBeGreaterThan(calls)
+      expect(patchCalls).toEqual([CC_TESTED])
+      expect(versionJson()).toEqual({ version: CC_TESTED, patches: ['dictate'] })
+      expect(storeState()).toEqual({ versions: [`claude/${CC_TESTED}`], staging: [], trash: [] })
+    })
+
+    // POSIX: a rename out of a read-only directory fails at once (Windows retries, then fails the same way).
+    it.skipIf(process.platform === 'win32')(
+      'puts the old copy back when the new one cannot be put in place',
+      async () => {
+        const fx = claudeFixture(CC_TESTED)
+        await installerFor(fx, CC_TESTED, {
+          verifyCodeSignature: anthropicSigned,
+          patchClaude: stubPatch({ patches: [], patchSkipped: skipped })
+        }).installHarness('claude', 'tested')
+        const parent = fs.mkdtempSync(path.join(store, '..', 'held-staging-'))
+        const payloadDir = path.join(parent, 'payload')
+        fs.mkdirSync(payloadDir)
+        fs.writeFileSync(path.join(payloadDir, exe('bun-claude')), 'NEW')
+        fs.chmodSync(parent, 0o500)
+        try {
+          await expect(
+            commitStaging(
+              {
+                id: 'claude',
+                version: CC_TESTED,
+                payloadDir,
+                downloadsDir: path.join(parent, 'dl')
+              },
+              'reviewed',
+              new Date(),
+              { replace: true }
+            )
+          ).rejects.toThrow()
+        } finally {
+          fs.chmodSync(parent, 0o700)
+        }
+        expect(versionJson()).toMatchObject({ patchSkipped: skipped })
+        expect(readInstallRecord('claude', CC_TESTED)).not.toBeNull()
+        expect(storeState().trash).toEqual([])
+      }
+    )
+
+    it('fails, keeping the old copy, when that copy cannot be moved aside (in use)', async () => {
+      const fx = claudeFixture(CC_TESTED)
+      await installerFor(fx, CC_TESTED, {
+        verifyCodeSignature: anthropicSigned,
+        patchClaude: stubPatch({ patches: [], patchSkipped: skipped })
+      }).installHarness('claude', 'tested')
+      // The trash cannot be made: the move aside fails as a held file's would.
+      fs.writeFileSync(path.join(store, TRASH_DIR), '')
+      const result = await installerFor(fx, CC_TESTED, {
+        verifyCodeSignature: anthropicSigned,
+        patchClaude: stubPatch({ patches: ['dictate'] })
+      }).installHarness('claude', 'tested', { reinstall: true })
+      expect(result).toMatchObject({ status: 'failed' })
+      expect((result as { reason: string }).reason).toMatch(
+        /is in use, so it cannot be reinstalled now: close the sessions running it/
+      )
+      expect(versionJson()).toMatchObject({ patchSkipped: skipped })
+      expect(readInstallRecord('claude', CC_TESTED)).not.toBeNull()
+      fs.rmSync(path.join(store, TRASH_DIR))
+      expect(storeState().staging).toEqual([])
+    })
+  })
+
+  it('stops reading a body longer than the manifest says, at its size', async () => {
+    const version = untested(CC_TESTED)
+    const fx = claudeFixture(version, {
+      reviewed: null,
+      bin: Buffer.alloc(4096, 7),
+      listedSize: 100
+    })
+    const result = await installerFor(fx, version, {
+      verifyCodeSignature: anthropicSigned,
+      patchClaude: stubPatch({ patches: [] })
+    }).installHarness('claude', version)
+    expect((result as { reason: string }).reason).toMatch(/over the 100 byte limit/)
+    expect(storeState().versions).toEqual([])
+  })
+
+  it('refuses a binary larger than the budget before downloading it', async () => {
+    const version = untested(CC_TESTED)
+    const fx = claudeFixture(version, { reviewed: null, listedSize: 50 })
+    const result = await installerFor(fx, version, {
+      maxDownloadBytes: 10,
+      verifyCodeSignature: anthropicSigned
+    }).installHarness('claude', version)
+    expect((result as { reason: string }).reason).toMatch(/more than ClaudeUI allows/)
+    expect(fx.f.calls).not.toContain(ccBinaryUrl(version))
   })
 })

@@ -26,7 +26,7 @@ Verified against cli.js 2.1.114. Emission at main path char `~12805167`; subagen
 
 **`ttft_ms`** — time-to-first-token. Present only on the FIRST `stream_event` of each assistant turn. Use for startup latency metrics.
 
-**`parent_tool_use_id`** — non-null for subagent stream events (patch `subagent-streaming-C` and friends). Teammate variants use `teammate_id`. A background sub-agent's events also carry `agent_id`, and on an idle self-resume ONLY `agent_id` (§5.11).
+**`parent_tool_use_id`** — non-null for subagent stream events (from the retired `subagent-streaming` patch, 2.1.334 and earlier; see §5.11). Teammate variants use `teammate_id`. A background sub-agent's events also carry `agent_id`, and on an idle self-resume ONLY `agent_id` (§5.11).
 
 ---
 
@@ -379,7 +379,7 @@ ClaudeUI uses a hybrid: stream_events drive the typewriter effect; assistant sna
 
 ## 5.11 Subagent and teammate variants
 
-Via patches (see `patch/subagent-streaming/`; `team-streaming`, which produced the teammate variant, is retired and its directory removed — 01 §1.12):
+Via patches that are retired with the JavaScript build (ADR-127; `subagent-streaming`, and earlier `team-streaming`, which produced the teammate variant). What follows is the record for 2.1.334 and earlier; no binary ClaudeUI installs emits these today:
 
 ### Subagent (patches C, E, G)
 
@@ -423,4 +423,4 @@ Subagent/teammate variants require both:
 
 Without the patch, subagent stream events are swallowed by upstream's internal aggregation.
 
-On a harness without `subagent-streaming` (Anthropic's unpatched binary, ADR-079) ClaudeUI still gets a foreground subagent's text and thinking as complete `assistant` messages with `parent_tool_use_id` set, because it always passes `--forward-subagent-text` (02); only the token deltas are missing.
+Without that patch (every binary since ADR-127) ClaudeUI still gets a foreground subagent's text and thinking as complete `assistant` messages with `parent_tool_use_id` set, because it always passes `--forward-subagent-text` (02); only the token deltas are missing.

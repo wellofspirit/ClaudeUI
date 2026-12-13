@@ -11,8 +11,7 @@
  *   - Latest names upstream's newest (below the ceiling), as last checked;
  *   - Tested names the manifest's `tested`, which moves when ClaudeUI updates;
  *   - an exact version never updates;
- *   - System installs update themselves, and Claude Code's bundled copy moves
- *     only with ClaudeUI releases, so neither ever counts;
+ *   - System installs update themselves, so they never count;
  *   - an empty store is not an update: a first install is not (the upgrade
  *     prompt and the Installed page handle first installs, arc 3);
  *   - a version the user skipped for that harness (`skippedUpdates` in
@@ -74,8 +73,11 @@ export const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 /** "Check now" accepts an upstream answer at most this old. */
 export const USER_CHECK_MAX_AGE_MS = 60 * 1000
 
-/** Only these harnesses have ClaudeUI copies that follow Latest or Tested. */
-const UPDATABLE: readonly HarnessId[] = HARNESS_IDS.filter((id) => id !== 'claude')
+/**
+ * Every harness's ClaudeUI copy can follow Latest or Tested (Claude Code since
+ * ADR-127; its Tested pin is also fetched at boot, `claude-boot-install.ts`).
+ */
+const UPDATABLE: readonly HarnessId[] = HARNESS_IDS
 
 // ── What counts as an update ──────────────────────────────────────────────────
 

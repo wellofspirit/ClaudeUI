@@ -30,9 +30,9 @@ function entry(id: HarnessId, patch: Partial<HarnessStateEntry> = {}): HarnessSt
   return {
     id,
     manifest: { tested: TESTED[id], floor: TESTED[id], ceiling: '9.0.0' },
-    selection: id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' },
+    selection: { source: 'managed', version: 'tested' },
     resolved: {
-      source: id === 'claude' ? 'bundled' : 'managed',
+      source: 'managed',
       version: TESTED[id],
       path: `/store/${id}`,
       available: true

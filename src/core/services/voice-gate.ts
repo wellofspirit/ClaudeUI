@@ -4,10 +4,10 @@
  * (both through `voice-relay.ts`, which re-checks it).
  *
  * The decision itself is `session.capabilities.voice` and nothing else. This
- * only picks the words: for Claude that flag is false exactly when the spawned
- * binary lacks our voice-server patch (`ClaudeSession.capabilities`; static
- * Claude capabilities always have voice), and for opencode, pi and Antigravity exactly
- * when the host has no speech runtime — "Provider does not support voice" would
+ * only picks the words: for opencode, pi and Antigravity that flag is false
+ * exactly when the host has no speech runtime, and for Claude when, on top of
+ * that, its binary cannot dictate (no ClaudeUI patch, ADR-127;
+ * `ClaudeSession.capabilities`) — "Provider does not support voice" would
  * misdescribe both.
  */
 import type { EngineId } from '../../shared/types'
@@ -20,8 +20,10 @@ export interface VoiceGatedSession {
 
 export const VOICE_UNSUPPORTED = 'Provider does not support voice'
 
-export const VOICE_NEEDS_PATCHED_HARNESS =
-  'Voice input needs the patched Claude Code binary; the one this session runs lacks the voice-server patch'
+/** Claude with neither cloud dictation nor an on-device runtime on this host. */
+export function claudeVoiceUnavailableMessage(): string {
+  return `Cloud voice needs ClaudeUI's copy of Claude Code, and ${voicePlatformUnsupportedMessage().replace(/^On-device/, 'on-device')}`
+}
 
 /** The engines whose voice is the host's on-device worker (ADR-101). */
 const ON_DEVICE_ENGINES: ReadonlySet<EngineId> = new Set<EngineId>([
@@ -39,7 +41,7 @@ const ON_DEVICE_ENGINES: ReadonlySet<EngineId> = new Set<EngineId>([
  */
 export function voiceRefusal(session: VoiceGatedSession): string | null {
   if (session.capabilities.voice) return null
-  if (session.engineId === 'claude') return VOICE_NEEDS_PATCHED_HARNESS
+  if (session.engineId === 'claude') return claudeVoiceUnavailableMessage()
   if (session.engineId && ON_DEVICE_ENGINES.has(session.engineId)) {
     return voicePlatformUnsupportedMessage()
   }

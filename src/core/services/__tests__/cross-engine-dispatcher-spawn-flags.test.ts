@@ -390,9 +390,7 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
     claudeConfig = { dispatch: { defaultModel: 'haiku' } }
     writeSandbox(sandboxOn())
     mocks.query.mockImplementation((input: { options: QueryOptions }) => {
-      input.options.stderr?.(
-        Buffer.from('[Voice:Patch] ready\nError: sandbox required but unavailable: bubblewrap\n')
-      )
+      input.options.stderr?.(Buffer.from('Error: sandbox required but unavailable: bubblewrap\n'))
       const iterator: AsyncIterator<SDKMessage> = {
         next: () => Promise.reject(new Error('cli.js exited with code=1 signal=null')),
         return: async () => ({ value: undefined, done: true })
@@ -406,7 +404,6 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
     expect(result.isError).toBe(true)
     expect(result.text).toContain('cli.js exited with code=1')
     expect(result.text).toContain('sandbox required but unavailable: bubblewrap')
-    expect(result.text).not.toContain('Voice:Patch')
   })
 
   it('a process that just ends is reported the same way, with only its last stderr lines, cut short', async () => {

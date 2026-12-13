@@ -2316,10 +2316,17 @@ export const useSessionStore = create<SessionState>((set) => ({
       // A harness that is not installed is different (ADR-082 §8): it stays
       // selected, with NO model seeded — the engine default for an empty catalog
       // is a phantom value — and the composer offers to install it. Only a
-      // harness this computer cannot run at all falls back to claude. Before the
-      // harness snapshot has loaded (`unknown`) everything behaves as it did.
+      // harness this computer cannot run at all falls back to claude, and only
+      // while Claude Code itself can run or be installed here: it is not bundled
+      // (ADR-127), so on a host it cannot run on the composer shows why instead.
+      // Before the harness snapshot has loaded (`unknown`) everything behaves as
+      // it did.
+      const claudeReadiness = harnessStore.readiness('claude')
+      const claudeFallback = claudeReadiness !== 'unavailable-here'
       let engineId = state.lastSelectedEngineId
-      if (harnessStore.readiness(engineId) === 'unavailable-here') engineId = 'claude'
+      if (claudeFallback && harnessStore.readiness(engineId) === 'unavailable-here') {
+        engineId = 'claude'
+      }
       const harnessRuns = harnessCanRun(harnessStore.readiness(engineId))
       const seed = harnessRuns ? pickSeedModel(state, engineId) : { model: null, stale: null }
       let defaultModel = seed.model
@@ -2330,9 +2337,14 @@ export const useSessionStore = create<SessionState>((set) => ({
         !resolveOpencodeModel(state.availableModels, state.opencodeDefaultModel)
       ) {
         // Distinct from the stale-default case above: opencode has NO usable model
-        // at all, so there is no picker state to land in — fall back to claude.
-        engineId = 'claude'
-        defaultModel = 'default'
+        // at all, so there is no picker state to land in — fall back to claude,
+        // with its default model only while Claude Code runs.
+        if (claudeFallback) {
+          engineId = 'claude'
+          defaultModel = harnessCanRun(claudeReadiness) ? 'default' : null
+        } else {
+          defaultModel = null
+        }
       }
       const seededModel = defaultModel ?? ''
       // Write model into sessionEngines so it can be seeded on reopen (spec §3).

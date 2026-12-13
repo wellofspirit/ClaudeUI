@@ -9,7 +9,7 @@ record, headed by its title and ADR numbers; a superseded or removed one is a li
 `ADR-054 decision 6`) is under the same label inside the section.
 
 Adding or changing a decision: ADR-026, "Decision records" (`development-workflow.md`). The highest
-number here is ADR-126; a new decision takes the next number that is free on every remote branch.
+number here is ADR-127; a new decision takes the next number that is free on every remote branch.
 
 Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git history keeps them:
 `git log --diff-filter=D --name-only -- docs/adr` finds the commit that removed them.
@@ -26,7 +26,7 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - [auto-mode-judge.md](auto-mode-judge.md) — The auto-mode judge for opencode and pi. ADRs 023, 081, 083, 084, 091, 106, 107, 109, 125.
   Governs: `src/core/automode/`, `scripts/judge-eval/`, `src/shared/judge-guidance.ts`, `src/core/pi/PiSession.ts`, `src/core/opencode/OpencodeSession.ts`, `src/core/services/dispatch-pi-targets.ts`, `src/core/services/dispatch-opencode-targets.ts`
 - [claude-engine.md](claude-engine.md) — Claude engine and the cli.js harness. ADRs 001, 006, 010, 076, 078, 079, 100.
-  Governs: `src/core/sdk/`, `src/core/services/claude-session.ts`, `src/core/services/claude-item-stream.ts`, `src/core/services/claude-permission-decision.ts`, `src/core/services/claude-model-catalog.ts`, `src/core/services/claude-model-alias-migration.ts`, `src/core/services/fork-anchor.ts`, `src/core/services/session-history.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/shared/model-capabilities.ts`, `patch/`, `scripts/rebundle-cli.mjs`, `src/renderer/src/hooks/useFileMention.ts`
+  Governs: `src/core/sdk/`, `src/core/services/claude-session.ts`, `src/core/services/claude-item-stream.ts`, `src/core/services/claude-permission-decision.ts`, `src/core/services/claude-model-catalog.ts`, `src/core/services/claude-model-alias-migration.ts`, `src/core/services/fork-anchor.ts`, `src/core/services/session-history.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/shared/model-capabilities.ts`, `src/renderer/src/hooks/useFileMention.ts`
 - [core-and-hosts.md](core-and-hosts.md) — Core, the two hosts and the one UI build. ADRs 058, 099.
   Governs: `src/core/`, `src/core/host.ts`, `src/core/boot/`, `src/core/ipc/desktop-transport-binding.ts`, `src/core/services/sqlite-driver.ts`, `src/core/services/sqlite/`, `src/main/`, `src/server/`, `src/renderer/web.html`, `electron.vite.config.ts`, `scripts/build-server.mjs`, `src/web/`
 - [development-workflow.md](development-workflow.md) — Development workflow, testing and CI. ADRs 008, 013, 026, 027, 061, 113.
@@ -35,8 +35,8 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
   Governs: `src/core/services/cross-engine-dispatcher.ts`, `src/core/services/collab-tool.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/core/services/dispatch-opencode-targets.ts`, `src/core/services/dispatch-pi-targets.ts`, `src/core/services/dispatch-target-judge.ts`, `src/core/services/dispatch-target-ledger.ts`, `src/core/services/dispatch-workdir.ts`, `src/core/services/session-tools.ts`, `src/core/services/session-delivery.ts`, `src/core/services/session-links.ts`, `src/shared/handback-frame.ts`, `src/shared/dispatch-agent-description.ts`, `src/shared/dispatch-concurrency.ts`, `src/shared/session-tools-description.ts`, `src/core/providers/turn-origin-ledger.ts`, `src/core/opencode/opencode-hosted-tools.ts`
 - [engine-model.md](engine-model.md) — The engine model: engines, vendors, accounts, capabilities and the session contract. ADRs 016, 017, 018, 030, 038, 045, 053, 066, 069, 090, 123.
   Governs: `src/core/providers/`, `src/shared/model-capabilities.ts`, `src/shared/types/engine.ts`, `src/core/ipc/approval-response.ts`, `src/core/shared/`, `src/core/opencode/`, `src/core/pi/`, `src/core/services/claude-session.ts`, `src/renderer/src/hooks/`
-- [harness-installs.md](harness-installs.md) — Harness sources, installs and engine customization. ADRs 037, 082, 124.
-  Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `electron-builder.yml`
+- [harness-installs.md](harness-installs.md) — Harness sources, installs and engine customization. ADRs 037, 082, 124, 127.
+  Governs: `src/core/harness/`, `src/shared/harness-manifests/`, `src/shared/harness-types.ts`, `src/core/ipc/harness-commands.ts`, `src/core/shared-providers/`, `src/core/auth/vault/`, `src/renderer/src/components/SettingsDialog/`, `src/renderer/src/components/Sidebar/`, `scripts/ensure-harness.mjs`, `scripts/ensure-claude.mjs`, `scripts/verify-claude-install.mjs`, `src/core/services/dictate-voice-client.ts`, `electron-builder.yml`
 - [media-generation.md](media-generation.md) — Media generation. ADRs 118.
   Governs: `src/core/services/media-jobs.ts`, `src/core/services/media-path.ts`, `src/core/services/media-files.ts`, `src/core/services/media-job-ledger.ts`, `src/core/services/media-catalog.ts`, `src/core/services/media-tool.ts`, `src/core/services/media-providers/`, `src/core/ipc/media-commands.ts`, `src/shared/media-generation.ts`, `src/shared/media-tool-view.ts`, `src/shared/media-tools-description.ts`, `src/main/services/media-protocol.ts`, `src/renderer/src/components/chat/MediaCard.tsx`, `src/renderer/src/components/SettingsDialog/MediaGenerationSettings.tsx`
 - [metering.md](metering.md) — Metering and usage. ADRs 011, 034, 071, 072.
@@ -64,7 +64,7 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - [ui.md](ui.md) — User interface. ADRs 012, 043, 048, 049, 075, 093, 094, 095, 117.
   Governs: `src/renderer/src/components/`, `src/renderer/src/hooks/`, `src/renderer/src/assets/`, `src/web/`, `src/shared/agent-type-colors.ts`, `src/shared/sent-file-url.ts`, `src/core/sent-file-security.ts`, `src/core/shell-security.ts`, `eslint.config.mjs`
 - [voice.md](voice.md) — Voice input. ADRs 098, 101.
-  Governs: `src/renderer/src/lib/voice/`, `src/core/voice/`, `src/core/services/voice-relay.ts`, `src/core/services/voice-stream-client.ts`, `src/core/ipc/voice-pack-commands.ts`, `src/shared/voice-pack.ts`, `src/main/voice-worker-launcher.ts`, `scripts/extract-cli.mjs`
+  Governs: `src/renderer/src/lib/voice/`, `src/core/voice/`, `src/core/services/voice-relay.ts`, `src/core/services/voice-stream-client.ts`, `src/core/ipc/voice-pack-commands.ts`, `src/shared/voice-pack.ts`, `src/main/voice-worker-launcher.ts`, `src/core/services/dictate-voice-client.ts`
 <!-- prettier-ignore-end -->
 
 ## By number
@@ -75,7 +75,7 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - ADR-003 · current · [Terminal tabs group by session cwd, and orphaned groups are reaped after 10 minutes](terminals-and-worktrees.md#terminal-tabs-group-by-session-cwd-and-orphaned-groups-are-reaped-after-10-minutes-adr-003) in `terminals-and-worktrees.md`
 - ADR-004 · current · [Plugins are trusted, unsandboxed, in-process code](plugins.md#plugins-are-trusted-unsandboxed-in-process-code-adr-004) in `plugins.md`
 - ADR-005 · current · [Plugins key sessions by session id, and events are objects](plugins.md#plugins-key-sessions-by-session-id-and-events-are-objects-adr-005) in `plugins.md`
-- ADR-006 · current · [Claude Code runs as a rebundled Bun binary, not under Node](claude-engine.md#claude-code-runs-as-a-rebundled-bun-binary-not-under-node-adr-006) in `claude-engine.md`
+- ADR-006 · retired · Claude Code runs as a rebundled Bun binary, not under Node — superseded by ADR-127 (harness-installs.md): since 2.1.339 the binary is compiled ahead of time and has no cli.js to rebundle; ClaudeUI runs Anthropic's binary from its managed store (2026-12-12).
 - ADR-007 · current · [Mockup previews on the web client run in an opaque-origin sandbox behind their own token](remote-access.md#mockup-previews-on-the-web-client-run-in-an-opaque-origin-sandbox-behind-their-own-token-adr-007) in `remote-access.md`
 - ADR-008 · current · [The web client is type-checked against `ClaudeAPI`](development-workflow.md#the-web-client-is-type-checked-against-claudeapi-adr-008) in `development-workflow.md`
 - ADR-009 · current · [Settings that cli.js reads live in Claude's settings.json](persistence-and-settings.md#settings-that-clijs-reads-live-in-claudes-settingsjson-adr-009) in `persistence-and-settings.md`
@@ -196,4 +196,5 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - ADR-124 · current · [Antigravity runs as the unmodified `agy acp`; ClaudeUI never touches its credentials](harness-installs.md#antigravity-runs-as-the-unmodified-agy-acp-claudeui-never-touches-its-credentials-adr-124) in `harness-installs.md`
 - ADR-125 · current · [A harness's own auto mode decides; ClaudeUI's judge serves only engines without one](auto-mode-judge.md#a-harnesss-own-auto-mode-decides-claudeuis-judge-serves-only-engines-without-one-adr-125) in `auto-mode-judge.md`
 - ADR-126 · current · [Antigravity's approvals: ClaudeUI's rule ladder through a PreToolUse hook, with ACP permission requests as the cards](permissions.md#antigravitys-approvals-claudeuis-rule-ladder-through-a-pretooluse-hook-with-acp-permission-requests-as-the-cards-adr-126) in `permissions.md`
+- ADR-127 · current · [Claude Code runs Anthropic's binary from the managed store; ClaudeUI's only patch opens its `dictate` gate at install time](harness-installs.md#claude-code-runs-anthropics-binary-from-the-managed-store-claudeuis-only-patch-opens-its-dictate-gate-at-install-time-adr-127) in `harness-installs.md`
 <!-- prettier-ignore-end -->

@@ -7,8 +7,10 @@
  * load Claude Code's native `audio-capture` module for the desktop, which binds
  * the OS default input at start and exposes no device API, and that was the
  * reason to move. What is left here is the join: PUSHED audio from one capture
- * owner, fed into the cli.js voice-server protocol ({@link VoiceStreamClient}),
- * with the transcripts routed back to that ONE owner.
+ * owner, fed into the session's voice transport ({@link VoiceTransport}): the
+ * on-device worker's socket protocol ({@link VoiceStreamClient}, ADR-101), or
+ * Claude Code's cloud dictation ({@link DictateVoiceClient}, ADR-127) — with
+ * the transcripts routed back to that ONE owner.
  *
  * ## Capture owners
  *
@@ -51,17 +53,34 @@
  *    which closes it) or the desktop window's webContents is destroyed — and
  *    {@link VoiceRelayRegistry.releaseOwner} runs from the place that notices
  *    (`remote-server.ts`'s close handler; `main/ipc/voice-feed.ts`);
- *  - the ENGINE dies, which closes the TCP socket to the voice server inside it;
- *    {@link VoiceStreamClient} treats that as a disconnect and cleans up, and the
- *    resulting `idle` transition retires the registry entry.
+ *  - the TRANSPORT ends: the on-device worker's socket closes, or a Claude
+ *    session's cli.js exits and rejects its `dictate` requests; either client
+ *    cleans up, and the resulting `idle` transition retires the registry entry.
+ *
+ * ## Claude Code: dictation, else on-device
+ *
+ * A Claude session on a binary with ClaudeUI's patch answers a `dictate`
+ * endpoint. When cli.js turns dictation down for good (no provider that can,
+ * nonessential traffic off, not available here, or a binary without the patch),
+ * the session is marked and THIS capture moves on-device with the audio it
+ * already has: the owner sees nothing but a capture that works. cli.js has ONE
+ * dictation slot per session, so a second owner starting on the same session
+ * ends the first owner's capture (its text so far kept, with a notice), and a
+ * start waits for a released capture to finish.
  */
 
 import { emitEvent, sendToStreamConnection } from './sync-host'
 import { logger } from './logger'
-import { VoiceStartReported, VoiceStreamClient } from './voice-stream-client'
+import { VoiceStartReported, VoiceStreamClient, type VoiceTransport } from './voice-stream-client'
+import { DictateVoiceClient } from './dictate-voice-client'
 import { VOICE_UNSUPPORTED, voiceRefusal } from './voice-gate'
 import { isVoicePackMissing } from '../voice/local-voice-server'
-import { VOICE_PACK_APPROX_BYTES } from '../../shared/voice-pack'
+import {
+  VOICE_PACK_APPROX_BYTES,
+  voicePackPlatformKey,
+  voicePlatformUnsupportedMessage
+} from '../../shared/voice-pack'
+import type { ISession, VoiceEndpoint } from '../providers/ISession'
 import type { SessionManager } from './session-manager'
 import type { HostWindowHandle } from '../host'
 import type { StreamEventFrame } from '../shared/sync/stream'
@@ -86,6 +105,9 @@ export const VOICE_PACK_MISSING_MESSAGE = `Voice input for this engine needs the
  * work happens in the main process.
  */
 export const MAX_VOICE_FRAME_BYTES = 32 * 1024
+
+/** The notice for a dictation another window's start ended (one slot per Claude session). */
+export const VOICE_MOVED_MESSAGE = 'Voice moved to another window'
 
 // ---------------------------------------------------------------------------
 // Owners
@@ -209,7 +231,7 @@ export function desktopVoiceOwner(win: HostWindowHandle): VoiceOwner {
  * renderer is already producing frames, and any that arrived early were buffered
  * by the base class's pre-`ready` queue.
  */
-class RelayVoiceClient extends VoiceStreamClient {
+class RelayVoiceClient extends VoiceStreamClient implements VoiceTransport {
   constructor(
     port: number,
     private readonly owner: VoiceOwner,
@@ -284,7 +306,44 @@ class RelayVoiceClient extends VoiceStreamClient {
 // ---------------------------------------------------------------------------
 
 interface Entry {
-  client: RelayVoiceClient
+  client: VoiceTransport
+}
+
+/** Holds a capture's frames while its on-device endpoint is acquired (a dictation's fallback). */
+class CarryTransport implements VoiceTransport {
+  readonly frames: Buffer[]
+  stopped = false
+  dead = false
+  constructor(frames: Buffer[], stopped: boolean) {
+    this.frames = [...frames]
+    this.stopped = stopped
+  }
+  /** Never called: the fallback starts the real client with {@link frames}. */
+  async startRecording(): Promise<void> {
+    /* nothing to start: the frames wait for the on-device client */
+  }
+  feed(chunk: Buffer): void {
+    if (!this.stopped && !this.dead) this.frames.push(chunk)
+  }
+  async stopRecording(): Promise<void> {
+    this.stopped = true
+  }
+  destroy(): void {
+    this.dead = true
+  }
+  currentState(): VoiceState {
+    return this.dead ? 'idle' : 'connecting'
+  }
+}
+
+/** One accepted start, for the paths that open its capture. */
+interface CaptureArgs {
+  session: ISession
+  owner: VoiceOwner
+  key: string
+  routingId: () => string
+  language: string
+  opts: { preview?: boolean }
 }
 
 interface PendingStart {
@@ -304,15 +363,18 @@ export class VoiceRelayRegistry {
    */
   private pendingStarts = new Map<string, PendingStart>()
   private startGen = 0
+  /** Per Claude session, its dictation (cli.js has one slot). */
+  private dictations = new WeakMap<ISession, { key: string; client: DictateVoiceClient }>()
 
   /**
    * Bind this owner's audio to `routingId`'s voice server and start relaying.
    *
-   * Gated by `capabilities.voice`: Claude's server is a cli.js patch (absent on a
-   * binary without it); opencode and pi use the host's on-device worker
-   * (ADR-101), which needs the speech pack — a start without it ends with the
-   * download offer, not a throw (see below). Throws on refusal: unlike the audio
-   * frames, the control verb is a request the caller is entitled to an answer to.
+   * Gated by `capabilities.voice`. Every engine can use the host's on-device
+   * worker (ADR-101), which needs the speech pack — a start without it ends with
+   * the download offer, not a throw (see below); Claude uses its cloud
+   * dictation instead on a patched binary (ADR-127). Throws on refusal: unlike
+   * the audio frames, the control verb is a request the caller is entitled to
+   * an answer to.
    *
    * `opts.preview: false` turns the on-device server's live preview off for this
    * capture (the client's setting); cli.js ignores it.
@@ -357,7 +419,7 @@ export class VoiceRelayRegistry {
       owner.delivery.state(liveRoutingId(), 'connecting')
     }
 
-    let server: { port: number; startFields?: Record<string, unknown> }
+    let server: VoiceEndpoint
     try {
       server = await session.voiceStartServer()
     } catch (err) {
@@ -383,7 +445,35 @@ export class VoiceRelayRegistry {
     }
     // A stop, a newer start or the owner going away landed during the spawn.
     if (this.pendingStarts.get(key)?.gen !== gen) return
+    const capture: CaptureArgs = {
+      session,
+      owner,
+      key,
+      routingId: liveRoutingId,
+      language: language && language !== '' ? language : 'en',
+      opts
+    }
+    // A dictation may first wait for the session's previous one: it stays a
+    // pending start (a stop or release still cancels it) until it opens.
+    if (server.kind === 'dictate') return this.startDictation(capture, server, gen)
     this.pendingStarts.delete(key)
+    await this.startSocket(capture, server, [], false, true)
+  }
+
+  /**
+   * A socket capture (the on-device worker). `earlyBuffer` and `stopAfter`
+   * carry a dictation's fallback: its audio so far, and a release that already
+   * happened. `register: false` runs it with no registry entry: the owner
+   * already let go, so it only finalizes.
+   */
+  private async startSocket(
+    capture: CaptureArgs,
+    server: Extract<VoiceEndpoint, { kind: 'socket' }>,
+    earlyBuffer: Buffer[],
+    stopAfter: boolean,
+    register: boolean
+  ): Promise<void> {
+    const { session, owner, key, routingId: liveRoutingId, opts } = capture
     const { port } = server
     if (!port) {
       owner.delivery.state(liveRoutingId(), 'idle')
@@ -392,12 +482,12 @@ export class VoiceRelayRegistry {
 
     // The on-device worker idle-exits, so the port just handed out can be dead by
     // the time the socket opens; the client asks for ONE fresh endpoint then.
-    // Only that server has start fields (the token), which is how it is told
-    // apart from cli.js's, whose port the session caches and would hand back.
+    // Only that server has start fields (the token).
     const reacquire = server.startFields
-      ? async () => {
+      ? async (): Promise<{ port: number; startFields?: Record<string, unknown> }> => {
           try {
             const next = await session.voiceStartServer!()
+            if (next.kind === 'dictate') throw new Error('Voice server failed to return a port')
             return { port: next.port, startFields: this.startFieldsFor(next, opts) }
           } catch (err) {
             // The pack was removed since the first answer: the same offer a first
@@ -425,18 +515,107 @@ export class VoiceRelayRegistry {
       },
       reacquire
     )
-    this.entries.set(key, { client })
+    if (register) this.entries.set(key, { client })
 
     try {
-      await client.startRecording(
-        language && language !== '' ? language : 'en',
-        [],
-        this.startFieldsFor(server, opts)
-      )
+      await client.startRecording(capture.language, earlyBuffer, this.startFieldsFor(server, opts))
+      if (stopAfter) await client.stopRecording()
     } catch (err) {
-      this.entries.delete(key)
+      if (this.entries.get(key)?.client === client) this.entries.delete(key)
       client.destroy()
       throw err
+    }
+  }
+
+  /**
+   * A Claude session's cloud dictation (ADR-127). cli.js has one dictation
+   * slot: a released capture of this session finishes first; another owner's
+   * live one ends with a notice, its text so far kept.
+   */
+  private async startDictation(
+    capture: CaptureArgs,
+    endpoint: Extract<VoiceEndpoint, { kind: 'dictate' }>,
+    gen: number
+  ): Promise<void> {
+    const { session, owner, key, routingId: liveRoutingId } = capture
+    const prior = this.dictations.get(session)
+    if (prior && prior.client.currentState() !== 'idle') {
+      if (prior.client.isEnding()) {
+        await prior.client.whenIdle()
+      } else {
+        if (this.entries.get(prior.key)?.client === prior.client) this.entries.delete(prior.key)
+        await prior.client.abandon(VOICE_MOVED_MESSAGE)
+      }
+    }
+    // A stop, a release or a newer start landed during that wait: it already
+    // answered `idle`, and nothing may open now.
+    if (this.pendingStarts.get(key)?.gen !== gen) return
+    this.pendingStarts.delete(key)
+    const client: DictateVoiceClient = new DictateVoiceClient(
+      endpoint.channel,
+      {
+        state: (state) => {
+          owner.delivery.state(liveRoutingId(), state)
+          if (state === 'idle' && this.entries.get(key)?.client === client) {
+            this.entries.delete(key)
+          }
+        },
+        transcript: (text, isFinal) => owner.delivery.transcript(liveRoutingId(), text, isFinal),
+        error: (message, tone) => owner.delivery.error(liveRoutingId(), message, tone)
+      },
+      owner.logSource,
+      (buffered, stopped) => {
+        endpoint.unsupported()
+        const live = this.entries.get(key)?.client === client
+        void this.fallBackOnDevice(capture, buffered, stopped, live)
+      }
+    )
+    this.dictations.set(session, { key, client })
+    this.entries.set(key, { client })
+    await client.startRecording(capture.language)
+  }
+
+  /**
+   * The session cannot dictate: run the capture on the on-device worker with
+   * the audio so far. Frames that arrive while its endpoint is acquired are
+   * held ({@link CarryTransport}), so nothing the owner said is lost; a release
+   * meanwhile still finalizes. `live`: the capture was still this owner's entry.
+   */
+  private async fallBackOnDevice(
+    capture: CaptureArgs,
+    buffered: Buffer[],
+    stopped: boolean,
+    live: boolean
+  ): Promise<void> {
+    const { session, owner, key, routingId: liveRoutingId } = capture
+    const carry = new CarryTransport(buffered, stopped)
+    if (live) this.entries.set(key, { client: carry })
+    const fail = (message: string, action?: VoiceNoticeAction): void => {
+      if (this.entries.get(key)?.client === carry) this.entries.delete(key)
+      if (carry.dead) return
+      owner.delivery.error(liveRoutingId(), message, 'warn', action)
+      owner.delivery.state(liveRoutingId(), 'idle')
+    }
+    // No speech runtime on this host: say so rather than end in silence.
+    if (voicePackPlatformKey() === null) return fail(voicePlatformUnsupportedMessage())
+    let server: VoiceEndpoint
+    try {
+      server = await session.voiceStartServer!()
+    } catch (err) {
+      if (isVoicePackMissing(err)) return fail(VOICE_PACK_MISSING_MESSAGE, 'install-voice-pack')
+      logger.warn(LOG_SOURCE, `on-device voice failed to start: ${(err as Error).message}`)
+      return fail(`Failed to start voice: ${(err as Error).message}`)
+    }
+    if (server.kind === 'dictate') return fail('Voice server failed to return a port')
+    // The owner died meanwhile, or started again (which replaced the entry).
+    if (carry.dead) return
+    const stillOurs = this.entries.get(key)?.client === carry
+    if (live && !stillOurs && !carry.stopped) return
+    if (stillOurs) this.entries.delete(key)
+    try {
+      await this.startSocket(capture, server, carry.frames, carry.stopped, !carry.stopped)
+    } catch (err) {
+      logger.warn(LOG_SOURCE, `on-device voice failed to start: ${(err as Error).message}`)
     }
   }
 

@@ -12,6 +12,8 @@ import type {
   HookCallback,
   OAuthTokenAnswer,
   PermissionMode,
+  DictateReply,
+  DictateRequest,
   QueryHandle,
   QueryInput,
   QueryOptions,
@@ -26,6 +28,7 @@ import { NdjsonReader, NdjsonWriter } from './protocol'
 import { ControlChannel } from './control'
 import { McpHost } from './mcp-host'
 import { WireLog } from './wire-log'
+import { DictateWireTap } from './dictate-wire'
 
 interface MessageQueueItem {
   value: SDKMessage | undefined
@@ -211,10 +214,13 @@ export function query(input: QueryInput): QueryHandle {
   // the pipe. Cheap — one record per control_request / user message. The two
   // frames that carry an OAuth token are recorded with the token masked: the
   // wire log is a diagnostics dump, not a credential store.
+  // `dictate` audio is never recorded, and its transcripts are masked
+  // (`dictate-wire.ts`, ADR-127).
+  const dictateTap = new DictateWireTap()
   const rawWriter = new NdjsonWriter(child.stdin)
   const origWrite = rawWriter.write.bind(rawWriter)
   rawWriter.write = (obj): boolean => {
-    wireLog.record('out', redactForWireLog(obj))
+    for (const line of dictateTap.outbound(obj)) wireLog.record('out', redactForWireLog(line))
     return origWrite(obj)
   }
   const writer = rawWriter
@@ -301,7 +307,8 @@ export function query(input: QueryInput): QueryHandle {
   const reader = new NdjsonReader(
     child.stdout,
     (line) => {
-      wireLog.record('in', line)
+      const kept = dictateTap.inbound(line)
+      if (kept) wireLog.record('in', kept)
       const t = line.type
       if (t === 'system' && (line as { subtype?: string }).subtype === 'init') {
         stamp('init system event')
@@ -930,14 +937,14 @@ export function makeHandle(
       control
         .request<{ backgrounded?: boolean } | null>({ subtype: 'background_tasks', tool_use_id })
         .then((r) => ({ backgrounded: r?.backgrounded === true })),
-    voiceServerStart: () =>
+    dictate: (request: DictateRequest, timeoutMs: number) =>
       control
-        .request<{ port?: number } | null>({ subtype: 'voice_server_start' })
-        .then((r) => ({ port: r?.port ?? 0 })),
-    voiceServerStop: () =>
-      control
-        .request<{ stopped?: boolean } | null>({ subtype: 'voice_server_stop' })
-        .then((r) => ({ stopped: r?.stopped ?? true })),
+        .request<Partial<DictateReply> | null>({ subtype: 'dictate', ...request }, { timeoutMs })
+        .then((r) => ({
+          ...r,
+          status: typeof r?.status === 'string' ? r.status : 'unavailable',
+          text: typeof r?.text === 'string' ? r.text : ''
+        })),
     // Native since 2.1.177. `skip_behaviors` skips cli.js's scan of every
     // transcript touched in the last seven days (~600 ms → ~1 ms); the scan
     // only fills the response's `behaviors`, which parseUsageResponse never

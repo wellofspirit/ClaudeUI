@@ -1,73 +1,77 @@
 # Claude Code bump checklist
 
-Authoritative procedure: `docs/protocol-cc/12-maintenance.md` §12.1. Patch internals: each
-`patch/<name>/README.md` and the `patch-readme` / `patch-test-harness` skills. This list is what past
-bumps forgot; it does not replace §12.1.
+Authoritative procedure: `docs/protocol-cc/12-maintenance.md` §12.1. The design: ADR-127
+(`docs/adr/harness-installs.md`). Since 2.1.339 Anthropic's binary is compiled ahead of time
+(a `BUNAOT01` image): there is no JavaScript to extract or patch. ClaudeUI installs the official
+binary into its managed store and changes one instruction, the gate in front of cli.js's own
+`dictate` control request, at install time. This list is what past bumps forgot; it does not
+replace §12.1.
 
 ## Find the target
 
-- `npm view @anthropic-ai/claude-code version dist-tags` — `latest` is the target unless the owner
-  says otherwise. Read the CHANGELOG range between the pin and the target before touching anything.
+- `npm view @anthropic-ai/claude-code dist-tags` — `latest` is the target unless the owner says
+  otherwise (`curl -s https://downloads.claude.ai/claude-code-releases/latest` agrees). Read the
+  CHANGELOG range between the pin and the target before touching anything.
 - Server-side rollouts (e.g. the auto-mode default) are not in the changelog. If the owner says
   upstream behaviour changed, take it as a lead to verify, not a claim to rebut from the changelog.
 
 ## Files that move with the pin
 
-- `package.json#claudeCliVersion` **and** `src/shared/harness-manifests/claude.json` `tested` (and
-  `floor` when the owner's floor rule says so). `src/core/harness/__tests__/manifests.test.ts`
-  asserts the two are equal.
+- `src/shared/harness-manifests/claude.json`: `tested`, and `floor` only on the owner's word. Each
+  of the six keys (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`,
+  `win32-x64`) gets `binarySha256` and `size` from
+  `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` (`checksum`, `size`;
+  the musl keys are not used). Download each binary and check its SHA-256 yourself before pinning.
+- macOS: the signing Team ID is still `Q6L2SF6YDW` (`codesign -dv` on the darwin binary);
+  `ANTHROPIC_TEAM_ID` in `src/core/harness/install/sources.ts` otherwise.
 - Tests that hard-code the version string: `grep -rn "<old version>" src --include=*.test.ts`.
-- Protocol docs: `docs/protocol-cc/README.md` version banner, "verified against" notes, offsets
-  quoted in 06 / 08 / 13 / 14. `14-auto-mode-classifier.md` goes with a re-run of
-  `scripts/extract-automode-prompts.mjs`.
+- Protocol docs: `docs/protocol-cc/README.md` version banner, "verified against" notes. Doc 14
+  (auto-mode classifier) is frozen at 2.1.334, the last JavaScript build.
 - The model catalog mirror (context windows, aliases, pricing, default effort):
-  `docs/protocol-cc/13-context-window.md` §13.5 and the files it names. Diff the catalog in full;
-  a half-mirrored catalog shipped once.
+  `docs/protocol-cc/13-context-window.md` §13.5. With no JavaScript left, diff the `initialize`
+  reply's catalog and the binary's strings against the mirror, in full: a half-mirrored catalog
+  shipped once.
 
-## Build and probe
+## The dictate gate, on all six keys
 
-1. `bun run update-cli` (re-downloads; `ensure-cli` uses the cache). It ends with the boot probe
-   (`scripts/boot-probe.mjs`): the patched binary must boot with no login, emit its `init` line and
-   finish with a `result` (today an `api_error` against the unreachable endpoint). A crash here is a
-   patch that applied but breaks at runtime — fix it before running anything slower. On macOS the
-   probe only warns until a Mac run is on record.
-2. `apply-all.mjs` prints `patches: …`. A registry patch missing from that line applied nothing.
-3. Keep the previous version's pristine `cli.js` (`node scripts/extract-cli.mjs --binary
-.cache/claude-cli/claude-<old>-<platform>.exe` into a scratch copy) to diff old against new.
+1. Run the shipping matcher (`src/core/harness/install/claude-dictate-gate.ts`, `findDictateGate`)
+   against every key's official binary, not only the host's. Each must find exactly one gate; note
+   the file offset and bytes. A key with none is a skipped patch for its users (on-device voice):
+   tell the owner before pinning.
+2. `bun run update-claude` installs the new Tested into the managed store through the real
+   installer: download, digest, Team ID, the differential quick test, the patch, the quick test
+   again. Its output names the patch or why it was skipped.
+3. `bun scripts/verify-claude-install.mjs`: installed, `dictate` listed, a fresh quick test answers,
+   and the patched bytes are exactly the one gate the matcher finds. CI runs it on every runner, so
+   it is the only x64 proof before merge on a Mac.
+4. Live: a dictation through the patched binary with real audio (the arc's `dictate_probe` recipe in
+   12-maintenance §12.1; the active account's token read by a script, never echoed; an
+   entry-level model for any model call).
+5. Run the same offline `dictate` probe against the official binary: it must still answer
+   `unsupported_request`. If upstream opened the gate itself, the installer records
+   `patches: ['dictate']` with no `patch` field, and the patch can go: tell the owner.
 
-## Cross-platform apply
+## Suites
 
-cli.js differs per platform within one version (keychain vs credman shapes, `B:/~BUN/root/` vs
-`/$bunfs/root/` chunk names, different chunk counts). Every bump applies the patches to the
-darwin-arm64 and linux-x64 bundles as well as the host's:
-
-- `node scripts/check-patches-cross-platform.mjs` downloads each platform's binary (cached,
-  sha-verified against the release manifest), extracts it into a scratch directory, applies every
-  patch and syntax-checks the changed chunks. It never touches `vendor/claude-cli`.
-- The ubuntu PR job also applies the patches to the linux-x64 bundle; macOS is only built after
-  merge, so the script is the only pre-merge darwin check.
-
-## Behavioural suites
-
-- `node patch/test-all.mjs` (10–20 minutes; run it in the background and wait for it once).
+- `bun run test` (unit, component, e2e) and `CLAUDE_INTEGRATION_TESTS=1 bun run test:integration
+src/integration/sdk-contract` against the managed Tested copy (the suites resolve it through
+  `locateClaudeLaunch`; `claude-install.integration.test.ts` is the real-bytes patch check).
+- `src/main/__tests__/cli-permission-tells.test.ts` scans the managed binary for the auto-mode
+  wording ClaudeUI matches. It skips without the Tested copy: install it first.
 - The live suites authenticate as whatever login the binary finds. An expired default login makes
-  every live test fail like a patch break. Use the recipe in 12-maintenance §12.1 step 7 (the
-  active account's access token in `CLAUDE_CODE_OAUTH_TOKEN`, read by a script, never echoed).
-- To tell "our build is broken" from "the test or the login is broken", run the same suite against
-  Anthropic's official binary: `CLAUDEUI_TEST_BIN=<official binary>`.
-- `DEBUG_HARNESS=1` shows the child's stderr, which the harness swallows by default.
-- Treat a flaky failure as real until a repeated run proves otherwise; the 2.1.219 `p`→`m` rebind
-  showed up only as flakes.
-- `src/main/__tests__/patches.test.ts` duplicates patch shape regexes: run `bun run test` too.
-- `CLAUDE_INTEGRATION_TESTS=1 bun run test:integration src/integration/sdk-contract` (no
-  credentials, no network).
+  every live test fail like a regression: use 12-maintenance §12.1's token recipe.
+- To tell "ClaudeUI's copy is broken" from "the test or the login is broken", run the same suite
+  with `CLAUDEUI_CLAUDE_CLI=<official binary>`.
+- Treat a flaky failure as real until a repeated run proves otherwise.
+- Once per floor change, run the Claude suites against the floor version too (2.1.334 today:
+  JavaScript, no patch, on-device voice).
 
-## Re-anchoring a patch
+## When the matcher stops matching
 
-- Use `/bundle-analyzer`, not grep over the 40 MB concat.
-- Anchor on string literals and structure, never on minified identifiers; never bake a minified
-  name into an injected string (bind it from the match).
-- Escape every captured identifier before it goes into a RegExp: minified names contain `$`.
-- Bound every `[\s\S]*?` — an unbounded lazy match captured a variable from the wrong call site.
-- The anchor must match exactly once on both the old and the new bundle. Fail-closed when it does
-  not.
+- The matcher is byte and bit patterns only (ADR-127 §"matcher contract"): the inline
+  `x === "dictate"` compare, a case body that opens with a call, and at least two forward branches
+  to one reject block. Re-derive with a disassembler on the new build (the arc notes of ADR-127
+  record how); change the rules only as far as the new shape needs, keep "exactly one gate or
+  nothing", bump `GATE_MATCHER_REVISION`, and add a synthetic fixture for the new shape to
+  `claude-dictate-gate.test.ts` (never Anthropic's bytes).
+- Never widen the patch beyond the gate's opening instruction.

@@ -1,58 +1,49 @@
 # Claude engine and the cli.js harness
 
-Governs: `src/core/sdk/`, `src/core/services/claude-session.ts`, `src/core/services/claude-item-stream.ts`, `src/core/services/claude-permission-decision.ts`, `src/core/services/claude-model-catalog.ts`, `src/core/services/claude-model-alias-migration.ts`, `src/core/services/fork-anchor.ts`, `src/core/services/session-history.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/shared/model-capabilities.ts`, `patch/`, `scripts/rebundle-cli.mjs`, `src/renderer/src/hooks/useFileMention.ts`
+Governs: `src/core/sdk/`, `src/core/services/claude-session.ts`, `src/core/services/claude-item-stream.ts`, `src/core/services/claude-permission-decision.ts`, `src/core/services/claude-model-catalog.ts`, `src/core/services/claude-model-alias-migration.ts`, `src/core/services/fork-anchor.ts`, `src/core/services/session-history.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/shared/model-capabilities.ts`, `src/renderer/src/hooks/useFileMention.ts`
 
-How ClaudeUI runs Claude Code: a patched `cli.js` rebundled into Anthropic's Bun binary, driven over stream-json by
-the in-house harness in `src/core/sdk/`, with the Claude adapter in `src/core/services/claude-*.ts`. The wire
-manual `docs/protocol-cc/` is authoritative for shapes, flags and the build pipeline. Claude sign-in and credentials
+How ClaudeUI runs Claude Code: Anthropic's binary from ClaudeUI's managed store, with one install-time patch
+(ADR-127, harness-installs.md), driven over stream-json by the in-house harness in `src/core/sdk/`, with the Claude
+adapter in `src/core/services/claude-*.ts`. The wire manual `docs/protocol-cc/` is authoritative for shapes and
+flags. Claude sign-in and credentials
 are ADR-014, ADR-015 and ADR-080 (auth-and-accounts.md). cli.js-consumed settings (ADR-009) and worktree-relocated
 transcripts (ADR-077) are in persistence-and-settings.md. Harness sources, downloads and the version selection
 (ADR-082) are in harness-installs.md. Rule ladders for Auto mode are in permissions.md; the judge ClaudeUI runs for
 opencode and pi is auto-mode-judge.md. Agent and run identity (ADR-073) is agents-and-tasks.md. Model catalogs
 (ADR-092) and the no-silent-fallback rule (ADR-059) are providers-and-models.md.
 
-## Claude Code runs as a rebundled Bun binary, not under Node (ADR-006)
-
-The patched `cli.js` is re-injected into Anthropic's Bun standalone binary (`scripts/rebundle-cli.mjs`) and the
-result, `vendor/claude-cli/bun-claude[.exe]`, is spawned natively. The extract, patch (`patch/apply-all.mjs`),
-rebundle and boot-probe pipeline is `bun run ensure-cli`, described in `docs/protocol-cc/01-transport.md` §1.12.
-
-- There is no Electron-as-Node (`ELECTRON_RUN_AS_NODE`), no `Module._resolveFilename` shim, no `NODE_PATH`
-  injection and no separately vendored ripgrep or native addons: whatever Anthropic embeds stays embedded.
-  `QueryOptions.standaloneExecutable` defaults to `true`, so no `cli.js` path is put in argv.
-- Reason: running `cli.js` under Node meant remapping the CI-runner absolute `file:///` URLs Anthropic bakes in
-  (per OS, changing per runner), which broke on every layout change. Bun resolves its own module graph.
-- Shipping Anthropic's signed binary verbatim is not the default because the patches (below) must be in the
-  embedded `cli.js`.
-- Accepted costs: the rebundled binary drops the embedded JSC bytecode (Bun recompiles at first run, about 160 ms of
-  cold start) and is unsigned after the edit (macOS gets an ad-hoc `codesign` from the rebundler). The extracted
-  `vendor/claude-cli/cli.js` is the Bun CJS IIFE form, readable and patchable but not runnable by `node`.
-- Another binary can be spawned instead: `CLAUDEUI_CLAUDE_CLI=<path>` (see the next section and ADR-082).
-
 ## The app knows which patches the binary carries, and chat works without any (ADR-079)
 
 Chat must work on any Claude Code binary, including Anthropic's unpatched one. A surface that needs a patch lights
 up only when the binary carries it.
 
-- `patch/apply-all.mjs` records the patches a build carries in `vendor/claude-cli/version.json` (`patches`), read
-  from the `/*PATCHED:…*/` markers in the patched bytes, never from intent: a patch whose fix is upstream and applied
-  nothing is not listed. The registry is `patch/lib/patch-registry.mjs`; a guard test requires the patch
-  directories, the registry and every marker an apply script writes to agree.
+Edited 2026-12-12 for ADR-127: the patch set is `dictate` alone, applied to Anthropic's compiled binary at install
+time, and `version.json` is written by the installer. The cli.js patches below (`subagent-streaming`,
+`bash-output-streaming`, `voice-server`) and their registry are gone with the JavaScript build; the rest of this
+record stands.
+
+- The installer (`src/core/harness/install/claude-patch.ts`) records what the installed copy carries in the
+  `version.json` beside it: `patches: ['dictate']` only when the patched binary (or an upstream build that serves
+  `dictate` itself) passed the differential quick test, otherwise `patches: []` and `patchSkipped` with the reason.
+  Never from intent: a patch that did not prove itself is not listed.
 - `src/core/sdk/harness.ts` is the one reader (`readHarnessInfo`, `harnessHasPatch`, `getCliVersion`). A missing or
   malformed `version.json`, or a missing field, reads as version `unknown` with no patches: when in doubt the
   harness is unpatched, and a patch-dependent surface goes dark rather than failing on use (ADR-030's
   capability-honesty rule). Anthropic's binary ships no `version.json` and reads exactly that way.
-- The patch set is three: `subagent-streaming` (token-level streaming inside subagent cards), `bash-output-streaming`
-  (live Bash output) and `voice-server` (voice input, the only route through cli.js's own voice pipeline). A patch is
-  kept only when cli.js has no native surface for the same thing; everything else uses cli.js's own surfaces.
-- Voice is `capabilities.voice = static AND harnessHasPatch('voice-server')` in `ClaudeSession.capabilities`. Every
-  way into a capture (mic, shortcut, `voice:start-*` IPC, remote `voice:start`) reads that one value; an unpatched
-  binary is refused with a message naming the missing patch. Streaming needs no gate: subagent `stream_event`s and
-  `bash_output` frames arrive or they do not, and the cards fall back to complete messages and the final result.
+- The patch set is one: `dictate`, which opens cli.js's own cloud dictation (ADR-127 §3). Until 2026-12-12 it was
+  three cli.js patches: `subagent-streaming` (token-level streaming inside subagent cards), `bash-output-streaming`
+  (live Bash output) and `voice-server` (voice through cli.js's voice pipeline). A patch is kept only when cli.js
+  has no native surface for the same thing; everything else uses cli.js's own surfaces.
+- Voice is `capabilities.voice = static AND (the spawned binary has 'dictate' OR the host has a speech runtime)` in
+  `ClaudeSession.capabilities`: without the patch the capture runs on the on-device worker (ADR-101). Every way into
+  a capture (mic, shortcut, `voice:start-*` IPC, remote `voice:start`) reads that one value. Streaming needs no
+  gate: subagent `stream_event`s and `bash_output` frames arrive or they do not, and the cards fall back to complete
+  messages and the final result.
 - `--forward-subagent-text` is passed on every spawn, so a foreground subagent's text and thinking reach the app as
   complete messages on any binary.
 - On an unpatched binary a user gets chat, tools, approvals, MCP, plugins, queueing and take-back, background tasks
-  and the usage meter. Missing: token streaming in subagent cards, live Bash output, and voice.
+  and the usage meter, and voice on-device. Missing: cloud voice. (Token streaming in subagent cards and live Bash
+  output went with the cli.js patches for every binary.)
 - Native surfaces the app uses instead of the old patches (shapes in `docs/protocol-cc/`):
   - `background_tasks {tool_use_id}` for "Send to background". `{backgrounded:false}` is a success answer meaning
     "no registered foreground task with that id". A foreground Bash registers only after it has run about 2 s
@@ -279,3 +270,7 @@ the anchor that makes them coherent. So the composer sends `@` references as typ
 - File-picker UI inserts the exact format cli.js parses: `@relative/path` or `@"path with spaces"` (optionally a
   `#L<n>-<m>` suffix). The inserting code is `src/renderer/src/hooks/useFileMention.ts`.
 - This is not the same as CLAUDE.md `@` includes, which cli.js inlines at startup and consumes.
+
+## Retired
+
+- ADR-006 — Claude Code runs as a rebundled Bun binary, not under Node — superseded by ADR-127 (harness-installs.md): since 2.1.339 the binary is compiled ahead of time and has no cli.js to rebundle; ClaudeUI runs Anthropic's binary from its managed store (2026-12-12).

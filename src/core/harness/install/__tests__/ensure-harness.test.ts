@@ -135,9 +135,26 @@ describe('ensureHarness', () => {
     expect(await ensureHarness('opencode', ['--update'], bad.deps)).toBe(2)
     expect(bad.err[0]).toMatch(/unknown argument: --update/)
     expect(bad.deps.install).not.toHaveBeenCalled()
-    const claude = harness()
-    expect(await ensureHarness('claude', [], claude.deps)).toBe(2)
-    expect(claude.deps.install).not.toHaveBeenCalled()
+    const unknown = harness()
+    expect(await ensureHarness('codex' as never, [], unknown.deps)).toBe(2)
+    expect(unknown.deps.install).not.toHaveBeenCalled()
+  })
+
+  it('installs Claude Code like the others, and prints why its voice patch was skipped (ADR-127)', async () => {
+    const { deps, out } = harness({
+      install: vi.fn(async (id: string, version: string) => ({
+        status: 'installed' as const,
+        id,
+        version,
+        verified: 'reviewed' as const,
+        notice: 'Cloud voice is unavailable: the pattern was not found.'
+      }))
+    })
+    expect(await ensureHarness('claude', [], deps)).toBe(0)
+    expect(deps.install).toHaveBeenCalledWith('claude', expect.any(String))
+    expect(out.at(-1)).toBe(
+      '[ensure-claude] Cloud voice is unavailable: the pattern was not found.'
+    )
   })
 
   it('reports each phase of its own install unless --quiet', async () => {

@@ -2,8 +2,9 @@
 
 How cli.js decides a model's context window size, and how ClaudeUI mirrors it.
 This is not a wire-protocol concern (nothing crosses stdio), but it lives here
-because it's reverse-engineered cli.js behavior that drifts with
-`claudeCliVersion` and ClaudeUI replicates it independently.
+because it's reverse-engineered cli.js behavior that drifts with Claude Code's
+tested version (`src/shared/harness-manifests/claude.json#tested`) and ClaudeUI
+replicates it independently.
 
 Verified against cli.js **2.1.268**. The 2.1.268 catalog is byte-identical to
 2.1.261's except for `effort_cost_index` on fable-5-1/mythos-5-1 (which we do
@@ -263,11 +264,15 @@ the init / transcript model id.
 
 ## 13.5 Drift check on version bump
 
-When `claudeCliVersion` bumps:
+When Claude Code's tested version bumps:
 
-1. Locate the baked catalog: search cli.js for
-   `"Hand-maintained baked-in model catalog"`. Every per-model fact (window,
-   native_1m, pricing tier, capabilities, aliases) is in that literal.
+1. Locate the baked catalog. Through 2.1.334: search cli.js for
+   `"Hand-maintained baked-in model catalog"`; every per-model fact (window,
+   native_1m, pricing tier, capabilities, aliases) is in that literal. From
+   2.1.339 the binary is compiled ahead of time and has no cli.js: read the
+   model list from the `initialize` reply (09 §9.3), and search the
+   binary's strings for the model ids, alias targets and gate names the steps
+   below compare (string constants survive in the compiled image's pool).
 2. Diff the `context:{window:1e6,native_1m:!0}` model set against
    `IMPLICIT_1M_BASE_MODELS` in `src/shared/model-capabilities.ts` (remember
    substring matching — a point release like `claude-fable-5-1` is already

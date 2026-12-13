@@ -14,6 +14,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { readHarnessInfo, harnessHasPatch, getCliVersion } from '../harness'
+import { GATE_MATCHER_REVISION } from '../../harness/install/claude-dictate-gate'
 import { locateBunClaude, CLAUDE_CLI_OVERRIDE_ENV } from '../locate'
 
 const BIN = process.platform === 'win32' ? 'bun-claude.exe' : 'bun-claude'
@@ -87,6 +88,35 @@ describe('readHarnessInfo', () => {
     expect(readHarnessInfo(fakeHarness('null')).version).toBe('unknown')
   })
 
+  it('reads a skipped patch as retryable only when version.json says true (ADR-127)', () => {
+    const skipped = 'Cloud voice is unavailable with Claude Code 2.1.400: …'
+    const read = (extra: object) =>
+      readHarnessInfo(
+        fakeHarness({ version: '2.1.400', patches: [], patchSkipped: skipped, ...extra })
+      )
+    expect(read({ patchRetryable: true })).toMatchObject({
+      patchSkipped: skipped,
+      patchRetryable: true
+    })
+    expect(read({ patchRetryable: false }).patchRetryable).toBeUndefined()
+    // Written before the field existed: the common skips repeat, so no Reinstall.
+    expect(read({}).patchRetryable).toBeUndefined()
+    expect(read({ patchRetryable: 'yes' }).patchRetryable).toBeUndefined()
+    // Decided by an older matcher than this build's: a Reinstall may now patch it.
+    expect(read({ patchRetryable: false, patchRevision: GATE_MATCHER_REVISION - 1 })).toMatchObject(
+      { patchRetryable: true }
+    )
+    expect(
+      read({ patchRetryable: false, patchRevision: GATE_MATCHER_REVISION }).patchRetryable
+    ).toBeUndefined()
+    // Retryable means nothing without a skip.
+    expect(
+      readHarnessInfo(
+        fakeHarness({ version: '2.1.400', patches: ['dictate'], patchRetryable: true })
+      ).patchRetryable
+    ).toBeUndefined()
+  })
+
   it('re-reads the file once its mtime moves', () => {
     const bin = fakeHarness({ version: '1', patches: ['voice-server'] })
     const file = path.join(path.dirname(bin), 'version.json')
@@ -111,7 +141,7 @@ describe('CLAUDEUI_CLAUDE_CLI', () => {
     expect(locateBunClaude()).toBe(bin)
     expect(getCliVersion()).toBe('9.9.9')
     expect(harnessHasPatch('voice-server')).toBe(true)
-    expect(harnessHasPatch('bash-output-streaming')).toBe(false)
+    expect(harnessHasPatch('dictate')).toBe(false)
     expect(warnSpy).not.toHaveBeenCalled()
   })
 
@@ -127,14 +157,13 @@ describe('CLAUDEUI_CLAUDE_CLI', () => {
     expect(locateBunClaude()).toBe(bin)
   })
 
-  it('falls back to the bundled binary, warning once, when the file is missing', () => {
+  it("falls back to ClaudeUI's copy, warning once, when the file is missing", () => {
     const bundled = locateBunClaude()
     const missing = path.join(os.tmpdir(), `no-such-claude-${process.pid}`, BIN)
     process.env[CLAUDE_CLI_OVERRIDE_ENV] = missing
     expect(locateBunClaude()).toBe(bundled)
     expect(locateBunClaude()).toBe(bundled)
-    // Only the override's warning: a host with no bundled copy (CI has no
-    // vendor/claude-cli) also logs which bundled paths it probed.
+    // Only the override's warning, whatever else the resolver logs.
     const overrideWarnings = warnSpy.mock.calls.filter((call) =>
       call.some((arg) => String(arg).includes(CLAUDE_CLI_OVERRIDE_ENV))
     )

@@ -303,10 +303,9 @@ function mergeSettingsAndSandbox(options: QueryOptions): Record<string, string |
  * Find the app's node_modules directory so cli.js's require() calls can
  * resolve external deps (`ws`, `undici`, `yaml`, `node-fetch`, `ajv`, etc.).
  *
- * Under Bun, cli.js's compiled binary has these as runtime built-ins. Under
- * Node, it needs filesystem resolution — but cli.js sits at
- * vendor/claude-cli/cli.js (dev) or Resources/claude-cli/cli.js (prod),
- * neither of which is inside a node_modules tree for Node's walk-up to work.
+ * Claude Code's native binary has these built in; a cli.js run under Node (a
+ * development override) needs filesystem resolution, and sits outside any
+ * node_modules tree for Node's walk-up to work.
  *
  * We resolve the correct node_modules path at spawn time and inject it via
  * NODE_PATH. The search order covers dev (project root) and production
@@ -376,6 +375,15 @@ export function buildSpawnEnv(base: NodeJS.ProcessEnv = process.env): SpawnEnv {
   // Code session doesn't inherit the parent's `sdk-cli` entrypoint, which
   // would re-tier the spawned cli.js as Agent SDK usage.
   env.CLAUDE_CODE_ENTRYPOINT = APP_ENTRYPOINT
+
+  // Since 2.1.345 a non-interactive run stops before continuing a session that
+  // another account or API key started, unless this is set (or
+  // `--allow-account-switch`, which 2.1.334, the floor, rejects as unknown).
+  // Multi-account (ADR-015) resumes sessions across accounts on purpose, and
+  // switching accounts is the user's choice in ClaudeUI, not cli.js's dialog.
+  // Older builds ignore it. cli.js passes it to its children, so a `claude -p`
+  // an agent runs from Bash skips that check too.
+  env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1'
 
   // Give the model a checklist tool. `TodoWrite.isEnabled` is `!z_() && mL()` in
   // 2.1.268: `z_()` is "the Tasks system is on", true unless CLAUDE_CODE_ENABLE_TASKS

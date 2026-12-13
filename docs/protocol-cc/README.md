@@ -1,6 +1,6 @@
 # cli.js Protocol Manual
 
-Reference documentation for the complete wire protocol between ClaudeUI's SDK harness (`src/core/sdk/`) and `vendor/claude-cli/cli.js`. This is a maintenance manual — it's meant to be kept complete, current, and specific so a future session with zero context can:
+Reference documentation for the complete wire protocol between ClaudeUI's SDK harness (`src/core/sdk/`) and cli.js, the program inside Anthropic's Claude Code executable. This is a maintenance manual — it's meant to be kept complete, current, and specific so a future session with zero context can:
 
 - Understand how a message crosses the wire
 - Look up the full shape of any message cli.js can send
@@ -15,13 +15,25 @@ cli.js version: 2.1.334
 upstream SDK:   @anthropic-ai/claude-code 2.1.334 (Bun 1.4.x standalone binary, chunked ESM graph)
 ```
 
-> Bundle-format note: since 2.1.261 the vendored `vendor/claude-cli/cli.js` is a
+> **Since 2.1.339 there is no cli.js text.** Anthropic's binaries are compiled ahead of
+> time: a `BUNAOT01` machine-code image, no JS source (01 §1.1, §1.12). ClaudeUI no longer
+> extracts, patches or rebundles anything: it installs Anthropic's binary into its managed
+> store and changes one instruction to open cli.js's own `dictate` control request (07 §7.3;
+> ADR-127). The char anchors in these docs refer to the extracted `vendor/claude-cli/cli.js`
+> of the version each cites (2.1.334 is the last JS build, and the compatibility floor); in an
+> AOT build, re-locate by string literal, which survives in the image's string pool.
+>
+> Bundle-format note (2.1.261 to 2.1.334): the extracted `cli.js` was a
 > concatenation of minified ESM chunks behind `// @bun-chunk` delimiter lines
-> (1,631 at 2.1.261, 1,652 at 2.1.268, 2,121 at 2.1.285 on win32-x64 — see 01-transport §1.12).
+> (1,631 at 2.1.261, 1,652 at 2.1.268, 2,121 at 2.1.285 on win32-x64).
 > Char anchors recorded in these docs before 2.1.261 refer to the old monolithic
 > bundle — re-locate by string literal.
 
-The doc should be re-verified each time `package.json#claudeCliVersion` bumps. See `12-maintenance.md` for the drift check workflow. **2.1.280 verification:** all 14 patch application/upstream-detection steps and all 12 patch test suites passed on Windows. Live tests used the app-selected account directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR` and `SKIP_SECURESTORAGE=1`, not the system login. The localhost SSE ordering and per-request usage fixtures passed (6 tests); the native binary's top-level `--help` catalog (66 long flags) was compared with 02-cli-flags; the production OAuth URL/client ID and JSON refresh-body shape were checked in the native binary. The context catalog drift check found an `opus` alias/pricing change, mirrored in `src/shared/`. The banner remains at 2.1.268 because these checks do not establish full wire-catalog, hidden-flag, or provider-specific manual verification.
+The doc should be re-verified each time Claude Code's tested version (`src/shared/harness-manifests/claude.json#tested`) bumps. See `12-maintenance.md` for the drift check workflow.
+
+**2.1.346 (2026-12-12, ADR-127): first AOT pin.** Tested is 2.1.346 and the floor 2.1.334, the last JS build. Claude Code is no longer bundled: it installs into ClaudeUI's managed store from `downloads.claude.ai`, size- and SHA-256-checked, with the Tested build's digest pinned for six platform keys, and the `dictate` gate patched at install time (01 §1.12). The three JS patches are gone: `voice-server` (replaced by upstream `dictate`), and `subagent-streaming` and `bash-output-streaming` (subagent text still arrives through `--forward-subagent-text`; token deltas and unbuffered Bash output do not). The gate pattern was found exactly once in the 2.1.346 binaries of all six keys. On darwin-arm64 the official binary answers `dictate` with `Unsupported control request subtype: dictate` (`error_code: 'unsupported_request'`), the patched one answers it, offline and with ClaudeUI's spawn flags, and a live capture returned the exact transcript. Probed: 2.1.346 accepts `--allow-account-switch` and reads `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`, which ClaudeUI now sets on every spawn (01 §1.5); 2.1.334 rejects the flag and ignores the variable. Changelog items for ClaudeUI: since 2.1.341 a run whose auto mode could not check an action ends with `is_error: true`; AOT builds ignore `BUN_OPTIONS` / `BUN_INSPECT`. The message, flag and control-subtype catalogs were not re-diffed (there is no JS to diff), so the "Verified against" block stays at 2.1.334.
+
+**2.1.280 verification:** all 14 patch application/upstream-detection steps and all 12 patch test suites passed on Windows. Live tests used the app-selected account directory through `CLAUDE_SECURESTORAGE_CONFIG_DIR` and `SKIP_SECURESTORAGE=1`, not the system login. The localhost SSE ordering and per-request usage fixtures passed (6 tests); the native binary's top-level `--help` catalog (66 long flags) was compared with 02-cli-flags; the production OAuth URL/client ID and JSON refresh-body shape were checked in the native binary. The context catalog drift check found an `opus` alias/pricing change, mirrored in `src/shared/`. The banner remains at 2.1.268 because these checks do not establish full wire-catalog, hidden-flag, or provider-specific manual verification.
 
 **2.1.285 verification (2026-09-30):** all three registry patches apply (4 of 2,121 chunks modified; `voice-server` re-anchored because the fallback text became an imported constant, see its README). The rebundled binary runs, and the trailer's new flag bits 11 and 12 are dropped (01 §1.12). Both live patch suites passed twice on Windows (`test:patch`, 18/18 checks per run, Haiku 4.5). A stream-json probe exercised `voice_server_start`/`stop` end to end, and the localhost SSE ordering fixtures passed (5 tests). Drift checks: `--help` gained `--client-data-url` and `--desktop` (02 §2.14b); new system subtypes `session_title_changed` and `per_turn_effort_changed` (04 §4.29–4.30); production OAuth constants and the host-token contract anchors are unchanged. The model catalog adds Sonnet 5.5 and remaps `sonnet`, mirrored in `src/shared/` (13 §13.5 note). The banner stays at 2.1.268 for the reason given above.
 
@@ -274,19 +286,19 @@ See `01-transport.md` for the details, `03-inbound-messages.md` and `06-outbound
 
 - **Future sessions** working on a new cli.js feature or integration.
 - **Debugging** a wire-protocol issue that `DEBUG_SDK=1` doesn't immediately diagnose.
-- **Maintenance** when cli.js bumps upstream and patches or message shapes drift.
+- **Maintenance** when Claude Code bumps upstream and the `dictate` gate or message shapes drift.
 
 It is NOT:
 
 - A tutorial for MCP protocol (see the MCP spec)
 - A tutorial for the Anthropic API (see docs.anthropic.com)
-- A design document (see the ADRs — notably ADR-006 for the rebundled-Bun-binary pipeline)
+- A design document (see the ADRs — notably ADR-127 for how ClaudeUI installs and patches Claude Code; ADR-006, the retired rebundling pipeline, for the history)
 
 ---
 
 ## Conventions
 
-- **Code anchors**: where a behavior was verified, we cite `cli.js@char<offset>` (the character offset in the extracted file) or `src/core/sdk/<file>.ts:<line>`.
+- **Code anchors**: where a behavior was verified, we cite `cli.js@char<offset>` (the character offset in the extracted file of the version cited; no file exists since 2.1.339) or `src/core/sdk/<file>.ts:<line>`.
 - **Gating**: when a message or subtype only fires under a specific flag or env var, it's marked **Gate:** at the top of its section.
 - **Versions**: if a field was added in a specific cli.js version, it's annotated `(added 2.1.X)`. If it was removed, `(removed 2.1.Y)`.
 - **JSON shapes**: given as JSON with comment annotations (not valid JSON). The actual wire format is strict JSON.
@@ -299,6 +311,6 @@ See `12-maintenance.md` for the full drift-check workflow. Short form:
 
 1. When you discover a new wire shape / subtype / flag, document it here before (or alongside) the code change.
 2. When you fix a drift, update the affected doc with the new cli.js version.
-3. Don't use vague language ("mostly always", "sometimes") — if you're unsure, verify with bundle-analyzer and cite the offset.
+3. Don't use vague language ("mostly always", "sometimes") — if you're unsure, verify with a live probe (or bundle-analyzer on a JS build, 2.1.334 or older) and cite what you checked.
 
 Keep the manual exhaustive. Partial is worse than missing — a half-accurate doc is a trap.

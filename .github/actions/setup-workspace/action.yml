@@ -43,16 +43,20 @@ runs:
         restore-keys: |
           ${{ runner.os }}-bun-
 
-    - name: Read claude CLI version
-      id: cli-version
+    # Claude Code's managed copy (ADR-127): the tested version, patched at
+    # install time. Keyed on the version, the host and the modules that decide
+    # the patch, so a matcher change installs afresh. A hit skips only the
+    # download: "Verify Claude Code install" below still checks the copy.
+    - name: Read Claude Code's tested version
+      id: claude-version
       shell: bash
-      run: echo "version=$(node -p "require('./package.json').claudeCliVersion")" >> "$GITHUB_OUTPUT"
+      run: echo "version=$(node -p "require('./src/shared/harness-manifests/claude.json').tested")" >> "$GITHUB_OUTPUT"
 
-    - name: Cache claude CLI source binary
+    - name: Cache Claude Code's managed copy
       uses: actions/cache@v6
       with:
-        path: .cache/claude-cli
-        key: ${{ runner.os }}-claude-cli-src-${{ steps.cli-version.outputs.version }}
+        path: ~/.claude/ui/harnesses/claude/${{ steps.claude-version.outputs.version }}
+        key: ${{ runner.os }}-${{ runner.arch }}-claude-${{ steps.claude-version.outputs.version }}-${{ hashFiles('src/core/harness/install/claude-*.ts', 'src/core/harness/install/sources.ts', 'src/core/harness/install/macos-codesign.ts') }}
 
     - name: Cache Electron binaries
       uses: actions/cache@v6
@@ -68,17 +72,21 @@ runs:
         restore-keys: |
           ${{ runner.os }}-electron-
 
-    # Full install (runs postinstall: install-app-deps + ensure-cli, and
-    # opencode, pi and Antigravity into the managed store where supported), mirroring the
-    # release workflows. postinstall's ensure-cli also proves the
-    # cli.js patches still APPLY against the pinned claudeCliVersion — a patch
-    # that no longer applies fails the install and turns CI red. (Behavioural
-    # correctness of the applied patches is a separate, live-only concern:
-    # `bun run test:patch` locally, with real Claude credentials — deliberately
-    # not a CI job.)
+    # Full install (runs postinstall: install-app-deps, and Claude Code,
+    # opencode, pi and Antigravity into the managed store where supported),
+    # mirroring the release workflows.
     - name: Install dependencies
       shell: bash
       run: bun install
+
+    # ADR-127: on every runner, the tested Claude Code is installed, carries the
+    # `dictate` patch, a fresh quick test of it answers `dictate`, and the patch
+    # is the one gate the matcher finds in the official bytes. This is the x64
+    # proof of the patch and of the code behind the gate. Runs on a cache hit
+    # too. (Live transcription needs credentials: not a CI step.)
+    - name: Verify Claude Code install
+      shell: bash
+      run: bun scripts/verify-claude-install.mjs
 
     # postinstall already runs install-app-deps; this explicit, idempotent re-run
     # makes a native rebuild failure its own visible step. It rebuilds node-pty for

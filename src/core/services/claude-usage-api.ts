@@ -42,8 +42,9 @@ const USAGE_API_URL = 'https://api.anthropic.com/api/oauth/usage'
 /**
  * The refresh exchange, exactly as the PINNED cli.js performs it.
  *
- * Read out of the binary `package.json#claudeCliVersion` pins (2.1.280,
- * `.cache/claude-cli/claude-2.1.280-win32-x64.exe`) with:
+ * Read out of the binary the Claude Code pin named then (2.1.280,
+ * `.cache/claude-cli/claude-2.1.280-win32-x64.exe`; the pin is
+ * `claude.json#tested` since ADR-127) with:
  *
  *     grep -a -o 'CLIENT_ID:"[^"]*"' <binary>
  *     grep -a -o 'TOKEN_URL:"[^"]*"' <binary>

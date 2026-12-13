@@ -227,8 +227,13 @@ export function UpdatesButton({
     onSkip: (row) => void harnessStore.skipUpdate(row.id, row.to),
     onCancel: (row) => void harnessStore.cancel(row.id, row.to),
     onDismiss: (row) => {
-      if (row.dismiss?.kind === 'result') harnessStore.dismissUpdate(row.dismiss.key)
-      else harnessStore.dismiss(row.id, row.to)
+      if (row.dismiss?.kind === 'result') {
+        harnessStore.dismissUpdate(row.dismiss.key)
+        return
+      }
+      // One click puts away the install's failure and the run's result under it.
+      if (row.dismiss?.resultKey) harnessStore.dismissUpdate(row.dismiss.resultKey)
+      harnessStore.dismiss(row.id, row.to)
     },
     onInstallCancel: (row) => void harnessStore.cancel(row.id, row.version),
     onInstallDismiss: (row) => harnessStore.dismiss(row.id, row.version)

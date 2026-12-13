@@ -24,25 +24,6 @@ import { posix, win32 } from 'node:path'
 export const BUILD_STAGE_INSTALL = '--install'
 
 /**
- * Why a `build*` target must not run while CLAUDEUI_CLI_VENDOR_DIR is set, or
- * null when it may. Packaging always copies `vendor/claude-cli`
- * (electron-builder.yml), so an overridden dir would build a package around a
- * DIFFERENT Claude Code than the one just prepared. `ensure*`, `update-*` and
- * `postinstall` write wherever the variable says and are fine.
- *
- * @param {string} target
- * @param {NodeJS.ProcessEnv} env
- */
-export function vendorOverrideRefusal(target, env) {
-  if (!env.CLAUDEUI_CLI_VENDOR_DIR) return null
-  if (target !== 'build' && !target.startsWith('build:')) return null
-  return (
-    `build.mjs: refusing "${target}" with CLAUDEUI_CLI_VENDOR_DIR set: packaging always reads ` +
-    'vendor/claude-cli (electron-builder.yml), not the override. Unset the variable and retry.'
-  )
-}
-
-/**
  * Why `build:stage` must not run as asked, or null when it may (any other
  * target: null). It is the local rebuild's target (the desktop app runs it in a
  * source tree, `src/main/services/rebuild/rebuild.ts`): its output must go to
@@ -82,7 +63,7 @@ export function stageInstallRefusal(target, install) {
  * @param {object} opts
  * @param {boolean} opts.quiet   quiet-by-default output: pass --quiet / --logLevel warn
  * @param {NodeJS.ProcessEnv} opts.childEnv  the env children inherit (FORCE_COLOR already set)
- * @param {string} [opts.platform]  host platform (boot-probe is warn-only on darwin)
+ * @param {string} [opts.platform]  host platform (the install marker and packaging differ)
  * @param {boolean} [opts.install]  build:stage starts with `bun install --frozen-lockfile`
  */
 export function targets({ quiet, childEnv, platform = process.platform, install = false }) {
@@ -100,29 +81,12 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
     { label: 'electron-vite build', steps: [['bunx', ['electron-vite', 'build', ...LL]]] }
   ]
 
-  // The pipeline ends in a boot probe (gate 0): rebundle-cli only syntax-checks
-  // the chunks a patch changed, so a patch that parses but throws at startup
-  // would otherwise first show up in a real session. Warn-only on darwin until a
-  // Mac run is on record (cli.js's keychain read may prompt for an ad-hoc-signed
-  // binary).
-  const probeFlags = platform === 'darwin' ? ['--warn-only'] : []
-  const ensureCli = (update) => [
-    {
-      label: 'ensure-cli',
-      steps: [
-        ['node', ['scripts/extract-cli.mjs', ...Q, ...(update ? ['--force'] : [])]],
-        ['node', ['patch/apply-all.mjs', ...Q]],
-        ['node', ['scripts/rebundle-cli.mjs', ...Q]],
-        ['node', ['scripts/boot-probe.mjs', ...Q, ...probeFlags]]
-      ]
-    }
-  ]
-  // opencode, pi and Antigravity install into ClaudeUI's managed store through the
-  // app's own installer (`scripts/ensure-harness.mjs`, ADR-082 §8), which is
-  // TypeScript: bun runs it. A host without a reviewed release exits 0 with
-  // a skip line; real failures exit non-zero and stop the target. No build target
-  // runs these: packages carry none of the three, and development
-  // gets them from `postinstall`.
+  // Every harness (Claude Code since ADR-127, opencode, pi, Antigravity)
+  // installs into ClaudeUI's managed store through the app's own installer
+  // (`scripts/ensure-harness.mjs`, ADR-082 §8), which is TypeScript: bun runs
+  // it. A host without a reviewed release exits 0 with a skip line; real
+  // failures exit non-zero and stop the target. No build target runs these:
+  // packages carry no harness, and development gets them from `postinstall`.
   const ensureHarness = (id, update) => [
     {
       label: `ensure-${id}`,
@@ -131,14 +95,12 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
   ]
 
   // Everything a package needs before electron-builder, as one parallel group.
-  // The members share no outputs: typecheck is --noEmit, ensure-cli writes
-  // vendor/claude-cli, and electron-vite writes out/{main,preload,renderer} (each
-  // target empties only its own dir; the one renderer build is both the desktop
-  // and the web client, and compresses its own assets).
+  // The members share no outputs: typecheck is --noEmit, and electron-vite
+  // writes out/{main,preload,renderer} (each target empties only its own dir;
+  // the one renderer build is both the desktop and the web client, and
+  // compresses its own assets).
   const prepare = ({ typecheck }) => [
-    {
-      parallel: [...(typecheck ? typecheckStages : []), ...ensureCli(false), ...electronViteBuild]
-    }
+    { parallel: [...(typecheck ? typecheckStages : []), ...electronViteBuild] }
   ]
 
   // The build's identity (`out/build-info.json`, src/shared/build-info.ts), written
@@ -214,7 +176,7 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
     ...stampInstallMarker(winDir, 'win')
   ]
 
-  // The CLI and the three managed harnesses, installed together. The members share no
+  // The four managed harnesses, installed together. The members share no
   // outputs except the harness store's `.staging` dir: the managed installs
   // share its stale-entry sweep (`store-writer.ts` cleanStaleEntries, 1 h
   // mtime guard), which is safe unless an install runs longer than an hour.
@@ -222,7 +184,7 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
   const ensureAll = () => [
     {
       parallel: [
-        ...ensureCli(false),
+        ...ensureHarness('claude', false),
         ...ensureHarness('opencode', false),
         ...ensureHarness('pi', false),
         ...ensureHarness('antigravity', false)
@@ -243,21 +205,16 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
 
   return {
     // No typecheck: CI and the release workflows run `bun run typecheck` as their
-    // own step. ensure-cli writes only vendor/claude-cli, which electron-vite
-    // never reads, so the two run side by side.
-    build: [{ parallel: [...ensureCli(false), ...electronViteBuild] }, ...stampBuildInfo],
+    // own step.
+    build: [...electronViteBuild, ...stampBuildInfo],
     'build:mac': [...prepare({ typecheck: true }), ...stampBuildInfo, ...macPackage],
     'build:win': [...prepare({ typecheck: true }), ...stampBuildInfo, ...winPackage],
     // The local rebuild (design review ruling 6): what `build:mac` / `build:win`
-    // do for the host, WITHOUT ensure-cli. In a worktree `vendor/claude-cli` is
-    // the main checkout's (a link), and ensure-cli would rewrite it under every
-    // other tree; the app checks instead that the tree's `claudeCliVersion`
-    // matches what `vendor/claude-cli` holds. Output only into
-    // CLAUDEUI_BUILD_OUT (`stageTargetRefusal` makes it required).
-    // With BUILD_STAGE_INSTALL (the app passes it for the main checkout only)
-    // it starts with `bun install --frozen-lockfile`, whose postinstall runs
-    // ensure-cli among the rest, so that one run does write vendor/claude-cli
-    // (ADR-121); without the flag the target is unchanged.
+    // do for the host. Output only into CLAUDEUI_BUILD_OUT (`stageTargetRefusal`
+    // makes it required). With BUILD_STAGE_INSTALL (the app passes it for the
+    // main checkout only) it starts with `bun install --frozen-lockfile`
+    // (ADR-121), whose postinstall also ensures the managed harnesses; without
+    // the flag the target is unchanged.
     'build:stage': [
       ...(install
         ? [{ label: 'bun install', steps: [['bun', ['install', '--frozen-lockfile']]] }]
@@ -299,8 +256,8 @@ export function targets({ quiet, childEnv, platform = process.platform, install 
       ...ensureAll()
     ],
     ensure: [...ensureAll()],
-    'ensure-cli': [...ensureCli(false)],
-    'update-cli': [...ensureCli(true)],
+    'ensure-claude': [...ensureHarness('claude', false)],
+    'update-claude': [...ensureHarness('claude', true)],
     'ensure-opencode': [...ensureHarness('opencode', false)],
     'update-opencode': [...ensureHarness('opencode', true)],
     'ensure-pi': [...ensureHarness('pi', false)],

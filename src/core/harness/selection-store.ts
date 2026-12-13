@@ -30,15 +30,16 @@ import { readJsonFileForWrite, writeFileAtomicSync } from '../services/write-jso
 /** An exact version usable as a directory name: plain semver, optional pre-release/build. */
 export const HARNESS_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
 
-const SOURCES: ReadonlySet<string> = new Set<HarnessSourceChoice>(['bundled', 'managed', 'system'])
+/** A saved `bundled` (Claude Code before ADR-127) is not a source: it reads as the default. */
+const SOURCES: ReadonlySet<string> = new Set<HarnessSourceChoice>(['managed', 'system'])
 
 /** Resolved at call time so a redirected home (tests) is honoured. */
 export function harnessesConfigPath(): string {
   return path.join(os.homedir(), '.claude', 'ui', 'harnesses.json')
 }
 
-export function defaultSelection(id: HarnessId): HarnessSelection {
-  return id === 'claude' ? { source: 'bundled' } : { source: 'managed', version: 'tested' }
+export function defaultSelection(_id: HarnessId): HarnessSelection {
+  return { source: 'managed', version: 'tested' }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

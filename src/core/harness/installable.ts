@@ -7,14 +7,20 @@
  *                (`piPlatformKey`);
  *   Antigravity  the manifest has a release asset for the host's platform key
  *                (`antigravityPlatformKey`: macOS, Linux and Windows);
- *   Claude Code  never: it is bundled, not downloaded.
+ *   Claude Code  the manifest lists the host's platform key
+ *                (`claudePlatformKey`: macOS, glibc Linux, Windows; ADR-127).
  *
  * The one answer the state snapshot (`HarnessStateEntry.installable`), the
  * upgrade sheet's candidates, the installer's up-front refusal and
  * `scripts/ensure-harness.mjs` share. No filesystem or network work.
  */
 import type { HarnessId } from '../../shared/harness-types'
-import { antigravityPlatformKey, opencodePlatformKey, piPlatformKey } from './install/sources'
+import {
+  antigravityPlatformKey,
+  claudePlatformKey,
+  opencodePlatformKey,
+  piPlatformKey
+} from './install/sources'
 import { harnessManifest } from './manifests'
 
 /** Why ClaudeUI will not install a harness here, for the user (`label` names it). */
@@ -33,7 +39,7 @@ export function harnessInstallable(
 ): boolean {
   switch (id) {
     case 'claude':
-      return false
+      return manifestHas(id, claudePlatformKey(platform, arch))
     case 'opencode':
       return manifestHas(id, opencodePlatformKey(platform, arch))
     case 'pi':

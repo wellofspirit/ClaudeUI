@@ -20,6 +20,28 @@ import { subscribeWindowToSync } from '../../../test/helpers/sync-subscriber-win
 import { clearSyncSubscribersForTests } from '../sync-host'
 
 const { mockQuery } = vi.hoisted(() => ({ mockQuery: vi.fn() }))
+// What the spawned binary's version.json says (ADR-127): `dictate` when patched.
+const harnessPatches = vi.hoisted(() => ({ dictate: true }))
+const onDeviceAcquire = vi.hoisted(() =>
+  vi.fn(async () => ({ port: 7007, startFields: { token: 't' } }))
+)
+
+vi.mock('../../sdk/harness', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../sdk/harness')>()
+  const info = () => ({
+    version: '0.0.0-test',
+    patches: new Set(harnessPatches.dictate ? ['dictate'] : [])
+  })
+  return {
+    ...actual,
+    readHarnessInfo: info,
+    harnessHasPatch: (name: string) => info().patches.has(name)
+  }
+})
+vi.mock('../../voice/local-voice-server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../voice/local-voice-server')>()
+  return { ...actual, localVoiceServer: { ...actual.localVoiceServer, acquire: onDeviceAcquire } }
+})
 
 vi.mock('electron', async () => await import('../../../test/stubs/electron-shim'))
 
@@ -79,6 +101,7 @@ vi.mock('../../../main/auth/ClaudeAuthProvider', () => ({
 
 import { ClaudeSession } from '../claude-session'
 import { startRunningDispatch } from '../../../test/helpers/running-dispatch'
+import { onHostPlatform } from '../../../test/helpers/host-platform'
 import type { BrowserWindow } from 'electron'
 
 // Every `makeWin()` registers a funnel subscriber; drop them per test so a long
@@ -371,30 +394,105 @@ describe('ClaudeSession — M-CL3: a DISPOSED (replaced) object cannot re-arm it
   })
 })
 
-describe('ClaudeSession — the voice server port dies with the child (S2 item 4)', () => {
-  it('a respawned engine is asked for a fresh port, not handed the dead one', async () => {
-    const ports = [4101, 4202]
+describe('ClaudeSession — voice through dictate, else on-device (ADR-127)', () => {
+  beforeEach(() => {
+    harnessPatches.dictate = true
+    onDeviceAcquire.mockClear()
+  })
+
+  /** Handles whose `dictate` answers which handle it reached. */
+  function dictatingHandles(): void {
     mockQuery.mockImplementation(() => {
       const h = makeParkedHandle()
-      const port = ports[createdHandles.length]
-      Object.assign(h.handle, { voiceServerStart: vi.fn(async () => ({ port })) })
+      const n = createdHandles.length
+      Object.assign(h.handle, {
+        dictate: vi.fn(async () => ({ status: 'ok', text: `handle ${n}` }))
+      })
       createdHandles.push(h)
       return h.handle
     })
+  }
+
+  it('answers a dictate endpoint bound to the live cli.js; a respawn binds the new one', async () => {
+    dictatingHandles()
     const { win } = makeWin()
-    const session = new ClaudeSession('routing-voice-port', win, '/tmp/proj')
+    const session = new ClaudeSession('routing-dictate', win, '/tmp/proj')
     liveSessions.push(session)
 
     const first = session.run('first')
-    expect(await session.voiceStartServer()).toEqual({ port: 4101 })
+    const endpoint = await session.voiceStartServer()
+    if (endpoint.kind !== 'dictate') throw new Error(`expected dictate, got ${endpoint.kind}`)
+    await expect(endpoint.channel.request({ op: 'cancel' }, 1000)).resolves.toMatchObject({
+      text: 'handle 0'
+    })
 
-    // cli.js exits (crash, idle reap): the voice server inside it is gone.
+    // cli.js exits (crash, idle reap): the next capture spawns a fresh child and talks to IT.
     createdHandles[0].end()
     await first
-
-    // The next capture spawns a fresh child — and must ask IT for the port.
-    expect(await session.voiceStartServer()).toEqual({ port: 4202 })
+    const next = await session.voiceStartServer()
+    if (next.kind !== 'dictate') throw new Error(`expected dictate, got ${next.kind}`)
+    await expect(next.channel.request({ op: 'cancel' }, 1000)).resolves.toMatchObject({
+      text: 'handle 1'
+    })
     expect(mockQuery).toHaveBeenCalledTimes(2)
+    expect(onDeviceAcquire).not.toHaveBeenCalled()
+  })
+
+  it('goes on-device once cli.js turned dictation down, until it respawns', async () => {
+    dictatingHandles()
+    const { win } = makeWin()
+    const session = new ClaudeSession('routing-dictate-fallback', win, '/tmp/proj')
+    liveSessions.push(session)
+
+    const first = session.run('first')
+    const endpoint = await session.voiceStartServer()
+    if (endpoint.kind !== 'dictate') throw new Error('expected dictate')
+    endpoint.unsupported()
+    await expect(session.voiceStartServer()).resolves.toEqual({
+      kind: 'socket',
+      port: 7007,
+      startFields: { token: 't' }
+    })
+
+    createdHandles[0].end()
+    await first
+    // Still on-device: nothing respawned it, and voice alone never spawns for that.
+    await expect(session.voiceStartServer()).resolves.toMatchObject({ kind: 'socket' })
+    expect(mockQuery).toHaveBeenCalledTimes(1)
+
+    // The next turn respawns cli.js, which reads its binary afresh.
+    const second = session.run('second')
+    await vi.waitFor(() => expect(mockQuery).toHaveBeenCalledTimes(2))
+    // A stale endpoint's verdict does not reach the respawned cli.js.
+    endpoint.unsupported()
+    await expect(session.voiceStartServer()).resolves.toMatchObject({ kind: 'dictate' })
+    createdHandles[1].end()
+    await second
+  })
+
+  it('never spawns cli.js for voice on a binary without the patch', async () => {
+    harnessPatches.dictate = false
+    dictatingHandles()
+    const { win } = makeWin()
+    const session = new ClaudeSession('routing-unpatched', win, '/tmp/proj')
+    liveSessions.push(session)
+
+    await expect(session.voiceStartServer()).resolves.toMatchObject({ kind: 'socket', port: 7007 })
+    expect(mockQuery).not.toHaveBeenCalled()
+  })
+
+  it('has voice when it can dictate or the host runs on-device voice, and not otherwise', () => {
+    const { win } = makeWin()
+    const session = new ClaudeSession('routing-voice-cap', win, '/tmp/proj')
+    liveSessions.push(session)
+    const voiceOn = (platform: NodeJS.Platform, arch: string): boolean =>
+      onHostPlatform(platform, arch, () => session.capabilities.voice)
+
+    // win32-arm64 has no speech runtime (ADR-101 §8).
+    expect(voiceOn('win32', 'arm64')).toBe(true)
+    harnessPatches.dictate = false
+    expect(voiceOn('win32', 'arm64')).toBe(false)
+    expect(voiceOn('darwin', 'arm64')).toBe(true)
   })
 })
 

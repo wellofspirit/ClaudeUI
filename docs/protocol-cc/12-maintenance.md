@@ -6,43 +6,41 @@ How to keep this documentation and the harness in sync with upstream cli.js.
 
 ## 12.1 When upstream cli.js version bumps
 
-Trigger: `package.json#claudeCliVersion` changes. This invalidates our assumptions about:
+Trigger: Claude Code's tested version (`src/shared/harness-manifests/claude.json#tested`) changes. The `bump-harness` skill (`.claude/skills/bump-harness/`) carries the gate order; this section is the protocol side. Since 2.1.339 the binary is compiled ahead of time (01 §1.12): there is no cli.js text, so no minified names or char offsets to drift, and research works from the string literals that survive in the image's string pool, `--help`, the `initialize` reply and live probes. A bump invalidates our assumptions about:
 
-- Minified variable names (they change every version)
+- The `dictate` gate's machine code, which the install-time patch rewrites (01 §1.12, 07 §7.3)
 - Control-request subtype names (rarely change, but possible)
 - Stream-json message shapes (additive changes common, breaking changes rare)
 - CLI flag set (additive — rarely removed)
 
 ### Step-by-step
 
-1. **Bump version and re-extract**
+1. **Pin the new version and install it**
+
+   In `src/shared/harness-manifests/claude.json`, set `tested` (move `floor` only when the floor rule says so), and for each of the six platform keys (`darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`, `win32-arm64`, `win32-x64`) copy `checksum` and `size` from `https://downloads.claude.ai/claude-code-releases/<version>/manifest.json` into `binarySha256` and `size`. The installer refuses a Tested download that does not match them.
 
    ```bash
-   # Edit package.json#claudeCliVersion AND src/shared/harness-manifests/claude.json#tested
-   # (manifests.test.ts asserts they are equal); move `floor` too when the floor rule says so
-   bun run ensure-cli
+   bun run ensure-claude      # installs the new Tested version into the managed store, patched
    ```
 
-   If any patch in `PATCH_REGISTRY` (`patch/lib/patch-registry.mjs`) fails with "cannot locate anchor", that patch needs updating. The `patches:` line `apply-all.mjs` prints lists the patches the new build carries; one missing from it applied nothing. `ensure-cli` ends with the boot probe (`scripts/boot-probe.mjs`): the patched binary must start with no login and get as far as the unreachable API. A patch that applied but crashes the bundle fails here in seconds. Grep the tests for the old version string too (`grep -rn "<old>" src --include=*.test.ts`).
+   It prints the install's `notice` when the patch was skipped: that is a bump failure, not a warning (step 2). Grep the tests for the old version string too (`grep -rn "<old>" src --include=*.test.ts`).
 
-   **Then apply the patches to the other platforms' bundles:** `node scripts/check-patches-cross-platform.mjs` (win32-x64, darwin-arm64, linux-x64 into scratch directories; never touches `vendor/claude-cli`). cli.js differs per platform within one version, and macOS is otherwise only built after merge.
+2. **Run the matcher on all six keys**
 
-2. **Check patches that failed**
+   The patch must apply on platforms this machine cannot run. Download the six binaries (each checked against the manifest's `checksum`) and run `findDictateGate` from `src/core/harness/install/claude-dictate-gate.ts` on each, with the key's architecture (a short bun script that imports it is enough). Each must report exactly one gate, and the file header's architecture must be the key's. No match, or more than one, means that platform would install the official binary with the patch skipped and on-device voice: find out why, and either extend the matcher (with synthetic fixtures in `src/core/harness/install/__tests__/claude-dictate-gate.test.ts`; never commit Anthropic's bytes, and bump `GATE_MATCHER_REVISION`) or record the gap. On macOS, confirm the new binary's Team ID (`codesign -dv --verbose=2 <binary>`) still equals `ANTHROPIC_TEAM_ID` in `src/core/harness/install/sources.ts`.
 
-   Each patch's README has bundle-analyzer commands at the bottom. Use them to find the new location of the moved pattern. Update the regex — aim for tolerance to both old and new forms so future bumps are easier.
-
-   Skills to invoke:
-   - `/bundle-analyzer` — navigate the new cli.js
-   - `/patch-readme` — regenerate or update the patch's README
-   - `/patch-test-harness` — re-run behavioral tests to validate the patch works
-
-3. **Re-verify the assistant-snapshot ordering contract**
+3. **Verify the installed copy, then the live `dictate` path**
 
    ```bash
+   bun scripts/verify-claude-install.mjs
    CLAUDE_INTEGRATION_TESTS=1 bun run test:integration src/integration/sdk-contract
    ```
 
-   No credentials and no network — it plays a canned SSE stream from a localhost
+   The first is the CI step every runner runs: the Tested version is installed, `version.json` lists `dictate`, a fresh offline quick test answers `dictate`, and the patched bytes are exactly the one gate the matcher finds in the official bytes. The second includes the same check (`claude-install.integration.test.ts`). Both are offline: they prove the code after the gate runs, not transcription. Then probe `dictate` live on the patched copy with a real sign-in: `start`, a few seconds of recorded speech as `audio` requests of at most 64,000 bytes, `stop`; the `stop` reply must hold the spoken words (07 §7.3). In the app, Settings › Harnesses must show the Claude Code row as "ClaudeUI's copy … · cloud voice".
+
+4. **Re-verify the assistant-snapshot ordering contract**
+
+   The `sdk-contract` run in step 3 also covers it. No credentials and no network — it plays a canned SSE stream from a localhost
    server against an isolated `HOME`. It pins the invariant
    `src/core/services/claude-item-stream.ts` depends on: one single-block
    `assistant` line per content block, sharing `message.id`, emitted after the
@@ -51,7 +49,7 @@ Trigger: `package.json#claudeCliVersion` changes. This invalidates our assumptio
    block placement is wrong for the new version — fix it and update §5.9 and
    `03-inbound-messages.md` §3.3 together.
 
-4. **Re-verify the inbound message type set**
+5. **Re-verify the inbound message type set**
 
    Run a real session with DEBUG_SDK=1 and wireLogCapacity=5000:
 
@@ -60,44 +58,45 @@ Trigger: `package.json#claudeCliVersion` changes. This invalidates our assumptio
    # exercise a complex turn
    ```
 
-   Dump `queryHandle.wireLog()` after the turn. Grep for `type` values that aren't in `docs/protocol-cc/03-inbound-messages.md`. Any new type → document it.
+   Dump `queryHandle.wireLog()` after the turn. Grep for `type` values that aren't in `docs/protocol-cc/03-inbound-messages.md`. Any new type → document it. With no source to diff, the wire log and the changelog are the main sources: a schema that exists but never fires in your session stays unseen.
 
-5. **Re-verify the inbound control_request subtype set**
+6. **Re-verify the inbound control_request subtype set**
 
    Same wire log dump. Filter for `type === 'control_request'` (inbound). Grep for subtypes. Any new subtype → document in `docs/protocol-cc/08-control-inbound.md`. Also add a handler in `src/core/sdk/query.ts::handleControlRequest()` if it needs a real response (don't leave it on the unknown-subtype fallback).
 
-6. **Re-verify CLI flags**
+7. **Re-verify CLI flags**
 
-   Spawn cli.js with `--help` to dump the flag catalog:
+   Run the installed binary with `--help` to dump the flag catalog:
 
    ```bash
-   node vendor/claude-cli/cli.js --help
+   ~/.claude/ui/harnesses/claude/<version>/bun-claude --help
    ```
 
-   Diff against `docs/protocol-cc/02-cli-flags.md`. New flags → document.
+   Diff against `docs/protocol-cc/02-cli-flags.md`. New flags → document. Hidden options cannot be read from source any more; search the binary's strings for a suspected name.
 
-7. **Re-run the protocol test harnesses**
+8. **Re-run the test suites**
 
    ```bash
    bun run test:unit
    bun run test:component
    bun run test:e2e
    bun run test:integration    # exercises real cli.js contracts
-   bun run test:patch          # the patches' own suites, against the rebuilt bun-claude
    ```
+
+   `src/main/__tests__/cli-permission-tells.test.ts` (unit) searches the managed Tested binary's bytes for the auto-mode wording ClaudeUI matches, so a reworded string fails there; it skips, saying so, when the Tested version is not installed.
 
    The live suites authenticate as whatever login the spawned binary finds. On a
    machine where ClaudeUI manages the accounts, the default `~/.claude` login can be
    long expired: every session then answers `authentication_failed` as plain
    assistant text, and the suites fail at their first "used the tool" check,
-   which looks like a patch break. Hand the harness the active ClaudeUI account's
+   which looks like a wire break. Hand the harness the active ClaudeUI account's
    **access** token in `CLAUDE_CODE_OAUTH_TOKEN`, read by a script and never echoed.
    cli.js takes that credential with `refreshToken:null`, so it cannot rotate the
    refresh token the app's vault holds.
 
-   The integration project is the one that catches real-world wire drift. `test:patch` runs two live suites (`subagent-streaming`, `bash-output-streaming`) plus the local `voice-server-anchors` locator regression suite. Voice transcription itself still has no behavioral suite, so its control/TCP probe and the apply script's checks guard that path. `CLAUDEUI_TEST_MODEL` picks a cheaper model for the live ones.
+   The integration project is the one that catches real-world wire drift. `CLAUDEUI_TEST_MODEL` picks a cheaper model for the live suites.
 
-8. **Re-verify the context-window mirror**
+9. **Re-verify the context-window mirror**
 
    New model generations and alias remaps land in cli.js's context-window
    resolver before anywhere else. Follow the drift check in
@@ -105,29 +104,32 @@ Trigger: `package.json#claudeCliVersion` changes. This invalidates our assumptio
    `src/core/services/context-window.ts` if the implicit-1M model list or
    the `fable`/`opus` alias targets changed.
 
-9. **Re-issue the session on the master protocol document**
+10. **Re-issue the session on the master protocol document**
 
-   Update `docs/protocol-cc/README.md`'s version banner to the new cli.js version. Update any "verified against cli.js X.Y.Z" annotations in sub-docs.
+    Update `docs/protocol-cc/README.md`'s version banner to the new cli.js version. Update any "verified against cli.js X.Y.Z" annotations in sub-docs.
 
-10. **Re-verify the OAuth token endpoint, client id and refresh body**
+11. **Re-verify the OAuth token endpoint, client id and refresh body**
 
     `src/core/services/claude-usage-api.ts`'s `CLI_OAUTH` block mirrors cli.js's
     own refresh exchange, and a wrong value there is silent: the refresh just
     returns 400 and the account reads as needing sign-in.
 
     ```bash
-    grep -a -o 'TOKEN_URL:"[^"]*"' .cache/claude-cli/claude-<version>-win32-x64.exe
-    grep -a -o 'CLIENT_ID:"[^"]*"' .cache/claude-cli/claude-<version>-win32-x64.exe
-    grep -a -b -o 'grant_type:"refresh_token"' .cache/claude-cli/claude-<version>-win32-x64.exe
+    BIN=~/.claude/ui/harnesses/claude/<version>/bun-claude
+    # Each value CLI_OAUTH mirrors must still be in the binary; no output means gone or changed.
+    grep -a -o -F "<CLI_OAUTH.tokenUrl>" "$BIN" | head -1
+    grep -a -o -F "<CLI_OAUTH.clientId>" "$BIN" | head -1
     ```
 
-    Several client ids appear. Read the bytes around each hit (`dd bs=1 skip=…`)
-    and take the one in the PRODUCTION config object — the object whose
-    `BASE_API_URL` is `https://api.anthropic.com`; the others belong to a
-    localhost object and to a second scope family (`DESIGN_CLIENT_ID`). Read
-    around the `grant_type` hit too: the body's fields, its `Content-Type` and
-    the default scope list are all part of the request, and cli.js's own refresh
-    posts JSON (the form-encoded one nearby is the unrelated gateway refresh).
+    Through 2.1.334 the reads below were done in the JS (`TOKEN_URL:"…"`, `CLIENT_ID:"…"`, the
+    `grant_type:"refresh_token"` body and the functions named here). An AOT build keeps the string
+    constants, in the image's pool (Latin-1, or UTF-16LE for a string with a character above U+00FF), but
+    not the object literals or function bodies around them: confirm each value is still present by string
+    search, and confirm the shapes with a live sign-in and refresh (`src/core/auth/__tests__/claude-oauth.test.ts`
+    pins what ClaudeUI sends). Several client ids appear; the one ClaudeUI needs is the production config
+    object's, whose `BASE_API_URL` is `https://api.anthropic.com` (the others belonged to a localhost object
+    and to a second scope family, `DESIGN_CLIENT_ID`). The refresh posts JSON (a form-encoded body nearby was
+    the unrelated gateway refresh).
 
     The same `CLI_OAUTH` block also carries the **login** the in-app multi-account
     sign-in performs (`src/core/auth/claude-oauth.ts`). Re-check, in the same
@@ -141,13 +143,13 @@ Trigger: `package.json#claudeCliVersion` changes. This invalidates our assumptio
     the class with `startOAuthFlow(` (verifier + state = base64url of 32 random
     bytes, loopback `/callback` on `127.0.0.1`); and what `ILn`/`ab` store under
     `claudeAiOauth` plus `bLn`'s `organization_type` → `subscriptionType` map.
-    `src/core/auth/__tests__/claude-oauth.test.ts` pins every one of these.
+    `src/core/auth/__tests__/claude-oauth.test.ts` pins every one of these. (Names and finds as of 2.1.334.)
 
-11. **Re-verify the host-token contract (multi-account)**
+12. **Re-verify the host-token contract (multi-account)**
 
     Multi-account spawns run on a token the app hands cli.js (02 §2.14, "Host-owned
     OAuth token"), and nothing on the stream fails loudly if cli.js changes how it
-    reads one. Re-check in the new `cli.js`: the `oauth_token_refresh` gate (find
+    reads one. Re-check, by string search in the new binary and then live: the `oauth_token_refresh` gate (through 2.1.334, find
     `CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH)&&` — the entrypoint set beside it must
     still hold `claude-desktop`); the response schema (`reason:` next to
     `accessToken:o().nullable()`) and its reason enum (`["signed_out",`); the 401
@@ -161,7 +163,10 @@ callback returned the same expired token`); the env-token credential — search
     allowlist (`new Set(["CLAUDE_CODE_SESSION_ACCESS_TOKEN"`) and its
     `control_response` on a `request_id`; and the child-env scrub that keeps the
     token out of Bash and MCP children. 08 §8.7 and 06 §6.7 carry the 2.1.280
-    offsets.
+    offsets. In an AOT build the code shapes quoted here are gone; the message strings
+    (`SDK getOAuthToken callback returned the same expired token`, the variable names)
+    remain, and the multi-account live drive (a resumed session across accounts, a refresh
+    on 401) is the proof.
 
 ---
 
@@ -179,7 +184,7 @@ Triggers: new `QueryHandle` method, new `QueryOptions` field, new inbound subtyp
 
 ## 12.3 Research workflow (for agents or humans)
 
-The docs in this directory were built by running focused bundle-analyzer passes. When re-validating or extending:
+The docs in this directory were built by running focused bundle-analyzer passes over the extracted `vendor/claude-cli/cli.js`. These commands need a JS build (2.1.334 or older); an AOT build (2.1.339+) has no JS to analyze, so use string search on the binary, the wire log and live probes instead. When re-validating or extending:
 
 ### Finding a message emitter
 

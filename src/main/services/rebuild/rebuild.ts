@@ -7,23 +7,20 @@
  *   1. refuse: a rebuild already running (single-flight); a relaunch in flight;
  *      the id not in a fresh listing of the host's own trees (`trees.ts`); a
  *      pre-check (`precheckTree`): the tree's build scripts have `build:stage`,
- *      its `claudeCliVersion` equals `vendor/claude-cli/version.json` as resolved
- *      inside the tree, and when its `node_modules` resolves outside the tree
- *      (a worktree linked to the main checkout's) its `bun.lock` equals the one
- *      next to that `node_modules`; `bun` found; the install eligible. The
- *      main checkout's tree (whose build-targets.mjs exports
- *      `BUILD_STAGE_INSTALL`) skips the three refusals `bun install` fixes
- *      (vendor/claude-cli missing or not the pin, node_modules missing): it
- *      installs first (ADR-121);
+ *      and when its `node_modules` resolves outside the tree (a worktree linked
+ *      to the main checkout's) its `bun.lock` equals the one next to that
+ *      `node_modules`; `bun` found; the install eligible. The main checkout's
+ *      tree (whose build-targets.mjs exports `BUILD_STAGE_INSTALL`) skips the
+ *      refusals `bun install` fixes (node_modules missing): it installs first
+ *      (ADR-121). The app carries no Claude Code (ADR-127), so no pin is
+ *      checked;
  *   2. spawn `bun scripts/build.mjs build:stage [--install] -v` in the tree with
  *      `CLAUDEUI_BUILD_OUT=<downloadsDir>/rebuild-<t8>` (POSIX: its own process
  *      group), output to `<downloadsDir>/rebuild-<t8>.log` and parsed for the
  *      stages and the last line (`progress.ts`). `--install` makes the first
- *      stage `bun install --frozen-lockfile` (its postinstall also runs
- *      ensure-cli, which rewrites the shared vendor/claude-cli).
- *   3. exit 0: the PACKAGED Claude Code (`claude-cli/version.json` inside the
- *      built app) must equal the pin read at the start, for every tree; then
- *      the built app (`mac-arm64/ClaudeUI.app` / `win-unpacked`) must
+ *      stage `bun install --frozen-lockfile` (its postinstall also ensures the
+ *      managed harnesses in the user's store).
+ *   3. exit 0: the built app (`mac-arm64/ClaudeUI.app` / `win-unpacked`) must
  *      carry a desktop install marker with a version; it is copied to the
  *      staging name beside the install (macOS `ditto`, Windows a recursive
  *      copy), the copy checked again, and the output folder removed through
@@ -81,7 +78,7 @@ export const CANCEL_GRACE_MS = 5_000
 const BUILD_STAGE_INSTALL = '--install'
 const INSTALL_STAGE = expectedStageLabels('darwin', { install: true })[0]
 const INSTALL_CANCELLED =
-  "the main checkout's dependencies and the shared vendor/claude-cli may be incomplete; rebuild the main checkout next to repair them"
+  "the main checkout's dependencies may be incomplete; rebuild the main checkout next to repair them"
 const INSTALL_FAILED =
   ': see the rebuild log (a lockfile out of step with package.json, the network, or files held by a dev app or a worktree session)'
 
@@ -149,22 +146,11 @@ export function treeSupportsInstall(treePath: string): boolean {
   }
 }
 
-/** The tree's `claudeCliVersion` pin, or null. */
-function readPin(treePath: string): string | null {
-  try {
-    const pin = (readJson(path.join(treePath, 'package.json')) as { claudeCliVersion?: unknown })
-      .claudeCliVersion
-    return typeof pin === 'string' && pin !== '' ? pin : null
-  } catch {
-    return null
-  }
-}
-
 /**
  * Why `treePath` cannot be rebuilt as it stands, or null. Reasons name no local
- * path. With `install` (the build starts with `bun install`) the three refusals
- * the install fixes are skipped: vendor/claude-cli missing or not the pin, and
- * node_modules missing (with it the lockfile comparison).
+ * path. With `install` (the build starts with `bun install`) the refusal the
+ * install fixes is skipped: node_modules missing (with it the lockfile
+ * comparison).
  */
 export function precheckTree(treePath: string, opts: { install?: boolean } = {}): string | null {
   const install = opts.install === true
@@ -176,30 +162,6 @@ export function precheckTree(treePath: string, opts: { install?: boolean } = {})
   }
   if (!targets.includes("'build:stage'"))
     return "This tree's build scripts predate rebuilds (no build:stage target): update it first"
-
-  let pinned: unknown
-  try {
-    pinned = (readJson(path.join(treePath, 'package.json')) as { claudeCliVersion?: unknown })
-      .claudeCliVersion
-  } catch {
-    return "This tree's package.json could not be read"
-  }
-  if (typeof pinned !== 'string' || pinned === '')
-    return "This tree's package.json does not pin a Claude Code version"
-  let vendored: unknown
-  if (!install) {
-    try {
-      vendored = (
-        readJson(path.join(treePath, 'vendor', 'claude-cli', 'version.json')) as {
-          version?: unknown
-        }
-      ).version
-    } catch {
-      return 'vendor/claude-cli is missing in this tree: run bun install first'
-    }
-    if (vendored !== pinned)
-      return `This tree pins Claude Code ${pinned}, but vendor/claude-cli holds ${String(vendored)}: run bun run ensure-cli first`
-  }
 
   let realTree: string
   let modules: string
@@ -471,8 +433,7 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
   async function stageOutput(
     tree: SourceTree,
     outDir: string,
-    run: Running,
-    pin: string
+    run: Running
   ): Promise<BuiltRebuild> {
     const app =
       platform === 'darwin'
@@ -483,7 +444,6 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
       throw new Error(
         `The build did not produce a ClaudeUI this host can stage (${out.ok ? 'no version' : out.reason})`
       )
-    checkPackagedCli(app, pin)
     const version = out.marker.version
     const inst = deps.install()
     if (!inst.ok) throw new Error(inst.reason)
@@ -518,42 +478,6 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
     }
   }
 
-  /**
-   * The Claude Code inside the built app must be the pin, with its binary (a stale, ignored or half-written
-   * ensure-cli must never be staged: extract-cli writes version.json before the rebundle writes bun-claude).
-   */
-  function checkPackagedCli(app: string, pin: string): void {
-    const dir =
-      platform === 'darwin'
-        ? path.join(app, 'Contents', 'Resources', 'claude-cli')
-        : path.join(app, 'resources', 'claude-cli')
-    let packaged: unknown
-    try {
-      packaged = (readJson(path.join(dir, 'version.json')) as { version?: unknown }).version
-    } catch {
-      throw new Error(
-        `The build's Claude Code does not match the pin (${pin}): the built app carries none`
-      )
-    }
-    if (packaged !== pin)
-      throw new Error(
-        `The build's Claude Code does not match the pin (${pin}): the built app holds ${String(packaged)}`
-      )
-    let size = 0
-    try {
-      const st = fs.lstatSync(
-        path.join(dir, platform === 'win32' ? 'bun-claude.exe' : 'bun-claude')
-      )
-      size = st.isFile() ? st.size : 0
-    } catch {
-      /* reported below */
-    }
-    if (size === 0)
-      throw new Error(
-        `The build's Claude Code is incomplete (${pin}): the built app carries no bun-claude binary`
-      )
-  }
-
   async function start(
     treeId: string,
     onProgress: (p: AppUpdateRebuildProgress) => void
@@ -582,8 +506,6 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
     const installs = tree.main && supportsInstall(tree.path)
     const refused = precheck(tree.path, { install: installs })
     if (refused) throw new Error(refused)
-    const pin = readPin(tree.path)
-    if (pin === null) throw new Error("This tree's package.json does not pin a Claude Code version")
     const bun = (deps.findBun ?? (() => findBun(process.env, platform)))()
     if (!bun) throw new Error('bun was not found: install it, or put it on your PATH')
     const inst = deps.install()
@@ -666,7 +588,7 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
         }
         progress.finish()
         report()
-        const result = await stageOutput(tree, outDir, run, pin)
+        const result = await stageOutput(tree, outDir, run)
         removeOutput(outDir)
         built = result
         log(`rebuilt ${result.version} from ${tree.name}`)

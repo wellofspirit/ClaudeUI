@@ -371,6 +371,31 @@ Where a Claude account's OAuth credential lives, and which processes can see it.
 - **Logs.** The harness wire log records the token-carrying frames masked, and the push's failure log names keys only. The keeper logs refresh outcomes as statuses, never a body.
 - **MCP OAuth tokens** (for remote MCP servers) live in cli.js's own default store, shared by every account: cli.js is no longer pointed at a per-account store (the `skip-securestorage` patch that did so is retired). Accepted by owner ruling, 2026-09-27.
 
+## Harness binaries (ADR-082 §4, ADR-127)
+
+Every engine ClaudeUI runs from its own store is downloaded and verified by one installer
+(`src/core/harness/install/`); a System install is the user's and is never modified. Installing is `admin`
+(`harness:install`, pinned) because it puts executable code on the host.
+
+- **Claude Code's trust chain.** The release manifest (`downloads.claude.ai`, HTTPS, no redirect) must name the
+  requested version and list the host's key; for the Tested version its checksum and size must equal the reviewed
+  pin in `src/shared/harness-manifests/claude.json`, before anything downloads. The download is bounded by that size
+  (1 GiB at most) and must match it and the SHA-256 exactly. On macOS the binary must carry Anthropic's signature
+  (Team ID `Q6L2SF6YDW`) before it ever runs, for every version. `install.json#verified` (`reviewed` or
+  `publisher`) describes these official bytes. The manifest's OpenPGP signature and Windows Authenticode are not
+  checked (backlog).
+- **The patch's scope.** After that chain, ClaudeUI changes one instruction: the call that opens the gate in front
+  of cli.js's own `dictate` control request becomes a branch past it (4 bytes on arm64, 5 on x64). The matcher must
+  find exactly one gate of the expected shape or nothing is patched; the write lands on a fresh clone, after the
+  original bytes are checked; a differential test against the official binary must pass on the clone, or the
+  official binary is restored. `version.json` records the offset, the original and the replacement, and CI
+  re-checks them against the matcher on every runner. Nothing else in Anthropic's binary is touched.
+- **Signatures after the patch.** macOS gets an ad-hoc re-sign (`codesign --force --sign -`), which drops
+  Anthropic's hardened runtime and entitlements; the binary runs as the rebundled build did before ADR-127. Windows
+  loses Authenticode, as before. A skipped patch leaves Anthropic's signature intact.
+- **The managed copy's updater is off** (`DISABLE_AUTOUPDATER=1` on a managed launch), so cli.js never replaces the
+  verified copy itself.
+
 ## Audit
 
 Append-only SQLite (typed repo enforces append-only):
@@ -382,7 +407,11 @@ Append-only SQLite (typed repo enforces append-only):
 - **`detail` (migration v12):** a nullable TEXT column carrying explicit INTENT on auth rows — "passkey login accepted; conferred admin+enroll", "shell grant armed via step-up", "effective policy password→passkey-always via first enrollment", "break-glass password rotated via `authcfg:set-password`", "session expired (strong tier max-age 4h)". Command rows leave it NULL. It exists so a reader does not have to know the `capability` convention above to understand what happened. ADR-054 adds three channels alongside the ADR-052 three: `auth:settings-change` (a routine settings write that is NOT an admission-rule change, so it triggers no 4009 — retention and password rotation), `auth:session-expired` (the strong-tier cut), and `auth:settings-session` (an editor OPENED — detail naming the factor — or explicitly ENDED). A TTL expiry writes no row: nothing happened.
 - **Terminal sessions:** spawn/attach/detach/exit with identity, cwd, duration — **never PTY content or keystrokes** (they capture secrets).
 - **Voice captures (phase 5 S3):** `voice:start` / `voice:stop` (and the desktop's `voice:start-recording` / `voice:stop-recording`, `host`/`command`) are ordinary dispatch rows, so who opened a microphone on which session, and when, is in the trail — **never the audio, and never the transcript**. Audio is keystrokes by the same reasoning PTY content is: it rides the `voice-audio` lane frame (client→server; the desktop window's `voice:audio` IPC message) and targeted `stream-ev` frames (server→client), none of which is ringed or logged. The frames themselves are unaudited for the same reason `term-input` is — a row per 150 ms batch would bury every command that matters.
-- **On-device voice (ADR-101):** opencode and pi sessions transcribe in a voice worker the host spawns (Electron run as Node, or `claudeui-server voice-worker`). It listens on `127.0.0.1` only and requires a per-spawn 32-byte token on `voice_start`, passed through the child's ENVIRONMENT (`CLAUDEUI_VOICE_TOKEN`), never argv (argv is readable by every local user); a connection must authenticate within 5 s and 64 KiB or is dropped, and only authenticated connections hold off its idle exit. Neither the worker nor its host ever logs audio, transcripts or the token. Installing the speech pack (`voice:pack-install`, `-install-cancel`, `-remove`) is `admin`, pinned like `harness:install`: it puts ~700 MB and a native addon on the host. Every byte is verified against pins in `src/shared/voice-pack.ts` (npm sha512 integrity before extraction, model sha256 + size while streaming) from host-allowlisted URLs; `voice:pack-status` is `chat`, and no status, event or result carries a filesystem path.
+- **Claude cloud dictation (ADR-127):** a Claude session on a patched binary sends its audio to cli.js as `dictate`
+  control requests, and cli.js transcribes it under the session's own Claude login, as its own voice mode does. The
+  harness wire log keeps no audio request or answer (one count line per capture) and masks the transcript in the
+  others; `DEBUG_SDK` prints mask both.
+- **On-device voice (ADR-101):** opencode, pi and Antigravity sessions, and Claude sessions that cannot dictate, transcribe in a voice worker the host spawns (Electron run as Node, or `claudeui-server voice-worker`). It listens on `127.0.0.1` only and requires a per-spawn 32-byte token on `voice_start`, passed through the child's ENVIRONMENT (`CLAUDEUI_VOICE_TOKEN`), never argv (argv is readable by every local user); a connection must authenticate within 5 s and 64 KiB or is dropped, and only authenticated connections hold off its idle exit. Neither the worker nor its host ever logs audio, transcripts or the token. Installing the speech pack (`voice:pack-install`, `-install-cancel`, `-remove`) is `admin`, pinned like `harness:install`: it puts ~700 MB and a native addon on the host. Every byte is verified against pins in `src/shared/voice-pack.ts` (npm sha512 integrity before extraction, model sha256 + size while streaming) from host-allowlisted URLs; `voice:pack-status` is `chat`, and no status, event or result carries a filesystem path.
 - **Retention: a uniform moving purge** (ADR-054 decision 5), `auditRetentionDays` — default **365**, floor **30**, clamped on both read and write so no call path can purge below it. It runs on DB open and then on a timer (`unref`'d, best-effort — a desktop app can stay open for weeks, and a window that only advances on restart is not a window), following the usage-prune pattern. _Uniform_ means auth rows purge on the same window as command rows: the owner considered an auth-rows-forever exception and declined it. The floor is what stops a session under investigation from erasing the trail of its own investigation in one call.
 
 ## Terminal posture

@@ -121,7 +121,7 @@ describe('computeUpdates', () => {
     ).toEqual([])
   })
 
-  it('Claude Code never counts: its bundled copy moves with ClaudeUI releases', () => {
+  it('Claude Code follows Tested and Latest like the others (ADR-127)', () => {
     expect(
       computeUpdates(
         inputs({
@@ -130,7 +130,16 @@ describe('computeUpdates', () => {
           latest: { claude: '2.1.290' }
         })
       )
-    ).toEqual([])
+    ).toEqual([{ id: 'claude', from: '2.1.270', to: '2.1.280', choice: 'tested' }])
+    expect(
+      computeUpdates(
+        inputs({
+          selections: { claude: managed('latest') },
+          installed: { claude: ['2.1.280'] },
+          latest: { claude: '2.1.290' }
+        })
+      )
+    ).toEqual([{ id: 'claude', from: '2.1.280', to: '2.1.290', choice: 'latest' }])
   })
 
   it('nothing installed is not an update: a first install is not', () => {
@@ -452,7 +461,7 @@ describe('Automatically', () => {
     await updater.idle()
     expect(install).toHaveBeenCalledWith('pi', '0.87.4')
     // Every updatable harness is nudged for the mode itself.
-    expect(changes[0]).toEqual(['opencode', 'pi', 'antigravity'])
+    expect(changes[0]).toEqual(['claude', 'opencode', 'pi', 'antigravity'])
   })
 })
 

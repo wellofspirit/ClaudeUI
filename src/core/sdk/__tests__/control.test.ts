@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { PassThrough } from 'node:stream'
-import { ControlChannel } from '../control'
+import { ControlChannel, ControlRequestError } from '../control'
 import { NdjsonWriter, type JsonLine } from '../protocol'
 
 /**
@@ -28,7 +28,7 @@ describe('ControlChannel.request', () => {
     const { writer, written } = makeSink()
     const c = new ControlChannel(writer)
 
-    const p = c.request<{ port: number }>({ subtype: 'voice_server_start' })
+    const p = c.request<{ port: number }>({ subtype: 'mcp_status' })
     await vi.waitFor(() => expect(written).toHaveLength(1))
     const request_id = written[0].request_id as string
 
@@ -56,6 +56,73 @@ describe('ControlChannel.request', () => {
       response: { subtype: 'error', request_id, error: 'nope' }
     })
     await expect(p).rejects.toThrow('nope')
+  })
+
+  it("keeps cli.js's error_code on the rejection (ADR-127: an unpatched `dictate`)", async () => {
+    const { writer, written } = makeSink()
+    const c = new ControlChannel(writer)
+    const coded = c.request({ subtype: 'dictate', op: 'start' })
+    const plain = c.request({ subtype: 'other' })
+    await vi.waitFor(() => expect(written).toHaveLength(2))
+    c.handleResponse({
+      type: 'control_response',
+      response: {
+        subtype: 'error',
+        request_id: written[0].request_id,
+        error: 'Unsupported control request subtype: dictate',
+        error_code: 'unsupported_request'
+      }
+    })
+    c.handleResponse({
+      type: 'control_response',
+      response: {
+        subtype: 'error',
+        request_id: written[1].request_id,
+        error: 'nope',
+        error_code: 7
+      }
+    })
+    const err = await coded.catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ControlRequestError)
+    expect(err).toMatchObject({
+      code: 'unsupported_request',
+      message: 'Unsupported control request subtype: dictate'
+    })
+    expect(await plain.catch((e: ControlRequestError) => e.code)).toBeUndefined()
+  })
+
+  it('never prints dictate audio or transcripts under DEBUG_SDK', async () => {
+    const prints: string[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((line: string) => {
+      prints.push(line)
+    })
+    vi.stubEnv('DEBUG_SDK', '1')
+    try {
+      const { writer, written } = makeSink()
+      const c = new ControlChannel(writer)
+      const secretPcm = Buffer.alloc(30, 0x5a).toString('base64')
+      const p = c.request({ subtype: 'dictate', op: 'audio', pcm: secretPcm })
+      await vi.waitFor(() => expect(written).toHaveLength(1))
+      // The frame itself carries the audio: only the print is masked.
+      expect((written[0].request as { pcm: string }).pcm).toBe(secretPcm)
+      c.handleResponse({
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: written[0].request_id,
+          response: { status: 'ok', text: 'my secret words', interim: 'more secret' }
+        }
+      })
+      await expect(p).resolves.toMatchObject({ text: 'my secret words' })
+      const all = prints.join('\n')
+      expect(all).not.toContain(secretPcm)
+      expect(all).not.toContain('secret words')
+      expect(all).not.toContain('more secret')
+      expect(all).toContain('[40 b64 chars]')
+    } finally {
+      vi.unstubAllEnvs()
+      spy.mockRestore()
+    }
   })
 
   it('times out when no response arrives within timeoutMs', async () => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * The body of `bun run ensure-{opencode,pi,antigravity}` and `update-*` (ADR-082 §8):
+ * The body of `bun run ensure-{claude,opencode,pi,antigravity}` and `update-*`
+ * (ADR-082 §8; Claude Code since ADR-127):
  * install the release manifest's tested version of a harness into ClaudeUI's
  * managed store (`~/.claude/ui/harnesses/<id>/<version>/`, or
  * `CLAUDEUI_HARNESS_STORE`) through the app's own installer
@@ -36,7 +37,10 @@
  * `bun run generate-opencode-protocol` once the new version is installed: it
  * generates from the spec that installed binary serves; pi: each asset's SHA-256 from the release's
  * `SHA256SUMS`; Antigravity: each asset's `digest` from the GitHub release API
- * record, `api.github.com/repos/google-antigravity/antigravity-cli/releases/tags/<version>`),
+ * record, `api.github.com/repos/google-antigravity/antigravity-cli/releases/tags/<version>`;
+ * Claude Code: each platform's `checksum` and `size` from
+ * `downloads.claude.ai/claude-code-releases/<version>/manifest.json` as
+ * `binarySha256` and `size`, ADR-127),
  * and run `bun run ensure-<id>`.
  */
 import * as fs from 'node:fs'
@@ -47,7 +51,12 @@ import { installHarness, onInstallProgress } from '../src/core/harness/install/i
 import { isValidInstall, moveToTrash } from '../src/core/harness/install/store-writer.ts'
 import { logger } from '../src/core/services/logger.ts'
 
-const LABELS = { opencode: 'opencode', pi: 'pi', antigravity: 'Antigravity' }
+const LABELS = {
+  claude: 'Claude Code',
+  opencode: 'opencode',
+  pi: 'pi',
+  antigravity: 'Antigravity'
+}
 
 /** `--force` and `--quiet`, nothing else. Throws on anything else. */
 export function parseEnsureArgs(argv) {
@@ -134,6 +143,8 @@ export async function ensureHarness(id, argv, overrides = {}) {
       deps.out(
         `${tag} ${label} ${version} installed and verified (${result.verified}) in ${deps.dir(id, version)}`
       )
+      // Claude Code: its voice patch was skipped (ADR-127). The install still stands.
+      if (result.notice) deps.out(`${tag} ${result.notice}`)
       return 0
     }
     deps.err(`${tag} ${result.reason}`)

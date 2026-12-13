@@ -216,9 +216,15 @@ export const API_INVOKES = {
   },
   installHarness: {
     channel: 'harness:install',
-    arity: 2,
+    arity: 3,
     mode: 'invoke',
-    wire: (a) => [{ id: a[0], version: a[1] }]
+    wire: (a) => [
+      {
+        id: a[0],
+        version: a[1],
+        ...((a[2] as { reinstall?: boolean } | undefined)?.reinstall ? { reinstall: true } : {})
+      }
+    ]
   },
   cancelHarnessInstall: {
     channel: 'harness:install-cancel',

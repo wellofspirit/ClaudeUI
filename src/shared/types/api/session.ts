@@ -390,8 +390,16 @@ export interface SessionAPI {
   harnessVersions(id: HarnessId): Promise<HarnessVersionsResult>
   /** Save a harness's source; running sessions keep their binary. Throws on an invalid choice. */
   setHarnessSelection(id: HarnessId, selection: HarnessSelection): Promise<HarnessStateEntry>
-  /** Install into ClaudeUI's store; resolves when the install finishes. */
-  installHarness(id: HarnessId, version: string): Promise<HarnessInstallResult>
+  /**
+   * Install into ClaudeUI's store; resolves when the install finishes.
+   * `reinstall`: install again over a valid copy (Claude Code: retry a skipped
+   * voice patch, ADR-127).
+   */
+  installHarness(
+    id: HarnessId,
+    version: string,
+    opts?: { reinstall?: boolean }
+  ): Promise<HarnessInstallResult>
   /** Abort an in-flight `installHarness` for this harness and version. */
   cancelHarnessInstall(id: HarnessId, version: string): Promise<HarnessInstallCancelResult>
   /** Re-detect System installs (all harnesses when omitted); resolves with the new state. */

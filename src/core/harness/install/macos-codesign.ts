@@ -206,3 +206,24 @@ export async function verifyCodeSignature(
   }
   return { status: 'ok', teamId }
 }
+
+export type AdHocSignResult =
+  { status: 'ok' } | { status: 'skipped' } | { status: 'failed'; reason: string }
+
+/**
+ * Give `file` an ad hoc signature (`codesign --force --sign -`), replacing the
+ * one a byte patch invalidated (ADR-127: the patched Claude Code copy). Never
+ * throws; on anything but macOS answers `skipped` without running anything.
+ */
+export async function signAdHoc(
+  file: string,
+  opts: Omit<CodesignOptions, 'teamId'>
+): Promise<AdHocSignResult> {
+  if (opts.platform !== 'darwin') return { status: 'skipped' }
+  const execFile = opts.execFile ?? (nodeExecFile as unknown as ExecFileFn)
+  const timeoutMs = opts.timeoutMs ?? CODESIGN_TIMEOUT_MS
+  const run = await runCodesign(execFile, ['--force', '--sign', '-', file], timeoutMs, opts.signal)
+  if (run.failure) return { status: 'failed', reason: run.failure }
+  if (run.code !== 0) return { status: 'failed', reason: codesignSays(run.stderr, file) }
+  return { status: 'ok' }
+}

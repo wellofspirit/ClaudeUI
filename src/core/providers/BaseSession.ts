@@ -14,7 +14,7 @@ import type {
   SessionConfig
 } from '../../shared/types'
 import type { ResolvedCapabilities } from '../../shared/model-capabilities'
-import type { ISession, NonUserItem } from './ISession'
+import type { ISession, NonUserItem, VoiceEndpoint } from './ISession'
 import { SessionQueue } from './session-queue'
 import { TurnOriginLedger } from './turn-origin-ledger'
 import { clientPromptReached } from './client-prompt-observer'
@@ -215,14 +215,15 @@ export abstract class BaseSession implements ISession {
 
   /**
    * Voice input for every engine without a transcription server of its own: the
-   * host's on-device worker (ADR-101). Claude overrides this — its server is the
-   * one inside cli.js. Gated by `capabilities.voice`, which is true for these
+   * host's on-device worker (ADR-101). Claude overrides this: on a patched binary
+   * its cloud dictation (ADR-127), and this otherwise. Gated by
+   * `capabilities.voice`, which is true for these
    * engines only on a host the speech pack supports; the pack itself may still be
    * missing, which `localVoiceServer.acquire()` reports as `VoicePackMissingError`
    * for the relay to turn into the download offer.
    */
-  async voiceStartServer(): Promise<{ port: number; startFields?: Record<string, unknown> }> {
-    return localVoiceServer.acquire()
+  async voiceStartServer(): Promise<VoiceEndpoint> {
+    return { kind: 'socket', ...(await localVoiceServer.acquire()) }
   }
 
   /**

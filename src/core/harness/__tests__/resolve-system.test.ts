@@ -263,9 +263,8 @@ describe('a usable System install', () => {
   })
 })
 
-// Only Claude Code falls back (to its bundled copy); opencode and pi are
-// not bundled (ADR-082 §8), so an unusable System choice resolves to nothing,
-// even with ClaudeUI's own copy installed.
+// No harness is bundled (ADR-082 §8, ADR-127), so an unusable System choice
+// resolves to nothing, even with ClaudeUI's own copy installed.
 describe('an unusable System install', () => {
   function managedOpencode(): void {
     fakeHarnessInstall(path.join(tmp, 'store'), 'opencode', harnessManifest('opencode').tested)
@@ -389,8 +388,9 @@ describe('an unusable System install', () => {
     ])
     writeSelections({ claude: { source: 'system' } })
     expect(resolveHarness('claude')).toMatchObject({
-      source: 'bundled',
-      // The fallback names why, in this build's terms (the cached reason was the old label's).
+      path: null,
+      source: 'system',
+      // The reason is in this build's terms (the cached reason was the old label's).
       reason: expect.stringMatching(
         new RegExp(
           `^No usable System Claude Code found: Claude Code 2\\.1\\.270 is older than ${harnessManifest('claude').floor.replaceAll('.', '\\.')}, the oldest ClaudeUI supports`
@@ -477,8 +477,7 @@ describe('a System Claude Code', () => {
 
     expect(locateBunClaude()).toBe(install.realPath)
     expect(getCliVersion()).toBe(CLAUDE_TESTED)
-    expect(harnessHasPatch('voice-server')).toBe(false)
-    expect(harnessHasPatch('subagent-streaming')).toBe(false)
+    expect(harnessHasPatch('dictate')).toBe(false)
   })
 })
 

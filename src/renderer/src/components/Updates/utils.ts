@@ -417,7 +417,11 @@ export interface HarnessUpdateRow {
   /** `failed`: why. */
   reason?: string
   /** `failed`: an update run's result (dismissed by key), or this panel's own install. */
-  dismiss?: { kind: 'result'; key: string } | { kind: 'install' }
+  /**
+   * `install`: the installer's failure, with the update run's failed result
+   * for the same version underneath it (`resultKey`), put away together.
+   */
+  dismiss?: { kind: 'result'; key: string } | { kind: 'install'; resultKey?: string }
 }
 
 export interface HarnessRowsInput {
@@ -467,11 +471,14 @@ export function harnessUpdateRows(input: HarnessRowsInput): HarnessUpdateRow[] {
     }
     const failed = input.installs.find((p) => same(p) && p.phase === 'failed')
     if (failed) {
+      const result = rows.get(a.id)
+      const resultKey =
+        result?.to === a.to && result.dismiss?.kind === 'result' ? result.dismiss.key : undefined
       rows.set(a.id, {
         ...base,
         state: 'failed',
         reason: failed.reason ?? 'unknown error',
-        dismiss: { kind: 'install' }
+        dismiss: { kind: 'install', ...(resultKey ? { resultKey } : {}) }
       })
       continue
     }

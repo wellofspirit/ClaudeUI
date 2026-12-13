@@ -3,13 +3,13 @@
  *
  * Run: node scripts/probe-agent-resume.mjs
  *
- * Needs the vendored binary (`vendor/claude-cli/`, gitignored) — in a fresh worktree run
- * `bun run ensure-cli` first, or run the probe from a checkout that already has it.
+ * Needs ClaudeUI's managed Claude Code (`bun run ensure-claude`; CLAUDEUI_CLAUDE_CLI
+ * overrides it).
  * It spends real tokens: two short turns plus a two-run agent.
  *
  * The finding this produced is documented in docs/protocol-cc/04-system-subtypes.md §4.5
  * ("A RESUMED agent emits a second task_started") and is the evidence behind ADR-073.
- * Re-run it after a `claudeCliVersion` bump: if a resume stops re-emitting `task_started`,
+ * Re-run it after a Claude Code bump (`claude.json#tested`): if a resume stops re-emitting `task_started`,
  * or starts reusing the original `tool_use_id`, the lifecycle normalization in
  * ClaudeSession (originByTaskId + the run alias) is built on a fact that has moved.
  *
@@ -32,7 +32,7 @@
 import { writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createStreamingQuery, userMessage } from '../patch/test-helpers.mjs'
+import { createStreamingQuery, userMessage } from './lib/claude-stream-query.mjs'
 
 // Temp dir, not the repo: the raw log is evidence for one run, not an artifact.
 const OUT = join(tmpdir(), 'probe-agent-resume.jsonl')
@@ -71,7 +71,7 @@ function record(kind, detail, raw) {
   appendFileSync(OUT, JSON.stringify({ tMs: Date.now() - t0, kind, detail, raw }) + '\n')
 }
 
-// PROBE_MODEL overrides test-helpers' default (e.g. claude-haiku-4-5-20251001).
+// PROBE_MODEL overrides claude-stream-query's default (e.g. claude-haiku-4-5-20251001).
 const MODEL = process.env.PROBE_MODEL
 const { q, channel, cleanup } = createStreamingQuery(
   SPAWN_PROMPT,

@@ -1,9 +1,11 @@
 /**
- * The cli.js voice-server protocol, once — SyncCore phase 5 S3.
+ * The socket voice-server protocol, once — SyncCore phase 5 S3.
  *
- * Audio streams into the transcription server the `voice-server` patch opens
- * inside cli.js (patch/voice-server/README.md). Since the voice-input rework the
- * only concrete client is the relay's push-fed one (`services/voice-relay.ts`):
+ * Audio streams into a transcription server on a local TCP port: the host's
+ * on-device worker (ADR-101). Claude Code's cloud dictation is the other
+ * transport (`dictate-voice-client.ts`, ADR-127); both implement
+ * {@link VoiceTransport}. Since the voice-input rework the only concrete client
+ * here is the relay's push-fed one (`services/voice-relay.ts`):
  * every capture — the desktop window's and a remote browser's — runs in a
  * renderer and pushes PCM to the main process. Owners still differ in where the
  * transcripts go, and agree about everything else: the TCP connect, the
@@ -71,7 +73,7 @@ const FINALIZE_TIMEOUT_MS = 8_000
  */
 export const OUTCOME_MIN_AUDIO_MS = 2_000
 /** 16 kHz i16LE mono — the voice server's wire format. */
-const PCM_BYTES_PER_MS = 32
+export const PCM_BYTES_PER_MS = 32
 
 // Worded for the renderer's notice pill above the mic: short, no trailing full
 // stop, the fix after an em dash.
@@ -99,12 +101,49 @@ export function pcm16LevelLe(chunk: Buffer): number {
  * ~0.5 s at 15 s of speech and ~2 s at a minute, and a fixed 8 s would eventually
  * cut a long dictation off with its answer still coming. A minute gets 23 s.
  */
-function finalizeTimeoutMs(relayedBytes: number): number {
+export function finalizeTimeoutMs(relayedBytes: number): number {
   return FINALIZE_TIMEOUT_MS + Math.ceil(relayedBytes / PCM_BYTES_PER_MS / 4)
 }
 
 /** Above this a chunk counts as signal (cli.js: `hadAudioSignal`). */
-const SIGNAL_LEVEL = 0.01
+export const SIGNAL_LEVEL = 0.01
+
+/**
+ * Why a capture that finalized normally produced nothing, or null. Mirrors
+ * cli.js's own `/voice`: only for a capture long enough to be a real attempt
+ * (`relayedBytes` of audio), and only when it heard no words. Sound but no
+ * words is an outcome (grey); no sound at all is something to fix — the wrong
+ * input device, a closed lid (amber).
+ */
+export function emptyCaptureOutcome(
+  relayedBytes: number,
+  hadSignal: boolean
+): { message: string; tone: VoiceNoticeTone } | null {
+  if (relayedBytes < OUTCOME_MIN_AUDIO_MS * PCM_BYTES_PER_MS) return null
+  return hadSignal
+    ? { message: VOICE_NO_SPEECH_MESSAGE, tone: 'info' }
+    : { message: VOICE_NO_AUDIO_MESSAGE, tone: 'warn' }
+}
+
+/**
+ * What the relay drives, whichever transport carries the audio: the socket
+ * protocol here, or `dictate` control requests (`dictate-voice-client.ts`).
+ * The observable contract is one: `connecting` → `recording` → `processing` →
+ * `idle`, transcripts (a final always before `idle`), and messages.
+ */
+export interface VoiceTransport {
+  startRecording(
+    language: string,
+    earlyBuffer?: Buffer[],
+    startFields?: Record<string, unknown>
+  ): Promise<void>
+  /** One decoded PCM chunk from the owner. */
+  feed(chunk: Buffer): void
+  stopRecording(): Promise<void>
+  /** Owner death: tear down without finalizing. */
+  destroy(): void
+  currentState(): VoiceState
+}
 
 interface VoiceServerConnection {
   socket: net.Socket
@@ -539,12 +578,7 @@ export abstract class VoiceStreamClient {
    */
   private outcomeMessage(): { message: string; tone: VoiceNoticeTone } | null {
     if (this.outcomeSaid || this.hadTranscript) return null
-    if (this.relayedBytes < OUTCOME_MIN_AUDIO_MS * PCM_BYTES_PER_MS) return null
-    // Heard sound but no words is an OUTCOME (grey). Heard nothing at all is
-    // something to fix — the wrong input device, a closed lid (amber).
-    return this.hadSignal
-      ? { message: VOICE_NO_SPEECH_MESSAGE, tone: 'info' }
-      : { message: VOICE_NO_AUDIO_MESSAGE, tone: 'warn' }
+    return emptyCaptureOutcome(this.relayedBytes, this.hadSignal)
   }
 
   private clearReadyTimer(): void {

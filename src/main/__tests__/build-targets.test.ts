@@ -8,24 +8,18 @@
  * environment sets NoDefaultCurrentDirectoryInExePath, as agent shells do)
  * silently skipped every ensure after it. These pin the shape that fixed it:
  * the native stage drops that variable and may fail without stopping the
- * ensures, and every ensure-cli run ends in the boot probe.
+ * ensures. Every harness, Claude Code included (ADR-127), is an
+ * `ensure-<id>` over the app's installer; no build target bundles one.
  */
 
 import { describe, it, expect } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 
 import { expectedStageLabels } from '../services/rebuild/progress'
 
 const mod: any = await import('../../../scripts/lib/build-targets.mjs')
-const {
-  targets,
-  vendorOverrideRefusal,
-  stageTargetRefusal,
-  stageInstallRefusal,
-  BUILD_STAGE_INSTALL
-} = mod
+const { targets, stageTargetRefusal, stageInstallRefusal, BUILD_STAGE_INSTALL } = mod
 
 const childEnv = {
   PATH: '/bin',
@@ -44,7 +38,7 @@ const build = (
     platform: opts.platform ?? 'win32'
   })
 
-const ensureLabels = ['ensure-cli', 'ensure-opencode', 'ensure-pi', 'ensure-antigravity']
+const ensureLabels = ['ensure-claude', 'ensure-opencode', 'ensure-pi', 'ensure-antigravity']
 const memberLabels = (stage: any) => stage.parallel.map((m: any) => m.label)
 
 describe('postinstall', () => {
@@ -84,33 +78,28 @@ describe('ensure', () => {
   })
 })
 
-describe('ensure-cli', () => {
-  const steps = (t: any, name = 'ensure-cli') =>
+describe('ensure-<harness>', () => {
+  const steps = (t: any, name: string) =>
     t[name][0].steps.map((s: any[]) => `${s[0]} ${s[1].join(' ')}`)
 
-  it('ends with the boot probe, after rebundle', () => {
-    const s = steps(build({ quiet: false }))
-    expect(s).toHaveLength(4)
-    expect(s[2]).toContain('rebundle-cli.mjs')
-    expect(s[3]).toBe('node scripts/boot-probe.mjs')
-  })
+  it.each(['claude', 'opencode', 'pi', 'antigravity'])(
+    '%s runs its ensure script under bun; update forces it',
+    (id) => {
+      expect(steps(build({ quiet: false }), `ensure-${id}`)).toEqual([
+        `bun scripts/ensure-${id}.mjs`
+      ])
+      expect(steps(build(), `update-${id}`)).toEqual([
+        `bun scripts/ensure-${id}.mjs --quiet --force`
+      ])
+    }
+  )
 
-  it('passes --quiet through, and update-cli forces the re-download', () => {
-    expect(steps(build())[3]).toBe('node scripts/boot-probe.mjs --quiet')
-    expect(steps(build({ quiet: false }), 'update-cli')[0]).toContain('--force')
-  })
-
-  it('is warn-only on darwin and nowhere else', () => {
-    expect(steps(build({ platform: 'darwin' }))[3]).toContain('--warn-only')
-    expect(steps(build({ platform: 'win32' }))[3]).not.toContain('--warn-only')
-    expect(steps(build({ platform: 'linux' }))[3]).not.toContain('--warn-only')
-  })
-
-  it('is also the last CLI step of every package build', () => {
+  it('no package build installs or bundles a harness (ADR-082 §8, ADR-127)', () => {
     const t = build()
     for (const name of ['build', 'build:win', 'build:linux', 'build:unpack', 'build:mac']) {
-      const group = t[name][0].parallel.find((m: any) => m.label === 'ensure-cli')
-      expect(group.steps.at(-1)[1][0]).toBe('scripts/boot-probe.mjs')
+      const all = JSON.stringify(t[name])
+      for (const s of ['ensure-', 'extract-cli', 'apply-all', 'rebundle-cli', 'boot-probe'])
+        expect(all).not.toContain(s)
     }
   })
 })
@@ -126,12 +115,12 @@ describe('the other targets keep their shape', () => {
         'build:unpack',
         'build:win',
         'ensure',
-        'ensure-cli',
+        'ensure-claude',
         'ensure-antigravity',
         'ensure-opencode',
         'ensure-pi',
         'postinstall',
-        'update-cli',
+        'update-claude',
         'update-antigravity',
         'update-opencode',
         'update-pi'
@@ -151,7 +140,7 @@ const cmd = (stage: any) => stage.steps.map((s: any[]) => `${s[0]} ${s[1].join('
 
 describe('stamp build-info', () => {
   it.each([
-    ['build', ['parallel', 'stamp build-info']],
+    ['build', ['electron-vite build', 'stamp build-info']],
     [
       'build:mac',
       [
@@ -179,7 +168,7 @@ describe('stamp build-info', () => {
   })
 
   it('is not part of the ensure or update targets', () => {
-    for (const name of ['ensure', 'ensure-cli', 'update-cli', 'postinstall'])
+    for (const name of ['ensure', 'ensure-claude', 'update-claude', 'postinstall'])
       expect(JSON.stringify(build()[name])).not.toContain('stamp-build-info')
   })
 })
@@ -233,55 +222,6 @@ describe('CLAUDEUI_BUILD_OUT', () => {
   })
 })
 
-describe('vendorOverrideRefusal', () => {
-  const env = { CLAUDEUI_CLI_VENDOR_DIR: '/scratch/vendor' }
-
-  it.each(['build', 'build:win', 'build:mac', 'build:linux', 'build:unpack'])(
-    'refuses %s while the vendor dir is overridden, and says why',
-    (target) => {
-      const msg = vendorOverrideRefusal(target, env)
-      expect(msg).toContain(target)
-      expect(msg).toContain('vendor/claude-cli')
-      expect(msg).toContain('Unset')
-    }
-  )
-
-  it.each(['build', 'build:win', 'build:unpack'])('lets %s run without the variable', (target) => {
-    expect(vendorOverrideRefusal(target, {})).toBeNull()
-    expect(vendorOverrideRefusal(target, { CLAUDEUI_CLI_VENDOR_DIR: '' })).toBeNull()
-  })
-
-  it.each([
-    'ensure',
-    'ensure-cli',
-    'update-cli',
-    'postinstall',
-    'ensure-pi',
-    'update-pi',
-    'builder-thing'
-  ])('does not refuse %s', (target) => {
-    expect(vendorOverrideRefusal(target, env)).toBeNull()
-  })
-
-  it('build.mjs exits 2 before running any stage', () => {
-    const r = spawnSync(
-      process.execPath,
-      [resolve(__dirname, '../../../scripts/build.mjs'), 'build'],
-      {
-        env: {
-          ...process.env,
-          CLAUDEUI_CLI_VENDOR_DIR: join(tmpdir(), 'build-targets-test-never-created')
-        },
-        encoding: 'utf8',
-        timeout: 30000
-      }
-    )
-    expect(r.status).toBe(2)
-    expect(r.stderr).toContain('refusing "build"')
-    expect(r.stdout).not.toContain('[1/')
-  })
-})
-
 describe('stamp install-marker', () => {
   const marker = (stages: any[]) => stages.find((s) => s.label === 'stamp install-marker')
 
@@ -325,7 +265,7 @@ describe('stamp install-marker', () => {
   })
 
   it('is not part of the ensure targets or the plain build', () => {
-    for (const name of ['build', 'ensure', 'ensure-cli', 'update-cli', 'postinstall'])
+    for (const name of ['build', 'ensure', 'ensure-claude', 'update-claude', 'postinstall'])
       expect(JSON.stringify(build()[name])).not.toContain('stamp-install-marker')
   })
 })
@@ -365,14 +305,9 @@ describe('build:stage (the local rebuild)', () => {
     ])
   })
 
-  it.each(['darwin', 'win32'])(
-    '%s never runs ensure-cli (it would rewrite a shared vendor dir)',
-    (platform) => {
-      const all = JSON.stringify(stage(platform))
-      for (const s of ['ensure-cli', 'extract-cli', 'apply-all', 'rebundle-cli', 'boot-probe'])
-        expect(all).not.toContain(s)
-    }
-  )
+  it.each(['darwin', 'win32'])('%s installs no harness of its own', (platform) => {
+    expect(JSON.stringify(stage(platform))).not.toContain('ensure-')
+  })
 
   it('builds only into CLAUDEUI_BUILD_OUT, and signs and stamps what it built there', () => {
     const mac = stage('darwin')
@@ -442,13 +377,12 @@ describe('build:stage (the local rebuild)', () => {
       expect(BUILD_STAGE_INSTALL).toBe('--install')
       expect(stageInstallRefusal('build:stage', true)).toBeNull()
       expect(stageInstallRefusal('build:mac', false)).toBeNull()
-      for (const t of ['build', 'build:mac', 'build:win', 'postinstall', 'ensure-cli'])
+      for (const t of ['build', 'build:mac', 'build:win', 'postinstall', 'ensure-claude'])
         expect(stageInstallRefusal(t, true)).toContain(t)
     })
 
     it('build.mjs exits 2 on build:mac --install, before running any stage', () => {
       const env: Record<string, string | undefined> = { ...process.env }
-      delete env.CLAUDEUI_CLI_VENDOR_DIR
       const r = spawnSync(
         process.execPath,
         [resolve(__dirname, '../../../scripts/build.mjs'), 'build:mac', '--install'],
@@ -484,7 +418,7 @@ describe('build:stage (the local rebuild)', () => {
       ).toBeNull()
     })
 
-    it.each(['build', 'build:mac', 'build:win', 'build:unpack', 'ensure-cli'])(
+    it.each(['build', 'build:mac', 'build:win', 'build:unpack', 'ensure-claude'])(
       'has nothing to say about %s',
       (target) => {
         expect(stageTargetRefusal(target, {}, 'darwin')).toBeNull()
@@ -494,7 +428,6 @@ describe('build:stage (the local rebuild)', () => {
     it('build.mjs exits 2 before running any stage', () => {
       const env: Record<string, string | undefined> = { ...process.env }
       delete env.CLAUDEUI_BUILD_OUT
-      delete env.CLAUDEUI_CLI_VENDOR_DIR
       const r = spawnSync(
         process.execPath,
         [resolve(__dirname, '../../../scripts/build.mjs'), 'build:stage'],

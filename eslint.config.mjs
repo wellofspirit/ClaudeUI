@@ -25,7 +25,6 @@ const TEST_AND_SCRIPT_FILES = [
   'src/e2e/**',
   'src/integration/**',
   'scripts/**',
-  'patch/**',
   '**/*.config.{ts,mts,cts,js,mjs,cjs}'
 ]
 

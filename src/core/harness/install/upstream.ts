@@ -12,11 +12,14 @@
  *             (the newest 100; tags are bare versions), not drafts or
  *             prereleases, and only releases whose API record gives this
  *             host's asset a SHA-256 digest (the installer's publisher check)
- *   Claude    nothing (Claude Code has no ClaudeUI-managed copy)
+ *   Claude Code  the npm registry's abbreviated document of
+ *             `@anthropic-ai/claude-code` (ADR-127): its `latest` dist-tag is
+ *             the newest offered (a version only on `next` is not), and its
+ *             non-deprecated versions up to that are the list; the binaries
+ *             themselves come from `downloads.claude.ai`
  *
- * A harness ClaudeUI cannot install on this host (`harnessInstallable`:
- * Claude Code) is answered with nothing at once: no
- * request, no warning.
+ * A harness ClaudeUI cannot install on this host (`harnessInstallable`) is
+ * answered with nothing at once: no request, no warning.
  *
  * Only stable versions (`x.y.z`) at or above the floor and below the ceiling
  * are listed, newest first. Answers are cached in memory for an hour, and a
@@ -39,6 +42,7 @@ import {
 } from './download'
 import {
   ANTIGRAVITY_REPO,
+  CLAUDE_NPM_PACKAGE,
   OPENCODE_PLATFORM_PACKAGE,
   antigravityPlatformKey,
   npmPackageUrl,
@@ -105,23 +109,46 @@ export function createUpstream(deps: UpstreamDeps = {}): Upstream {
   const cache = new Map<HarnessId, { at: number; versions: string[] | null }>()
   const inflight = new Map<HarnessId, Promise<string[] | null>>()
 
-  async function opencodeVersions(manifest: HarnessManifest): Promise<string[]> {
-    const key = opencodePlatformKey(platform, arch)
-    const pkg =
-      key && Object.hasOwn(manifest.platforms, key) ? manifest.platforms[key].package : null
-    if (typeof pkg !== 'string' || !OPENCODE_PLATFORM_PACKAGE.test(pkg))
-      throw new Error(`no opencode package for ${platform}-${arch}`)
+  /** An npm package's abbreviated document: its non-deprecated versions and dist-tags. */
+  async function npmVersions(
+    pkg: string
+  ): Promise<{ versions: string[]; tags: Record<string, unknown> }> {
     const doc = await fetchJson(npmPackageUrl(pkg), {
       fetch: await getFetch(),
       policy: NPM_REGISTRY,
       headers: { Accept: 'application/vnd.npm.install-v1+json' },
       maxBytes: MAX_METADATA_BYTES
     })
-    const versions = (doc as { versions?: unknown } | null)?.versions
+    const { versions, 'dist-tags': tags } = (doc ?? {}) as {
+      versions?: unknown
+      'dist-tags'?: unknown
+    }
     if (!versions || typeof versions !== 'object') throw new Error(`${pkg} lists no versions`)
-    return Object.entries(versions as Record<string, unknown>)
-      .filter(([, meta]) => !(meta as { deprecated?: unknown } | null)?.deprecated)
-      .map(([version]) => version)
+    return {
+      versions: Object.entries(versions as Record<string, unknown>)
+        .filter(([, meta]) => !(meta as { deprecated?: unknown } | null)?.deprecated)
+        .map(([version]) => version),
+      tags: tags && typeof tags === 'object' ? (tags as Record<string, unknown>) : {}
+    }
+  }
+
+  async function opencodeVersions(manifest: HarnessManifest): Promise<string[]> {
+    const key = opencodePlatformKey(platform, arch)
+    const pkg =
+      key && Object.hasOwn(manifest.platforms, key) ? manifest.platforms[key].package : null
+    if (typeof pkg !== 'string' || !OPENCODE_PLATFORM_PACKAGE.test(pkg))
+      throw new Error(`no opencode package for ${platform}-${arch}`)
+    return (await npmVersions(pkg)).versions
+  }
+
+  /** Up to npm's `latest`: a version published ahead of it (only on `next`) is not offered. */
+  async function claudeVersions(): Promise<string[]> {
+    const { versions, tags } = await npmVersions(CLAUDE_NPM_PACKAGE)
+    const latest = tags.latest
+    if (typeof latest !== 'string' || !STABLE.test(latest)) {
+      throw new Error(`${CLAUDE_NPM_PACKAGE} has no latest version`)
+    }
+    return versions.filter((v) => STABLE.test(v) && compareVersions(v, latest) <= 0)
   }
 
   /** A GitHub repository's newest 100 releases, without drafts and prereleases. */
@@ -183,6 +210,7 @@ export function createUpstream(deps: UpstreamDeps = {}): Upstream {
       if (id === 'opencode') return newestFirst(manifest, await opencodeVersions(manifest))
       if (id === 'pi') return newestFirst(manifest, await piVersions(manifest))
       if (id === 'antigravity') return newestFirst(manifest, await antigravityVersions(manifest))
+      if (id === 'claude') return newestFirst(manifest, await claudeVersions())
       return []
     } catch (err) {
       logger.warn(

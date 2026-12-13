@@ -4,12 +4,13 @@ Reverse-engineered reference for Claude Code's `permissionMode: "auto"` — the 
 classifier that reviews each tool call and decides allow/block without prompting
 the user.
 
-Written against **cli.js 2.1.280**, re-checked up to **2.1.334** (`vendor/claude-cli/cli.js`, pinned
-by `package.json#claudeCliVersion`; see the drift checks below; the previous full revision was
-verified against 2.1.220). Since 2.1.261 cli.js is a concat of Bun chunks (`// @bun-chunk <name>`
-markers): minified names are **per chunk** (the same `ZIe` or `FM` can mean
-different things in two chunks), so resolve imports chunk by chunk. Char offsets
-are anchors into that file for re-locating code after a version bump; minified
+Written against **cli.js 2.1.280**, re-checked up to **2.1.334** (`vendor/claude-cli/cli.js`; see the
+drift checks below; the previous full revision was verified against 2.1.220). **Frozen at 2.1.334:**
+from 2.1.339 Claude Code is compiled ahead of time and has no JS source, and the prompt extractor
+(§9.8) was retired with ADR-127, so this document is not re-checked past 2.1.334. Since 2.1.261
+cli.js is a concat of Bun chunks (`// @bun-chunk <name>` markers): minified names are **per chunk**
+(the same `ZIe` or `FM` can mean different things in two chunks), so resolve imports chunk by chunk.
+Char offsets are anchors into that file for re-locating code after a version bump; minified
 names change, offsets shift, string landmarks survive. **(I)** marks a claim read
 off the code but not traced end to end; **(unverified)** marks text carried over
 from the 2.1.220 revision that was not re-checked.
@@ -97,8 +98,8 @@ that platform's). This checks shipped text, not server-side rollout or classifie
 
 **2.1.308 bounded drift check (2026-10-22):** re-extracted stage-2 prompt and native `auto-mode defaults` rules are identical to 2.1.306. The new concat prompt spans characters 12,314,470–12,358,522; rendered rules contain 21 environment, 1 hard-deny, 72 soft-deny and 17 allow entries. This checks shipped text, not server-side rollout or classifier decisions; the architectural offsets below remain historical.
 
-Regenerate the verbatim stage-2 prompt, and render the shipped rules, with
-`scripts/extract-automode-prompts.mjs` (see §9.8).
+The verbatim stage-2 prompt was regenerated, and the shipped rules rendered, with
+`scripts/extract-automode-prompts.mjs` through 2.1.334; the script is retired (§9.8).
 
 > **Scope note.** This documents _observed cli.js behavior_, for the purpose of
 > building an equivalent auto mode on engines that have none (opencode, pi).
@@ -1161,7 +1162,7 @@ user config can replace or extend them:
 
 Counts are from `claude auto-mode defaults` (17 allow, 70 soft_deny, 1 hard_deny,
 21 environment) and match the asset. The CLI subcommand is the practical way to
-read them: `vendor/claude-cli/bun-claude.exe auto-mode defaults` prints the four
+read them: `<claude binary> auto-mode defaults` prints the four
 default lists as JSON (`--label <prefix>` filters by rule label); `auto-mode
 config` prints the effective merged config. The JSON carries every rule
 verbatim but not the scaffolding (Definitions, section intros, slot markers).
@@ -1470,15 +1471,14 @@ set alongside them.
   rules; `claude auto-mode reset` removes the `autoMode` section from user
   settings.
 
-### 9.8 Regenerating verbatim text
+### 9.8 Regenerating verbatim text (retired with ADR-127)
 
-```bash
-vendor/claude-cli/bun-claude.exe auto-mode defaults > defaults.json
-node scripts/extract-automode-prompts.mjs vendor/claude-cli/cli.js out/automode \
-  --rules-json defaults.json          # or: … auto-mode defaults | node … --rules-json -
-# → out/automode-prompt-stage2.md (~40.6 KB)
-# → out/automode-rules.md         (~77 KB, only with --rules-json)
-```
+`scripts/extract-automode-prompts.mjs` read the prompt out of the extracted `cli.js`, which an
+ahead-of-time build (2.1.339+) no longer has; the script was deleted with the rebundling pipeline. The
+rules still come from the binary itself: `<claude binary> auto-mode defaults > defaults.json`. How the
+extractor worked, for the record (the invocation was
+`node scripts/extract-automode-prompts.mjs vendor/claude-cli/cli.js out/automode --rules-json defaults.json`,
+writing `out/automode-prompt-stage2.md`, ~40.6 KB, and `out/automode-rules.md`, ~77 KB):
 
 - **Prompt**: located by the _"You are a security monitor…"_ landmark, not by
   offset, so it survives version bumps. The script parses the template and
@@ -1565,8 +1565,8 @@ long for the classifier (`hat`, `decision_reason_code: classifier_transcript_too
 change while it ran fall back to an ask too. ClaudeUI allows the report through `canUseTool` in
 those cases but never as a clean one: a classifier reason with a verdict flags it, any other ask
 marks it unreviewed. The wording ClaudeUI matches in the denial text and reasons is pinned against
-`vendor/claude-cli/cli.js` by `src/main/__tests__/cli-permission-tells.test.ts`, so a bump that
-rewords one fails there.
+the managed Tested Claude Code binary's strings by `src/main/__tests__/cli-permission-tells.test.ts`,
+so a bump that rewords one fails there.
 
 ---
 
