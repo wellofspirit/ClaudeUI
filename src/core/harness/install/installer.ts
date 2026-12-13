@@ -23,6 +23,13 @@
  *   install; phase changes are always reported.
  * - Never throws: failures are `{ status: 'failed', reason }`, and nothing of a failed
  *   install is left in the store or in staging.
+ * - The last failure of each (harness, version) is kept, with its time
+ *   (`failedInstalls`), until a new install of it starts or any install of that
+ *   harness succeeds (the user moved on: another version, an update):
+ *   `harness:state` lists it, so a client that was not listening (the boot
+ *   install fails before any window opens) still shows why and offers Retry. A
+ *   cancellation is not kept, nor a refusal before any install ran (the
+ *   caller's result carries it).
  */
 import type {
   HarnessId,
@@ -101,6 +108,8 @@ export interface Installer {
   ): Promise<InstallResult>
   onInstallProgress(fn: (p: InstallProgress) => void): () => void
   activeInstalls(): InstallProgress[]
+  /** The last failure of each (harness, version) not attempted since, phase `failed`. */
+  failedInstalls(): InstallProgress[]
 }
 
 const LABELS: Record<HarnessId, string> = {
@@ -142,6 +151,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
 
   const jobs = new Map<string, Job>()
   const progress = new Map<string, InstallProgress>()
+  /** The last failure per key, until the next attempt (`failedInstalls`). */
+  const failures = new Map<string, InstallProgress>()
   const lastEmit = new Map<string, number>()
   const listeners = new Set<(p: InstallProgress) => void>()
   let running = 0
@@ -215,6 +226,10 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     const manifest = manifestOf(id)
     const report = (phase: HarnessInstallPhase, extra: Partial<InstallProgress> = {}): void =>
       emit(key, { id, version, phase, ...extra }, true)
+    /** `id` has a good copy now: its older failures are not what the row needs. */
+    const succeeded = (): void => {
+      for (const [k, p] of failures) if (p.id === id) failures.delete(k)
+    }
 
     let release: (() => void) | null = null
     let staging: Staging | null = null
@@ -222,6 +237,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
       report('resolving')
       const existing = readInstallRecord(id, version)
       if (!reinstall && existing && isValidInstall(id, version)) {
+        succeeded()
         report('done')
         return { status: 'installed', id, version, verified: existing.verified }
       }
@@ -271,6 +287,7 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
       })
       staging = null
       const notice = acquired.notice ? { notice: acquired.notice } : {}
+      succeeded()
       if (outcome === 'installed') {
         invalidate(id)
         logger.info('harness', `installed ${id} ${version} (${acquired.verified})`)
@@ -288,10 +305,17 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
           : `${LABELS[id]} ${version} could not be installed: ${
               err instanceof Error ? err.message : String(err)
             }`
-      if (signal.aborted) logger.info('harness', `install of ${id} ${version} cancelled`)
-      else logger.warn('harness', `install of ${id} ${version} failed: ${reason}`)
-      report('failed', { reason })
-      return { status: 'failed', id, version, reason }
+      if (signal.aborted) {
+        logger.info('harness', `install of ${id} ${version} cancelled`)
+        report('failed', { reason })
+        return { status: 'failed', id, version, reason }
+      }
+      logger.warn('harness', `install of ${id} ${version} failed: ${reason}`)
+      // Kept before it is reported, so a read the event prompts lists it.
+      const failedAt = new Date(now()).toISOString()
+      failures.set(key, { id, version, phase: 'failed', reason, failedAt })
+      report('failed', { reason, failedAt })
+      return { status: 'failed', id, version, reason, failedAt }
     } finally {
       if (staging) await discardStaging(staging)
       release?.()
@@ -338,6 +362,8 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     const key = `${id}@${version}`
     let job = jobs.get(key)
     if (!job) {
+      // A new attempt: whatever it ends in replaces the last failure.
+      failures.delete(key)
       const controller = new AbortController()
       job = {
         controller,
@@ -363,6 +389,10 @@ export function createInstaller(deps: InstallerDeps = {}): Installer {
     },
     activeInstalls() {
       return [...progress.values()].map((p) => ({ ...p }))
+    },
+    failedInstalls() {
+      // A failure still in `progress` (its job settling) is listed there already.
+      return [...failures].filter(([key]) => !progress.has(key)).map(([, p]) => ({ ...p }))
     }
   }
 }
@@ -388,4 +418,9 @@ export function onInstallProgress(fn: (p: InstallProgress) => void): () => void 
 /** Every install in flight, with its latest progress. */
 export function activeInstalls(): InstallProgress[] {
   return installer.activeInstalls()
+}
+
+/** The last failure of each (harness, version) that no install has retried since. */
+export function failedInstalls(): InstallProgress[] {
+  return installer.failedInstalls()
 }

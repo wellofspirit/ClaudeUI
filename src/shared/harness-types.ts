@@ -218,6 +218,12 @@ export interface HarnessInstallProgress {
   /** `failed` only: why. User-readable. */
   reason?: string
   /**
+   * `failed` only, absent for a cancellation: when it failed (ISO). Names this
+   * failure, so a client can put it away without the next `harness:state`
+   * bringing it back, while a retry that fails again shows again.
+   */
+  failedAt?: string
+  /**
    * `done` only: something the user should know about the finished install
    * (Claude Code: why its voice patch was skipped, ADR-127). User-readable.
    */
@@ -237,7 +243,14 @@ export type HarnessInstallResult =
       /** As {@link HarnessInstallProgress.notice}. */
       notice?: string
     }
-  | { status: 'failed'; id: HarnessId; version: string; reason: string }
+  | {
+      status: 'failed'
+      id: HarnessId
+      version: string
+      reason: string
+      /** As {@link HarnessInstallProgress.failedAt}: an install that ran and failed. */
+      failedAt?: string
+    }
 
 // ── The Installed page's API (ADR-082 arc 2, S4: `src/core/ipc/harness-commands.ts`) ──
 //
@@ -403,7 +416,11 @@ export interface HarnessUpdatesView {
 export interface HarnessStateSnapshot {
   harnesses: Record<HarnessId, HarnessStateEntry>
   detection: HarnessDetectionStatus
-  /** Every install in flight, with its latest progress. */
+  /**
+   * Every install in flight, with its latest progress, then the last failure
+   * of each (harness, version) that no install has retried since (`failed`,
+   * with `failedAt`).
+   */
   installs: HarnessInstallProgress[]
   /** The update setting, what counts as an update now, and the updater's state. */
   updates: HarnessUpdatesView

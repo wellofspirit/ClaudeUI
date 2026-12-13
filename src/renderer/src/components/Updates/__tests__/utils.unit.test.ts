@@ -374,6 +374,34 @@ describe('harnessUpdateRows', () => {
     ).toEqual([])
   })
 
+  it('an install failure over the run’s failed result carries both, so one Dismiss puts both away', () => {
+    const updates = harnessView({
+      status: {
+        running: false,
+        lastRunAt: 'run1',
+        results: [{ id: 'pi', from: '0.71.0', to: '0.72.1', status: 'failed', reason: 'x' }]
+      }
+    })
+    const failed: HarnessInstallProgress = {
+      id: 'pi',
+      version: '0.72.1',
+      phase: 'failed',
+      reason: 'Download stalled',
+      failedAt: '2026-12-12T00:00:00.000Z'
+    }
+    const pi = harnessUpdateRows(input({ updates, installs: [failed] })).find((r) => r.id === 'pi')
+    expect(pi).toMatchObject({
+      state: 'failed',
+      reason: 'Download stalled',
+      dismiss: { kind: 'install', resultKey: 'pi@0.72.1@run1' }
+    })
+    // Both put away: nothing is left for pi.
+    const after = harnessUpdateRows(
+      input({ updates, installs: [], dismissed: new Set(['pi@0.72.1@run1']) })
+    )
+    expect(after.find((r) => r.id === 'pi')).toMatchObject({ state: 'available' })
+  })
+
   it('install rows leave out what an update row already shows', () => {
     const updates = harnessView({ available: [] })
     const completed = [

@@ -249,6 +249,23 @@ function piInstalled(version = '0.87.4'): HarnessStateSnapshot {
   return s
 }
 
+/** Claude Code's Tested 2.1.280 is missing; the Tested-pin bridge runs 2.1.278 (ADR-127). */
+function claudeBridged(): HarnessStateSnapshot {
+  const s = snapshot()
+  s.harnesses.claude = {
+    ...s.harnesses.claude,
+    resolved: {
+      source: 'managed',
+      version: '2.1.278',
+      path: '/opt/store/claude/2.1.278/bun-claude',
+      reason: 'Running Claude Code 2.1.278: 2.1.280 is not installed',
+      available: true
+    },
+    managed: [{ version: '2.1.278', verified: 'reviewed', installedAt: '2026-09-29T00:00:00.000Z' }]
+  }
+  return s
+}
+
 async function loaded(): Promise<void> {
   await waitFor(() => expect(screen.getAllByTestId('HarnessRow')).toHaveLength(4))
 }
@@ -512,6 +529,23 @@ describe('writes', () => {
     expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
   })
 
+  it('a failed install of the bridged Tested version says why, what still runs, and offers Retry', async () => {
+    api.harnessState.mockResolvedValue(claudeBridged())
+    renderPage()
+    await loaded()
+    fire(
+      'harness:install-progress',
+      progress({ id: 'claude', version: '2.1.280', phase: 'failed', reason: 'fetch failed' })
+    )
+    expect(line('claude')).toHaveAttribute('data-state', 'failed')
+    expect(line('claude')).toHaveTextContent(
+      'Installing 2.1.280 failed: fetch failed · running 2.1.278'
+    )
+    const retry = within(row('claude')).getByTestId('HarnessRow.install')
+    expect(retry).toHaveTextContent('Retry')
+    expect(retry).toHaveAttribute('data-id', '2.1.280')
+  })
+
   it('a System Claude Code never offers Reinstall', async () => {
     const s = snapshot()
     s.harnesses.claude = {
@@ -669,7 +703,7 @@ describe('the progress pill', () => {
     expect(within(pill).getByTestId('HarnessInstallPill.reason')).toHaveTextContent(
       'checksum mismatch'
     )
-    // A re-read does not drop a failure: the snapshot lists only installs in flight.
+    // A re-read does not drop a failure this client saw, though the host never listed it.
     fire('harness:changed', { id: 'pi' })
     await waitFor(() => expect(api.harnessState).toHaveBeenCalledTimes(2))
     expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-state', 'failed')
@@ -774,6 +808,168 @@ describe('the progress pill', () => {
     const pill = screen.getByTestId('HarnessInstallPill')
     expect(pill).toHaveAttribute('data-state', 'active')
     expect(within(row('pi')).queryByTestId('HarnessRow.error')).toBeNull()
+  })
+})
+
+describe('failures the host keeps (ADR-127 §4: a boot install that failed before any window)', () => {
+  const AT = '2026-12-12T10:00:00.000Z'
+  const bootFailure = (patch: Partial<HarnessInstallProgress> = {}): HarnessInstallProgress => ({
+    id: 'claude',
+    version: '2.1.280',
+    phase: 'failed',
+    reason: 'Could not reach downloads.claude.ai',
+    failedAt: AT,
+    ...patch
+  })
+  const withFailure = (...installs: HarnessInstallProgress[]): HarnessStateSnapshot => ({
+    ...claudeBridged(),
+    installs
+  })
+
+  it('shows on the first read: the reason, what still runs, Retry, and the pill', async () => {
+    api.harnessState.mockResolvedValue(withFailure(bootFailure()))
+    renderPage()
+    await loaded()
+    expect(line('claude')).toHaveAttribute('data-state', 'failed')
+    expect(line('claude')).toHaveTextContent(
+      'Installing 2.1.280 failed: Could not reach downloads.claude.ai · running 2.1.278'
+    )
+    expect(within(row('claude')).getByTestId('HarnessRow.install')).toHaveTextContent('Retry')
+    expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-state', 'failed')
+  })
+
+  it('a dismissal outlives the next read and a replayed event; a new failure shows again', async () => {
+    api.harnessState.mockResolvedValue(withFailure(bootFailure()))
+    renderPage()
+    await loaded()
+    fireEvent.click(screen.getByTestId('HarnessInstallPill.dismiss'))
+    expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
+    fire('harness:changed', { id: 'claude' })
+    await waitFor(() => expect(api.harnessState).toHaveBeenCalledTimes(2))
+    expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
+    expect(line('claude')).toHaveAttribute('data-state', 'not-installed')
+    // The event ring replays it on a reconnect: still put away.
+    fire('harness:install-progress', bootFailure())
+    expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
+    // A retry (from anywhere) that fails again is news.
+    fire('harness:install-progress', bootFailure({ failedAt: '2026-12-12T11:00:00.000Z' }))
+    expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-state', 'failed')
+  })
+
+  it('goes when the host lists it no more (an install retried it)', async () => {
+    api.harnessState.mockResolvedValue(withFailure(bootFailure()))
+    renderPage()
+    await loaded()
+    expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-state', 'failed')
+    api.harnessState.mockResolvedValue(withFailure())
+    fire('harness:changed', { id: 'claude' })
+    await waitFor(() => expect(screen.queryByTestId('HarnessInstallPill')).toBeNull())
+  })
+
+  it('beats a stale in-flight entry from before it failed (a client that slept through it)', async () => {
+    api.harnessState.mockResolvedValue(
+      withFailure(bootFailure({ phase: 'downloading', reason: undefined, failedAt: undefined }))
+    )
+    renderPage()
+    await loaded()
+    fire(
+      'harness:install-progress',
+      bootFailure({
+        phase: 'downloading',
+        reason: undefined,
+        failedAt: undefined,
+        receivedBytes: 10
+      })
+    )
+    expect(line('claude')).toHaveAttribute('data-state', 'installing')
+    // Woken: a full sync replays no event; the re-read lists the failure.
+    api.harnessState.mockResolvedValue(withFailure(bootFailure()))
+    fire('harness:changed', { id: 'claude' })
+    await waitFor(() => expect(line('claude')).toHaveAttribute('data-state', 'failed'))
+    expect(
+      within(screen.getByTestId('HarnessInstallPill')).queryByTestId('HarnessInstallPill.cancel')
+    ).toBeNull()
+  })
+
+  it('Retry wins over a read sent before the retry started that still lists the old failure', async () => {
+    api.harnessState.mockResolvedValue(withFailure(bootFailure()))
+    api.installHarness.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    await loaded()
+    fireEvent.click(within(row('claude')).getByTestId('HarnessRow.install'))
+    expect(api.installHarness).toHaveBeenCalledWith('claude', '2.1.280')
+    expect(line('claude')).toHaveAttribute('data-state', 'installing')
+    // The host has not started the retry's job yet: its read still lists the failure.
+    fire('harness:changed', { id: 'claude' })
+    await waitFor(() => expect(api.harnessState).toHaveBeenCalledTimes(2))
+    await act(async () => {})
+    expect(line('claude')).toHaveAttribute('data-state', 'installing')
+  })
+
+  it('a failure re-reads at once, so a read sent before it failed cannot put it back in flight', async () => {
+    api.harnessState.mockResolvedValue(
+      withFailure(bootFailure({ phase: 'downloading', reason: undefined, failedAt: undefined }))
+    )
+    renderPage()
+    await loaded()
+    const reads = api.harnessState.mock.calls.length
+    fire('harness:install-progress', bootFailure())
+    expect(api.harnessState).toHaveBeenCalledTimes(reads + 1)
+  })
+
+  it('a cancel nobody holds (ClaudeUI’s own boot install) is not one: its failure still shows', async () => {
+    api.harnessState.mockResolvedValue(
+      withFailure(bootFailure({ phase: 'downloading', reason: undefined, failedAt: undefined }))
+    )
+    api.cancelHarnessInstall.mockResolvedValue({
+      status: 'not-running',
+      id: 'claude',
+      version: '2.1.280'
+    })
+    renderPage()
+    await loaded()
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByTestId('HarnessInstallPill')).getByTestId('HarnessInstallPill.cancel')
+      )
+    })
+    expect(api.cancelHarnessInstall).toHaveBeenCalledWith('claude', '2.1.280')
+    fire('harness:install-progress', bootFailure())
+    expect(line('claude')).toHaveAttribute('data-state', 'failed')
+  })
+
+  it('an install answer that failed keeps its time, so its dismissal holds', async () => {
+    api.harnessState.mockResolvedValue(piWants('0.88.0'))
+    let finish!: (r: unknown) => void
+    api.installHarness.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderPage()
+    await loaded()
+    fireEvent.click(within(row('pi')).getByTestId('HarnessRow.install'))
+    const failure = progress({
+      version: '0.88.0',
+      phase: 'failed',
+      reason: 'checksum mismatch',
+      failedAt: AT,
+      receivedBytes: undefined,
+      totalBytes: undefined
+    })
+    api.harnessState.mockResolvedValue({ ...piWants('0.88.0'), installs: [failure] })
+    await act(async () =>
+      finish({
+        status: 'failed',
+        id: 'pi',
+        version: '0.88.0',
+        reason: 'checksum mismatch',
+        failedAt: AT
+      })
+    )
+    expect(line('pi')).toHaveAttribute('data-state', 'failed')
+    fireEvent.click(screen.getByTestId('HarnessInstallPill.dismiss'))
+    fire('harness:changed', { id: 'pi' })
+    await waitFor(() => expect(api.harnessState.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await act(async () => {})
+    expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
+    expect(line('pi')).toHaveAttribute('data-state', 'not-installed')
   })
 })
 

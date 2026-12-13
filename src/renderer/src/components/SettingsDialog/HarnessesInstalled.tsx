@@ -48,6 +48,7 @@ import {
   progressPercent,
   progressText,
   rowLine,
+  runsMeanwhile,
   systemOffReason,
   systemVerdict,
   upstreamLatest
@@ -379,10 +380,13 @@ function HarnessRow({
   )
 
   // ── Description: ONE line for the active side (design 1's uiNote / sysNote) ──
+  const meanwhile = runsMeanwhile(entry, versions)
   const lineText = active
     ? `Installing ${active.version} · ${progressText(active)}`
     : failed
-      ? `Installing ${failed.version} failed: ${failed.reason ?? 'unknown error'}`
+      ? `Installing ${failed.version} failed: ${failed.reason ?? 'unknown error'}${
+          meanwhile ? ` · running ${meanwhile}` : ''
+        }`
       : line.text
   const lineTone = active ? 'normal' : failed ? 'danger' : line.tone
   // ADR-127: a ClaudeUI copy of Claude Code whose voice patch was skipped can be installed again.
@@ -429,7 +433,7 @@ function HarnessRow({
               onClick={() => void harnessStore.install(id, need.request)}
               className="text-accent hover:text-accent-hover transition-colors cursor-default disabled:opacity-40"
             >
-              Install
+              {failed?.version === need.version ? 'Retry' : 'Install'}
             </button>
           </>
         )}

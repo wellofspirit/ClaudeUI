@@ -648,6 +648,102 @@ function agyFixture(
   return { f, manifest, archive, record: () => requests }
 }
 
+describe('a failed install is kept until an install retries it', () => {
+  const AT = Date.parse('2026-12-12T10:00:00.000Z')
+
+  /** One installer whose fixture a test swaps between attempts. */
+  function swappable(first: { f: FakeFetch; manifest: HarnessManifest }): {
+    installer: ReturnType<typeof createInstaller>
+    use: (fx: { f: FakeFetch; manifest: HarnessManifest }) => void
+    events: InstallProgress[]
+    clock: { at: number }
+  } {
+    let fx = first
+    const clock = { at: AT }
+    const installer = createInstaller({
+      fetch: async () => fx.f.fetch,
+      manifest: (id) => (id === 'pi' ? fx.manifest : harnessManifest(id)),
+      // Answers whatever version was asked for.
+      probe: async (_id, launch) => ({
+        status: 'ok',
+        version: launch.command.includes(untested(PI_TESTED)) ? untested(PI_TESTED) : PI_TESTED
+      }),
+      invalidate: () => {},
+      now: () => clock.at
+    })
+    const events: InstallProgress[] = []
+    installer.onInstallProgress((p) => events.push(p))
+    return { installer, use: (next) => (fx = next), events, clock }
+  }
+
+  it('lists the failure with its time, the same in the result, the event and the snapshot list', async () => {
+    const { installer, events } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    const result = await installer.installHarness('pi', 'tested')
+    const failedAt = new Date(AT).toISOString()
+    expect(result).toMatchObject({ status: 'failed', failedAt })
+    const reason = (result as { reason: string }).reason
+    expect(events.at(-1)).toEqual({
+      id: 'pi',
+      version: PI_TESTED,
+      phase: 'failed',
+      reason,
+      failedAt
+    })
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([
+      { id: 'pi', version: PI_TESTED, phase: 'failed', reason, failedAt }
+    ])
+  })
+
+  it('a retry that fails again replaces it with its own time; one that succeeds leaves nothing', async () => {
+    const { installer, use, clock } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    await installer.installHarness('pi', 'tested')
+    clock.at = AT + 60_000
+    await installer.installHarness('pi', 'tested')
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([
+      expect.objectContaining({ version: PI_TESTED, failedAt: new Date(AT + 60_000).toISOString() })
+    ])
+    use(piFixture(PI_TESTED))
+    expect(await installer.installHarness('pi', 'tested')).toMatchObject({ status: 'installed' })
+    expect(installer.failedInstalls()).toEqual([])
+  })
+
+  it('any install of the harness that succeeds drops its other versions’ failures', async () => {
+    const other = untested(PI_TESTED)
+    const { installer, use } = swappable(piFixture(PI_TESTED, { reviewed: 'c'.repeat(64) }))
+    await installer.installHarness('pi', 'tested')
+    await vi.waitFor(() => expect(installer.failedInstalls()).toHaveLength(1))
+    // The user moved on: another version installs.
+    use(piFixture(other, { reviewed: 'c'.repeat(64) }))
+    expect(await installer.installHarness('pi', other)).toMatchObject({ status: 'installed' })
+    expect(installer.failedInstalls()).toEqual([])
+  })
+
+  it('keeps no cancellation, and no refusal made before any install ran', async () => {
+    const fx = piFixture(PI_TESTED)
+    const controller = new AbortController()
+    const asset = [...fx.f.routes.keys()].find((u) => u.includes('release-assets'))!
+    fx.f.routes.set(
+      asset,
+      hangingBody(Buffer.from('PK'), () => setTimeout(() => controller.abort(), 10))
+    )
+    const { installer } = swappable(fx)
+    const cancelled = await installer.installHarness('pi', 'tested', { signal: controller.signal })
+    expect(cancelled).toEqual({
+      status: 'failed',
+      id: 'pi',
+      version: PI_TESTED,
+      reason: 'The install was cancelled'
+    })
+    const refused = await installer.installHarness('pi', '0.0.1')
+    expect(refused).toMatchObject({ status: 'failed' })
+    expect('failedAt' in refused).toBe(false)
+    await vi.waitFor(() => expect(installer.activeInstalls()).toEqual([]))
+    expect(installer.failedInstalls()).toEqual([])
+  })
+})
+
 describe('releaseAssetDigest', () => {
   it("reads exactly one asset's sha256 digest from a release record", () => {
     const hex = 'A'.repeat(64)
@@ -753,7 +849,8 @@ describe.skipIf(!AGY_KEY)('Antigravity', () => {
       status: 'failed',
       id: 'antigravity',
       version,
-      reason: `Antigravity ${version} could not be confirmed as Google's build (Developer ID, Team ID EQHXZ8M8AV): it is signed by Team ID ABCDE12345`
+      reason: `Antigravity ${version} could not be confirmed as Google's build (Developer ID, Team ID EQHXZ8M8AV): it is signed by Team ID ABCDE12345`,
+      failedAt: expect.any(String)
     })
     expect(probe.calls).toEqual([])
     expect(invalidated).toEqual([])

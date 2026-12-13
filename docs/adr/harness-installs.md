@@ -391,7 +391,7 @@ rel32` → `jmp rel32` (5 bytes). Nothing else in the binary changes.
   install's `failed` progress and the row's Retry.
 - **The Tested-pin bridge.** While the Tested version is missing (an app update moved the pin and §4's install is
   downloading it), the resolver runs the newest installed version within [floor, ceiling), with the reason
-  "Running Claude Code <x> while <tested> installs". An exact choice never bridges; with nothing in range installed
+  "Running Claude Code <x>: <tested> is not installed". An exact choice never bridges; with nothing in range installed
   the answer is "not installed". The bridged version is the resolver's answer, so GC keeps it.
 - **Floor 2.1.334**, the last JavaScript build: an escape hatch for hosts where the compiled builds do not start
   (CPUs without AVX2/BMI2, `vm.overcommit_memory=2`, a low `ulimit -d`, Rosetta). Its patch is always skipped.

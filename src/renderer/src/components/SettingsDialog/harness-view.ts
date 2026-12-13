@@ -148,6 +148,19 @@ export interface HarnessRowLine {
   title?: string
 }
 
+/**
+ * The version Claude Code's Tested-pin bridge (ADR-127) runs while the
+ * selected one is missing, or null. The row says it whatever the install of
+ * the missing version is doing: none yet, in flight, or failed.
+ */
+export function runsMeanwhile(
+  entry: HarnessStateEntry,
+  versions?: HarnessVersionsResult
+): string | null {
+  const r = entry.resolved
+  return installNeeded(entry, versions) && r.path !== null && r.version ? r.version : null
+}
+
 function runningTitle(entry: HarnessStateEntry): string | undefined {
   const r = entry.resolved
   const parts: string[] = []
@@ -184,7 +197,8 @@ export function rowLine(
   // Code's Tested-pin bridge (ADR-127) runs an older copy meanwhile: say which.
   const need = installNeeded(entry, versions)
   if (need) {
-    const bridge = r.path !== null && r.version ? ` · running ${r.version}` : ''
+    const meanwhile = runsMeanwhile(entry, versions)
+    const bridge = meanwhile ? ` · running ${meanwhile}` : ''
     return {
       state: 'not-installed',
       text: `${need.version ?? 'Latest'} is not installed${bridge}`,

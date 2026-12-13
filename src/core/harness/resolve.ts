@@ -240,7 +240,8 @@ function managedVersion(
     const manifest = harnessManifest(id)
     const newest = installedVersions(id).find((v) => withinRange(manifest, v))
     if (newest) {
-      return { version: newest, note: `Running ${label} ${newest} while ${version} installs` }
+      // Worded to stay true whether or not an install is running (it can have failed).
+      return { version: newest, note: `Running ${label} ${newest}: ${version} is not installed` }
     }
   }
   return { reason: `${label} ${version} is not installed` }

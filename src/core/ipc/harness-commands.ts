@@ -69,7 +69,12 @@ import { HARNESS_IDS, isHarnessId } from '../../shared/harness-types'
 import { loadDetectionCache } from '../harness/detect/detection-cache'
 import { currentElectron } from '../harness/detect/node-choice'
 import { detectionStatus, requestDetection } from '../harness/detect/scheduler'
-import { activeInstalls, installHarness, onInstallProgress } from '../harness/install/installer'
+import {
+  activeInstalls,
+  failedInstalls,
+  installHarness,
+  onInstallProgress
+} from '../harness/install/installer'
 import { availableVersions, latestVersion } from '../harness/install/upstream'
 import {
   checkHarnessUpdates,
@@ -360,6 +365,8 @@ export interface HarnessCommandDeps {
     opts: { signal: AbortSignal; reinstall?: boolean }
   ) => Promise<HarnessInstallResult>
   activeInstalls?: () => HarnessInstallProgress[]
+  /** The installer's kept failures (`failedInstalls`). */
+  failedInstalls?: () => HarnessInstallProgress[]
   latestVersion?: (id: HarnessId) => Promise<string | null>
   availableVersions?: (id: HarnessId) => Promise<string[]>
   /** Can ClaudeUI install `id` on this host (default: `harnessInstallable`)? */
@@ -444,7 +451,10 @@ export function harnessStateSnapshot(deps: HarnessCommandDeps = {}): HarnessStat
   return {
     harnesses,
     detection: { ...(deps.detectionStatus ?? detectionStatus)() },
-    installs: (deps.activeInstalls ?? activeInstalls)(),
+    installs: [
+      ...(deps.activeInstalls ?? activeInstalls)(),
+      ...(deps.failedInstalls ?? failedInstalls)()
+    ],
     updates: (deps.updates ?? defaultUpdates).view(),
     upgradePrompt: upgradePromptView(harnesses, config, deps)
   }

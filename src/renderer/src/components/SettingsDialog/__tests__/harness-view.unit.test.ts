@@ -257,7 +257,7 @@ describe('the row line (one line, the active side only)', () => {
           version: '2.1.339',
           path: '/opt/store/claude/2.1.339/bun-claude',
           available: true,
-          reason: 'Running Claude Code 2.1.339 while 2.1.346 installs'
+          reason: 'Running Claude Code 2.1.339: 2.1.346 is not installed'
         }
       })
       expect(installNeeded(entry)).toEqual({ request: '2.1.346', version: '2.1.346' })
@@ -267,7 +267,7 @@ describe('the row line (one line, the active side only)', () => {
         text: '2.1.346 is not installed · running 2.1.339',
         tone: 'warning'
       })
-      expect(line.title).toContain('Running Claude Code 2.1.339 while 2.1.346 installs')
+      expect(line.title).toContain('Running Claude Code 2.1.339: 2.1.346 is not installed')
     })
 
     it('a System install runs unmodified, on on-device voice', () => {

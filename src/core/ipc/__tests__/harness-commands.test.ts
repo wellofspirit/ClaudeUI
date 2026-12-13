@@ -160,6 +160,7 @@ function nativeInstall(
 function commands(deps: HarnessCommandDeps = {}): Array<Omit<CommandRegistration, 'transport'>> {
   return harnessCommands({
     activeInstalls: () => [],
+    failedInstalls: () => [],
     detectionStatus: () => ({ running: false }),
     latestVersion: async () => null,
     availableVersions: async () => [],
@@ -287,6 +288,29 @@ describe('capabilities (ADR-082 §7)', () => {
 })
 
 describe('harness:state', () => {
+  it('lists installs in flight, then the installer’s kept failures (a boot install no window saw)', async () => {
+    const failed = {
+      id: 'claude' as const,
+      version: '2.1.346',
+      phase: 'failed' as const,
+      reason: 'Could not reach downloads.claude.ai',
+      failedAt: '2026-12-12T10:00:00.000Z'
+    }
+    const snapshot = (await call(
+      registryOf(
+        commands({
+          activeInstalls: () => [{ id: 'pi', version: '0.99.0', phase: 'downloading' }],
+          failedInstalls: () => [failed]
+        })
+      ),
+      'harness:state'
+    )) as HarnessStateSnapshot
+    expect(snapshot.installs).toEqual([
+      { id: 'pi', version: '0.99.0', phase: 'downloading' },
+      failed
+    ])
+  })
+
   it('reports each harness from the files, re-labelling detected installs against this manifest', async () => {
     fakeHarnessInstall(store, 'claude', CLAUDE.tested, {
       versionJson: { version: CLAUDE.tested, patches: ['dictate'] }

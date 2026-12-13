@@ -9,9 +9,10 @@
  * managed selection with no `CLAUDEUI_CLAUDE_CLI` override, on a host
  * ClaudeUI can install Claude Code on. It overrides the update mode's "Ask
  * me" for that one version: without it nothing runs Claude. A failure is the
- * installer's `failed` progress event, which the Installed row shows with its
- * Retry. A no-op under `CLAUDEUI_DISABLE_HARNESS_DETECTION=1` (test runs), as
- * the updater is.
+ * installer's `failed` progress, which the installer keeps (`failedInstalls`)
+ * until an install retries it: it can fail before any window listens, and the
+ * Installed row still shows why, with its Retry. A no-op under
+ * `CLAUDEUI_DISABLE_HARNESS_DETECTION=1` (test runs), as the updater is.
  *
  * It never fetches the same thing again and again: a copy counts only when it
  * is a valid install (its executable is there: an antivirus that quarantined

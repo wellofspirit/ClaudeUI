@@ -184,7 +184,7 @@ describe('Claude Code (ADR-127)', () => {
         dir: newest,
         source: 'managed',
         version: claudePatch(2),
-        reason: `Running Claude Code ${claudePatch(2)} while ${CLAUDE_TESTED} installs`
+        reason: `Running Claude Code ${claudePatch(2)}: ${CLAUDE_TESTED} is not installed`
       })
       expect(harnessAvailable('claude')).toBe(true)
     })
