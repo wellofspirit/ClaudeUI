@@ -233,6 +233,22 @@ function piWants(version: string): HarnessStateSnapshot {
   return s
 }
 
+/** pi's `version` installed and running. */
+function piInstalled(version = '0.87.4'): HarnessStateSnapshot {
+  const s = version === '0.87.4' ? snapshot() : piWants(version)
+  s.harnesses.pi = {
+    ...s.harnesses.pi,
+    resolved: {
+      source: 'managed',
+      version,
+      path: `/opt/store/pi/${version}/pi`,
+      available: true
+    },
+    managed: [{ version, verified: 'publisher', installedAt: '2026-09-30T00:00:00.000Z' }]
+  }
+  return s
+}
+
 async function loaded(): Promise<void> {
   await waitFor(() => expect(screen.getAllByTestId('HarnessRow')).toHaveLength(4))
 }
@@ -661,13 +677,67 @@ describe('the progress pill', () => {
     expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
   })
 
-  it('a finished install leaves the pill and re-reads', async () => {
+  it('a finished install shows Installed until the re-read it starts at once shows it installed', async () => {
     renderPage()
     await loaded()
+    api.harnessState.mockResolvedValue(snapshot({ installs: [progress({})] }))
     fire('harness:install-progress', progress({}))
+    let answer!: (s: HarnessStateSnapshot) => void
+    api.harnessState.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const reads = api.harnessState.mock.calls.length
     fire('harness:install-progress', progress({ phase: 'done' }))
+    // At once, not after the debounce: the host invalidated before it reported `done`.
+    expect(api.harnessState).toHaveBeenCalledTimes(reads + 1)
+    // Never "0.87.4 is not installed" while the read is out (the boot install's flash).
+    expect(line('pi')).toHaveAttribute('data-state', 'installing')
+    expect(line('pi')).toHaveTextContent('Installing 0.87.4 · Installed')
+    expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-phase', 'done')
+    // Finished: nothing to cancel (a cancel now would hide this version's later failures).
+    expect(screen.queryByTestId('HarnessInstallPill.cancel')).toBeNull()
+    await act(async () => answer(piInstalled()))
+    expect(line('pi')).toHaveAttribute('data-state', 'running')
     expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
-    await waitFor(() => expect(api.harnessState).toHaveBeenCalledTimes(2))
+  })
+
+  it('an install this client started shows Installed, not "not installed", until the re-read lands', async () => {
+    api.harnessState.mockResolvedValue(piWants('0.88.0'))
+    let finish!: (r: unknown) => void
+    api.installHarness.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    renderPage()
+    await loaded()
+    fireEvent.click(within(row('pi')).getByTestId('HarnessRow.install'))
+    let answer!: (s: HarnessStateSnapshot) => void
+    api.harnessState.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    await act(async () =>
+      finish({ status: 'installed', id: 'pi', version: '0.88.0', verified: 'publisher' })
+    )
+    expect(line('pi')).toHaveAttribute('data-state', 'installing')
+    expect(line('pi')).toHaveTextContent('Installing 0.88.0 · Installed')
+    await act(async () => answer(piInstalled('0.88.0')))
+    expect(line('pi')).toHaveAttribute('data-state', 'running')
+    expect(screen.queryByTestId('HarnessInstallPill')).toBeNull()
+  })
+
+  it('a finished install whose re-read fails does not stay Installed', async () => {
+    renderPage()
+    await loaded()
+    api.harnessState.mockResolvedValue(snapshot({ installs: [progress({})] }))
+    fire('harness:install-progress', progress({}))
+    api.harnessState.mockRejectedValue(new Error('host gone'))
+    fire('harness:install-progress', progress({ phase: 'done' }))
+    await waitFor(() => expect(screen.queryByTestId('HarnessInstallPill')).toBeNull())
+  })
+
+  it('cancelling a finished install waiting for its re-read does nothing', async () => {
+    renderPage()
+    await loaded()
+    api.harnessState.mockResolvedValue(snapshot({ installs: [progress({})] }))
+    fire('harness:install-progress', progress({}))
+    api.harnessState.mockReturnValue(new Promise(() => {}))
+    fire('harness:install-progress', progress({ phase: 'done' }))
+    await act(async () => harnessStore.cancel('pi', '0.87.4'))
+    expect(api.cancelHarnessInstall).not.toHaveBeenCalled()
+    expect(screen.getByTestId('HarnessInstallPill')).toHaveAttribute('data-phase', 'done')
   })
 
   it('a replayed progress event the snapshot does not list is dropped on the re-read', async () => {

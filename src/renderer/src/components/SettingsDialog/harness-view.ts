@@ -272,8 +272,9 @@ const PHASE_LABEL: Record<HarnessInstallProgress['phase'], string> = {
   failed: 'Failed'
 }
 
-/** 0–100 while a download states its size; null otherwise. */
+/** 0–100 while a download states its size, 100 once done; null otherwise. */
 export function progressPercent(p: HarnessInstallProgress): number | null {
+  if (p.phase === 'done') return 100
   if (p.phase !== 'downloading' || !p.totalBytes || p.receivedBytes === undefined) return null
   return Math.max(0, Math.min(100, Math.round((p.receivedBytes / p.totalBytes) * 100)))
 }

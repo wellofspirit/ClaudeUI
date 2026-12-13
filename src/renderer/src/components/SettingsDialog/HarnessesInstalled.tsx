@@ -590,7 +590,7 @@ function InstallListItem({
             dataId={key}
             onClick={() => harnessStore.dismiss(install.id, install.version)}
           />
-        ) : (
+        ) : install.phase === 'done' ? null : (
           <IconButton
             label="Cancel install"
             testid="HarnessInstallPill.cancel"
@@ -689,13 +689,16 @@ export function HarnessInstallPill({
         >
           {progressText(p)}
         </span>
-        <IconButton
-          label="Cancel install"
-          testid="HarnessInstallPill.cancel"
-          dataId={key}
-          disabled={!writable}
-          onClick={() => void harnessStore.cancel(p.id, p.version)}
-        />
+        {/* Finished, waiting for the re-read (`finishInstall`): nothing to cancel. */}
+        {p.phase !== 'done' && (
+          <IconButton
+            label="Cancel install"
+            testid="HarnessInstallPill.cancel"
+            dataId={key}
+            disabled={!writable}
+            onClick={() => void harnessStore.cancel(p.id, p.version)}
+          />
+        )}
       </div>
     )
   }

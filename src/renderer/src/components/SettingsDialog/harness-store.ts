@@ -18,8 +18,9 @@
  * `harness:install-progress` moves the progress pill between reads, and each
  * re-read reconciles the install list with the snapshot's `installs`: the
  * event ring replays on reconnect, so an in-flight entry the snapshot does not
- * list is dropped. A failure stays (the snapshot lists only installs in
- * flight) until the user dismisses it or retries.
+ * list is dropped. A finished one stays, as `done`, until the read that shows
+ * it installed (`finishInstall`). A failure stays (the snapshot lists only
+ * installs in flight) until the user dismisses it or retries.
  *
  * ## Remote clients
  *
@@ -262,7 +263,11 @@ class HarnessStore {
       this.applySnapshot(snapshot)
     } catch (error) {
       if (seq !== this.readSeq) return
-      this.set({ loadError: ipcErrorMessage(error) })
+      // A finished install waits for a read (`finishInstall`); without one it must not stay "Installed".
+      this.set({
+        loadError: ipcErrorMessage(error),
+        installs: this.state.installs.filter((p) => p.phase !== 'done')
+      })
     }
   }
 
@@ -305,6 +310,28 @@ class HarnessStore {
     this.set({ installs: this.state.installs.filter((p) => installKey(p) !== key) })
   }
 
+  /**
+   * An install finished: it stays listed, as `done`, until the read that
+   * shows the version installed (the host invalidates before it reports
+   * `done`, so a read sent now sees both). Removing it first left the row on
+   * the old snapshot, "<version> is not installed", until that read landed.
+   * `applySnapshot` drops it: the host lists it neither in flight nor failed.
+   */
+  private finishInstall(key: string): void {
+    const at = this.state.installs.find((p) => installKey(p) === key)
+    if (at && at.phase !== 'done') {
+      this.upsertInstall({ id: at.id, version: at.version, phase: 'done' })
+    }
+    this.refreshNow()
+  }
+
+  /** Re-read now, not after the debounce; a read already out is overtaken (`readSeq`). */
+  private refreshNow(): void {
+    if (this.changedTimer) clearTimeout(this.changedTimer)
+    this.changedTimer = null
+    void this.refresh()
+  }
+
   private onProgress(progress: HarnessInstallProgress): void {
     const key = installKey(progress)
     if (this.cancelled.has(key)) {
@@ -316,9 +343,12 @@ class HarnessStore {
     if (progress.phase === 'done') {
       // Only one this client saw in flight: a replayed `done` for an install
       // long finished is not news.
-      if (this.state.installs.some((p) => installKey(p) === key)) this.completed(progress)
-      this.removeInstall(key)
-      this.scheduleRefresh()
+      if (!this.state.installs.some((p) => installKey(p) === key)) {
+        this.scheduleRefresh()
+        return
+      }
+      this.completed(progress)
+      this.finishInstall(key)
       return
     }
     this.upsertInstall(progress)
@@ -399,8 +429,7 @@ class HarnessStore {
       const key = installKey(result)
       if (result.status === 'installed') {
         this.completed(result)
-        this.removeInstall(key)
-        void this.refresh()
+        this.finishInstall(key)
       } else if (this.cancelled.has(key)) {
         this.removeInstall(key)
       } else {
@@ -421,6 +450,9 @@ class HarnessStore {
 
   cancel = async (id: HarnessId, version: string): Promise<void> => {
     const key = installKey({ id, version })
+    // Finished, waiting for its re-read (`finishInstall`): nothing to cancel,
+    // and marking it would hide this version's later failures on this client.
+    if (this.state.installs.some((p) => installKey(p) === key && p.phase === 'done')) return
     this.cancelled.add(key)
     this.removeInstall(key)
     try {
