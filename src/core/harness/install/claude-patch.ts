@@ -40,6 +40,23 @@ export interface PatchRecord {
   patches: string[]
   /** User-readable: why cloud voice is unavailable with this copy. */
   patchSkipped?: string
+  /**
+   * With `patchSkipped`: could installing the same version again apply the
+   * patch (the Installed row's Reinstall)? True for what can change on a second
+   * try: the copy could not be written or signed, or a quick test got no
+   * answer for a reason outside the bytes (no answer in time, could not
+   * start). False for what the same bytes do again: the official binary's own
+   * unexpected answer, the finder's every "no", a patched copy that answered
+   * wrongly or exited.
+   */
+  patchRetryable?: boolean
+  /**
+   * With a skip the matcher decided (the finder's "no", a patched copy that
+   * answered wrongly): the `GATE_MATCHER_REVISION` that decided it. A later
+   * ClaudeUI with a newer matcher may decide otherwise, so it offers Reinstall
+   * again (`sdk/harness.ts`).
+   */
+  patchRevision?: number
   patch?: {
     revision: number
     arch: GateArch
@@ -136,9 +153,14 @@ export async function patchClaudePayload(
     await deps.rename(official, target)
     return record
   }
-  const skip = async (why: string): Promise<PatchRecord> => {
-    log(`voice patch skipped (${why})`)
-    return keepOfficial({ patches: [], patchSkipped: skipped(version, why) })
+  const skip = async (why: string, retryable: boolean, byMatcher = false): Promise<PatchRecord> => {
+    log(`voice patch skipped (${why})${retryable ? '' : ', for good'}`)
+    return keepOfficial({
+      patches: [],
+      patchSkipped: skipped(version, why),
+      patchRetryable: retryable,
+      ...(byMatcher ? { patchRevision: GATE_MATCHER_REVISION } : {})
+    })
   }
 
   const before = await deps.quickTest(official, { signal })
@@ -154,11 +176,18 @@ export async function patchClaudePayload(
     log('dictate already open upstream; installed unmodified')
     return keepOfficial({ patches: ['dictate'] })
   }
-  if (before.outcome === 'broken') return skip(`its voice support answered unexpectedly`)
+  if (before.outcome === 'broken') {
+    // Anthropic's own bytes: an answer repeats on a second download; a run that
+    // did not get that far may not.
+    return before.transient
+      ? skip(`its voice support did not answer: ${before.detail}`, true)
+      : skip(`its voice support answered unexpectedly`, false)
+  }
 
   const match = await deps.findDictateGate(official, arch, { signal })
   signal?.throwIfAborted()
-  if (!match.found) return skip(match.reason)
+  // Only a matcher-bound "no" can change with a newer matcher (`patchRevision`).
+  if (!match.found) return skip(match.reason, false, match.matcherBound === true)
 
   try {
     await fsp.copyFile(official, target, fs.constants.COPYFILE_FICLONE)
@@ -168,16 +197,20 @@ export async function patchClaudePayload(
   } catch (err) {
     signal?.throwIfAborted()
     const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message
-    return skip(`the patched copy could not be written (${code})`)
+    return skip(`the patched copy could not be written (${code})`, true)
   }
   const signed = await deps.signAdHoc(target, { platform, signal })
   signal?.throwIfAborted()
   if (signed.status === 'failed')
-    return skip(`the patched copy could not be signed: ${signed.reason}`)
+    return skip(`the patched copy could not be signed: ${signed.reason}`, true)
 
   const after = await deps.quickTest(target, { signal })
   signal?.throwIfAborted()
-  if (after.outcome !== 'works') return skip(`the patched copy failed its check: ${after.detail}`)
+  if (after.outcome !== 'works') {
+    const why = `the patched copy failed its check: ${after.detail}`
+    // An answer or an exit of its own, not a run cut short: the matcher picked the wrong place.
+    return after.transient ? skip(why, true) : skip(why, false, true)
+  }
 
   // The official binary is no longer needed; a leftover file never fails the install.
   await removeQuietly(official)

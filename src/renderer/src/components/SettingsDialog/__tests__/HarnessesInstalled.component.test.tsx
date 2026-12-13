@@ -508,11 +508,16 @@ describe('writes', () => {
     expect(api.setHarnessSelection).toHaveBeenCalledWith('claude', { source: 'managed' })
   })
 
-  it('a Claude Code copy whose voice patch was skipped offers Reinstall (ADR-127)', async () => {
+  it('a Claude Code copy whose voice patch a second try could apply offers Reinstall (ADR-127)', async () => {
     const skipped =
-      'Cloud voice is unavailable with Claude Code 2.1.280: ClaudeUI could not apply its voice patch (pattern not found).'
+      'Cloud voice is unavailable with Claude Code 2.1.280: ClaudeUI could not apply its voice patch (the patched copy could not be signed: busy).'
     const s = snapshot()
-    s.harnesses.claude = { ...s.harnesses.claude, patches: [], patchSkipped: skipped }
+    s.harnesses.claude = {
+      ...s.harnesses.claude,
+      patches: [],
+      patchSkipped: skipped,
+      patchRetryable: true
+    }
     api.harnessState.mockResolvedValue(s)
     api.installHarness.mockReturnValue(new Promise(() => {}))
     renderPage()
@@ -526,6 +531,40 @@ describe('writes', () => {
     fireEvent.click(reinstall)
     expect(api.installHarness).toHaveBeenCalledWith('claude', '2.1.280', { reinstall: true })
     await waitFor(() => expect(line('claude')).toHaveAttribute('data-state', 'installing'))
+    expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
+  })
+
+  it('a skip that would repeat (no compiled-code image, pattern not found) offers no Reinstall', async () => {
+    const s = snapshot()
+    s.harnesses.claude = {
+      ...s.harnesses.claude,
+      patches: [],
+      patchSkipped:
+        'Cloud voice is unavailable with Claude Code 2.1.280: ClaudeUI could not apply its voice patch (no compiled-code image was found).'
+    }
+    api.harnessState.mockResolvedValue(s)
+    renderPage()
+    await loaded()
+    expect(line('claude')).toHaveTextContent('on-device voice (voice patch skipped)')
+    expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
+  })
+
+  it('a bridged copy offers Install of the Tested version, not Reinstall of itself', async () => {
+    const s = claudeBridged()
+    s.harnesses.claude = {
+      ...s.harnesses.claude,
+      patches: [],
+      patchSkipped: 'skipped',
+      patchRetryable: true
+    }
+    api.harnessState.mockResolvedValue(s)
+    renderPage()
+    await loaded()
+    expect(line('claude')).toHaveTextContent('2.1.280 is not installed · running 2.1.278')
+    expect(within(row('claude')).getByTestId('HarnessRow.install')).toHaveAttribute(
+      'data-id',
+      '2.1.280'
+    )
     expect(within(row('claude')).queryByTestId('HarnessRow.reinstall')).toBeNull()
   })
 
@@ -558,7 +597,8 @@ describe('writes', () => {
         available: true
       },
       patches: [],
-      patchSkipped: 'not ours'
+      patchSkipped: 'not ours',
+      patchRetryable: true
     }
     api.harnessState.mockResolvedValue(s)
     renderPage()

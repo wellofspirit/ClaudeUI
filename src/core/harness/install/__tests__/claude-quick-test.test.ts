@@ -91,22 +91,24 @@ describe('quickTest', () => {
     expect(await run(mode)).toEqual({ outcome: 'broken', detail })
   })
 
-  it('cannot-run: the binary exits before initialize answers', async () => {
-    expect((await run('crash')).outcome).toBe('cannot-run')
+  it('cannot-run: the binary exits before initialize answers (the same bytes would again)', async () => {
+    const r = await run('crash')
+    expect(r.outcome).toBe('cannot-run')
+    expect(r.transient).toBeUndefined()
   })
 
   it('cannot-run: initialize fails', async () => {
     expect(await run('noinit')).toEqual({ outcome: 'cannot-run', detail: 'initialize failed' })
   })
 
-  it('times out as cannot-run before initialize, and as broken after it', async () => {
-    expect((await run('hang', 500)).outcome).toBe('cannot-run')
-    expect((await run('hang-after-init', 500)).outcome).toBe('broken')
+  it('times out as cannot-run before initialize, and as broken after it, both transient', async () => {
+    expect(await run('hang', 500)).toMatchObject({ outcome: 'cannot-run', transient: true })
+    expect(await run('hang-after-init', 500)).toMatchObject({ outcome: 'broken', transient: true })
   })
 
   it('cannot-run: the executable does not exist', async () => {
     const r = await quickTest(path.join(tmp, 'missing'), { tmpRoot: tmp, timeoutMs: 5_000 })
-    expect(r.outcome).toBe('cannot-run')
+    expect(r).toMatchObject({ outcome: 'cannot-run', transient: true })
   })
 
   it('runs in a throwaway home, as its cwd, removed afterwards', async () => {

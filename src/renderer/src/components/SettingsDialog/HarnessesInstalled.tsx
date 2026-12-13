@@ -389,9 +389,15 @@ function HarnessRow({
         }`
       : line.text
   const lineTone = active ? 'normal' : failed ? 'danger' : line.tone
-  // ADR-127: a ClaudeUI copy of Claude Code whose voice patch was skipped can be installed again.
+  // ADR-127: a ClaudeUI copy of Claude Code whose voice patch was skipped for
+  // a reason a second try can change can be installed again. Not while the
+  // Tested-pin bridge runs it: the row's action is then installing Tested.
   const reinstallVersion =
-    id === 'claude' && entry.resolved.source === 'managed' && entry.patchSkipped
+    id === 'claude' &&
+    entry.resolved.source === 'managed' &&
+    entry.patchSkipped &&
+    entry.patchRetryable &&
+    !need
       ? entry.resolved.version
       : null
   const description = (

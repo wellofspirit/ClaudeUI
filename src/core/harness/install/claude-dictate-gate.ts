@@ -37,7 +37,19 @@ export interface GatePatch {
   replacement: Buffer
 }
 
-export type GateMatch = { found: true; patch: GatePatch } | { found: false; reason: string }
+export type GateMatch =
+  | { found: true; patch: GatePatch }
+  | {
+      found: false
+      reason: string
+      /**
+       * A newer matcher (`GATE_MATCHER_REVISION`) could decide otherwise: the
+       * pattern, or an image format it does not read yet. Absent when the file
+       * itself decides: not an executable, another architecture, no image at
+       * all (a JavaScript build).
+       */
+      matcherBound?: true
+    }
 
 /** Bump when the matching rules change: recorded in `version.json` (ADR-127). */
 export const GATE_MATCHER_REVISION = 1
@@ -46,6 +58,9 @@ const MAGIC = Buffer.from('BUNAOT01', 'latin1')
 const HEADER_BYTES = 512
 /** Image format versions whose `size`/`codeOffset`/`codeSize`/`formatVersion` offsets are known. */
 const KNOWN_FORMATS = new Set([5, 6])
+const NEWEST_KNOWN_FORMAT = Math.max(...KNOWN_FORMATS)
+/** Above this, a "format" read after the magic is not an image version (the magic as an immediate in code). */
+const MAX_PLAUSIBLE_FORMAT = 0xff
 const DICT = 0x74636964 // "dict"
 const TATE = 0x65746174 // "tate"
 /** The reject block lies beyond the gate: a target this close is something else. */
@@ -258,8 +273,10 @@ async function findImage(
   fileSize: number,
   windowBytes: number,
   signal: AbortSignal | undefined
-): Promise<Image | null> {
+): Promise<Image | { unknownFormat: number } | null> {
   const step = windowBytes - MAGIC.length
+  // A header whose format is newer than this matcher reads.
+  let unknownFormat: number | null = null
   for (let pos = 0; pos < fileSize; pos += step) {
     throwIfAborted(signal)
     const win = await readAt(fh, pos, Math.min(windowBytes, fileSize - pos))
@@ -273,21 +290,18 @@ async function findImage(
         const codeOffset = u64(head, 40)
         const codeSize = u64(head, 48)
         const room = BigInt(fileSize - at)
-        if (
-          KNOWN_FORMATS.has(format) &&
-          size > 0n &&
-          size <= room &&
-          codeSize > 0n &&
-          codeOffset + codeSize <= size
-        ) {
+        const fits = size > 0n && size <= room && codeSize > 0n && codeOffset + codeSize <= size
+        if (fits && KNOWN_FORMATS.has(format)) {
           return { codeStart: at + Number(codeOffset), codeSize: Number(codeSize) }
         }
+        // Not `fits`: a newer format may move the size fields too.
+        if (format > NEWEST_KNOWN_FORMAT && format <= MAX_PLAUSIBLE_FORMAT) unknownFormat = format
       }
       i = win.indexOf(MAGIC, i + 1)
     }
     await yieldToLoop()
   }
-  return null
+  return unknownFormat === null ? null : { unknownFormat }
 }
 
 export interface FindGateOptions {
@@ -335,6 +349,13 @@ export async function findDictateGate(
     if (windowBytes <= OVERLAP_BYTES * 2) throw new RangeError('windowBytes too small')
     const image = await findImage(fh, size, windowBytes, opts.signal)
     if (!image) return { found: false, reason: 'no compiled-code image was found' }
+    if ('unknownFormat' in image) {
+      return {
+        found: false,
+        reason: `the compiled-code image is format ${image.unknownFormat}, which this ClaudeUI cannot read`,
+        matcherBound: true
+      }
+    }
 
     const gates: Shaped[] = []
     const scan = arch === 'x64' ? x64GatesIn : arm64GatesIn
@@ -352,7 +373,8 @@ export async function findDictateGate(
     if (gates.length !== 1) {
       return {
         found: false,
-        reason: gates.length === 0 ? 'the pattern was not found' : 'the pattern is ambiguous'
+        reason: gates.length === 0 ? 'the pattern was not found' : 'the pattern is ambiguous',
+        matcherBound: true
       }
     }
     const { start, end } = gates[0]

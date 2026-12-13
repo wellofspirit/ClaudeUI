@@ -337,10 +337,13 @@ export interface HarnessStateEntry {
    * Claude Code only (ADR-127): the resolved copy's voice patch, from the
    * `version.json` beside it. `patches` lists `dictate` when cloud voice works;
    * `patchSkipped` says why it does not (a ClaudeUI copy whose patch was
-   * skipped). Both absent for a System install, which has no `version.json`.
+   * skipped), and `patchRetryable` whether installing that version again could
+   * apply it (the row's Reinstall). All absent for a System install, which has
+   * no `version.json`.
    */
   patches?: string[]
   patchSkipped?: string
+  patchRetryable?: boolean
 }
 
 // ── The one-time upgrade sheet (ADR-082 §8; `src/core/harness/upgrade-prompt.ts`) ──

@@ -14,6 +14,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { readHarnessInfo, harnessHasPatch, getCliVersion } from '../harness'
+import { GATE_MATCHER_REVISION } from '../../harness/install/claude-dictate-gate'
 import { locateBunClaude, CLAUDE_CLI_OVERRIDE_ENV } from '../locate'
 
 const BIN = process.platform === 'win32' ? 'bun-claude.exe' : 'bun-claude'
@@ -85,6 +86,35 @@ describe('readHarnessInfo', () => {
     expect([...mixed.patches]).toEqual(['voice-server'])
     expect(mixed.version).toBe('unknown')
     expect(readHarnessInfo(fakeHarness('null')).version).toBe('unknown')
+  })
+
+  it('reads a skipped patch as retryable only when version.json says true (ADR-127)', () => {
+    const skipped = 'Cloud voice is unavailable with Claude Code 2.1.400: …'
+    const read = (extra: object) =>
+      readHarnessInfo(
+        fakeHarness({ version: '2.1.400', patches: [], patchSkipped: skipped, ...extra })
+      )
+    expect(read({ patchRetryable: true })).toMatchObject({
+      patchSkipped: skipped,
+      patchRetryable: true
+    })
+    expect(read({ patchRetryable: false }).patchRetryable).toBeUndefined()
+    // Written before the field existed: the common skips repeat, so no Reinstall.
+    expect(read({}).patchRetryable).toBeUndefined()
+    expect(read({ patchRetryable: 'yes' }).patchRetryable).toBeUndefined()
+    // Decided by an older matcher than this build's: a Reinstall may now patch it.
+    expect(read({ patchRetryable: false, patchRevision: GATE_MATCHER_REVISION - 1 })).toMatchObject(
+      { patchRetryable: true }
+    )
+    expect(
+      read({ patchRetryable: false, patchRevision: GATE_MATCHER_REVISION }).patchRetryable
+    ).toBeUndefined()
+    // Retryable means nothing without a skip.
+    expect(
+      readHarnessInfo(
+        fakeHarness({ version: '2.1.400', patches: ['dictate'], patchRetryable: true })
+      ).patchRetryable
+    ).toBeUndefined()
   })
 
   it('re-reads the file once its mtime moves', () => {

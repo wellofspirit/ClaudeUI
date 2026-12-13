@@ -234,14 +234,14 @@ describe('findDictateGate', () => {
     x64Case(code, 0x800)
     x64Case(code, 0x3000)
     const r = await findDictateGate(write('dup.exe', executable('pe', 'x64', code)), 'x64')
-    expect(r).toEqual({ found: false, reason: 'the pattern is ambiguous' })
+    expect(r).toEqual({ found: false, reason: 'the pattern is ambiguous', matcherBound: true })
   })
 
   it('refuses a gate with only one branch to its reject block', async () => {
     const code = Buffer.alloc(0x4000, 0xcc)
     x64Case(code, 0x1000, 1)
     const r = await findDictateGate(write('one.exe', executable('pe', 'x64', code)), 'x64')
-    expect(r).toEqual({ found: false, reason: 'the pattern was not found' })
+    expect(r).toEqual({ found: false, reason: 'the pattern was not found', matcherBound: true })
   })
 
   it('refuses a file with no anchor', async () => {
@@ -249,7 +249,7 @@ describe('findDictateGate', () => {
       write('none', executable('elf', 'arm64', Buffer.alloc(0x2000))),
       'arm64'
     )
-    expect(r).toEqual({ found: false, reason: 'the pattern was not found' })
+    expect(r).toEqual({ found: false, reason: 'the pattern was not found', matcherBound: true })
   })
 
   it('refuses an executable of another architecture than the platform says', async () => {
@@ -259,14 +259,35 @@ describe('findDictateGate', () => {
     expect(r).toEqual({ found: false, reason: 'the executable is x64, not the expected arm64' })
   })
 
-  it('refuses an unknown image format or a header that does not fit the file', async () => {
+  it('refuses an image format it does not read yet: a newer matcher may (matcherBound)', async () => {
+    const code = Buffer.alloc(0x4000, 0xcc)
+    x64Case(code, 0x1000)
+    const v7 = {
+      found: false,
+      reason: 'the compiled-code image is format 7, which this ClaudeUI cannot read',
+      matcherBound: true
+    }
+    expect(
+      await findDictateGate(write('v7', executable('elf', 'x64', code, { imageFormat: 7 })), 'x64')
+    ).toEqual(v7)
+    // A newer format may lay its header out differently: its version alone decides.
+    const moved = write(
+      'v7-moved',
+      executable('elf', 'x64', code, { imageFormat: 7, sizeOverflow: true })
+    )
+    expect(await findDictateGate(moved, 'x64')).toEqual(v7)
+  })
+
+  it('finds no image in a header that does not fit the file, or with no plausible format', async () => {
     const code = Buffer.alloc(0x4000, 0xcc)
     x64Case(code, 0x1000)
     const noImage = { found: false, reason: 'no compiled-code image was found' }
-    const v7 = write('v7', executable('elf', 'x64', code, { imageFormat: 7 }))
-    expect(await findDictateGate(v7, 'x64')).toEqual(noImage)
     const big = write('big', executable('elf', 'x64', code, { sizeOverflow: true }))
     expect(await findDictateGate(big, 'x64')).toEqual(noImage)
+    const junk = write('junk', executable('elf', 'x64', code, { imageFormat: 0x1234 }))
+    expect(await findDictateGate(junk, 'x64')).toEqual(noImage)
+    const old = write('old', executable('elf', 'x64', code, { imageFormat: 4 }))
+    expect(await findDictateGate(old, 'x64')).toEqual(noImage)
   })
 
   it('refuses a file that is not an executable', async () => {
@@ -306,7 +327,8 @@ describe('findDictateGate', () => {
       const file = write(`edge-two-${delta}`, executable('elf', 'x64', code))
       expect(await findDictateGate(file, 'x64', { windowBytes: 0x1400 })).toEqual({
         found: false,
-        reason: 'the pattern is ambiguous'
+        reason: 'the pattern is ambiguous',
+        matcherBound: true
       })
     }
   })
@@ -320,7 +342,8 @@ describe('findDictateGate', () => {
     await applyGatePatch(file, first.patch)
     expect(await findDictateGate(file, 'x64')).toEqual({
       found: false,
-      reason: 'the pattern was not found'
+      reason: 'the pattern was not found',
+      matcherBound: true
     })
     const again = await findDictateGate(file, 'x64', {
       substitute: { fileOffset: first.patch.fileOffset, bytes: first.patch.original }

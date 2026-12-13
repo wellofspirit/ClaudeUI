@@ -9,7 +9,8 @@
  *
  * Source: `version.json` beside the binary, written by the installer
  * (`harness/install/sources.ts`, `claude-patch.ts`): `version`, `patches`
- * (`['dictate']` when cloud voice works) and `patchSkipped` (why it does not).
+ * (`['dictate']` when cloud voice works), `patchSkipped` (why it does not) and
+ * `patchRetryable` (whether installing the same version again could apply it).
  * A System install ships no version.json, so it reads as version `'unknown'`
  * with no patches, which is what it is to us.
  *
@@ -17,6 +18,7 @@
  */
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { GATE_MATCHER_REVISION } from '../harness/install/claude-dictate-gate'
 import { onHarnessChanged, resolveHarness } from '../harness/resolve'
 import { locateBunClaude } from './locate'
 
@@ -27,6 +29,16 @@ export interface HarnessInfo {
   readonly patches: ReadonlySet<string>
   /** User-readable: why the installer skipped the patch on this copy. */
   readonly patchSkipped?: string
+  /**
+   * With `patchSkipped`: installing the same version again could apply the
+   * patch. True when version.json says so (`patchRetryable: true`), or when an
+   * older matcher than this build's decided the skip (`patchRevision` below
+   * `GATE_MATCHER_REVISION`). A version.json written before either field
+   * existed reads as not retryable: the common skips repeat (a JavaScript
+   * build, a pattern that moved), and a needless Reinstall downloads the whole
+   * binary again to the same state.
+   */
+  readonly patchRetryable?: boolean
 }
 
 const UNKNOWN: HarnessInfo = Object.freeze({
@@ -45,17 +57,24 @@ function parse(text: string): HarnessInfo {
     return UNKNOWN
   }
   if (meta === null || typeof meta !== 'object') return UNKNOWN
-  const { version, patches, patchSkipped } = meta as {
+  const { version, patches, patchSkipped, patchRetryable, patchRevision } = meta as {
     version?: unknown
     patches?: unknown
     patchSkipped?: unknown
+    patchRetryable?: unknown
+    patchRevision?: unknown
   }
+  const skipped = typeof patchSkipped === 'string' && patchSkipped !== ''
+  const retryable =
+    patchRetryable === true ||
+    (typeof patchRevision === 'number' && patchRevision < GATE_MATCHER_REVISION)
   return {
     version: typeof version === 'string' && version !== '' ? version : 'unknown',
     patches: new Set(
       Array.isArray(patches) ? patches.filter((p): p is string => typeof p === 'string') : []
     ),
-    ...(typeof patchSkipped === 'string' && patchSkipped !== '' ? { patchSkipped } : {})
+    ...(skipped ? { patchSkipped } : {}),
+    ...(skipped && retryable ? { patchRetryable: true } : {})
   }
 }
 
@@ -110,11 +129,16 @@ export function harnessHasPatch(name: string): boolean {
 }
 
 /** The spawned binary's patch state, for the Installed page (`harness:state`). */
-export function harnessPatchState(): { patches: string[]; patchSkipped?: string } {
+export function harnessPatchState(): {
+  patches: string[]
+  patchSkipped?: string
+  patchRetryable?: boolean
+} {
   const info = spawnedInfo()
   return {
     patches: [...info.patches],
-    ...(info.patchSkipped ? { patchSkipped: info.patchSkipped } : {})
+    ...(info.patchSkipped ? { patchSkipped: info.patchSkipped } : {}),
+    ...(info.patchRetryable ? { patchRetryable: true } : {})
   }
 }
 

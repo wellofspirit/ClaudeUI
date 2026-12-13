@@ -377,8 +377,12 @@ rel32` → `jmp rel32` (5 bytes). Nothing else in the binary changes.
 - **Skip and tell.** No pattern, or a clone that fails its test, skips the patch: the install succeeds with the
   official binary, `version.json` records `patches: []` and `patchSkipped` (user-readable), the `done` progress
   carries it as a notice, and the Installed row offers **Reinstall** (a fresh download and attempt; a copy in use
-  fails it with "close the sessions running it"). `version.json` records the patch itself
-  (`{revision, arch, fileOffset, original, replacement}`) so it can be re-checked.
+  fails it with "close the sessions running it") only when a second try could change the outcome: `version.json`'s
+  `patchRetryable` (the clone could not be written or signed, or a test got no answer in time or could not start),
+  or a skip an older matcher decided (`patchRevision` below the current revision). An answer, or an exit of its own,
+  repeats for the same bytes, and a row the Tested-pin bridge runs offers Install instead (changed 2026-12-13:
+  Reinstall was offered after every skip, re-downloading the whole binary to the same state). `version.json` records
+  the patch itself (`{revision, arch, fileOffset, original, replacement}`) so it can be re-checked.
 - Tests use synthetic, hand-assembled fixtures only: no bytes of Anthropic's binary are committed. CI checks the
   real bytes on every runner (`scripts/verify-claude-install.mjs`: installed, patched, a fresh quick test answers,
   and the patched bytes are exactly the one gate the matcher finds with the original laid back in memory).

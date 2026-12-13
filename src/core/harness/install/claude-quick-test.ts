@@ -29,6 +29,13 @@ export interface QuickTestResult {
   outcome: QuickTestOutcome
   /** Why, for the log (never user audio or credentials). */
   detail: string
+  /**
+   * The run got no answer for a reason outside the bytes (no answer in time,
+   * could not start: an antivirus scan, a held file), so a second run can
+   * differ. Absent when the binary answered, or exited on its own: the same
+   * bytes do that again.
+   */
+  transient?: true
 }
 
 export interface QuickTestOptions {
@@ -134,7 +141,11 @@ export async function quickTest(
     return await exchange(child, opts)
   } catch (err) {
     if (opts.signal?.aborted) throw err
-    return { outcome: 'cannot-run', detail: err instanceof Error ? err.message : String(err) }
+    return {
+      outcome: 'cannot-run',
+      detail: err instanceof Error ? err.message : String(err),
+      transient: true
+    }
   } finally {
     if (child) await stop(child, opts.exitWaitMs ?? EXIT_WAIT_MS)
     try {
@@ -164,11 +175,15 @@ function exchange(child: ChildProcess, opts: QuickTestOptions): Promise<QuickTes
       opts.signal?.removeEventListener('abort', onAbort)
       resolve(result)
     }
-    const failRun = (detail: string): void =>
-      done({ outcome: initialized ? 'broken' : 'cannot-run', detail })
+    const failRun = (detail: string, transient: boolean): void =>
+      done({
+        outcome: initialized ? 'broken' : 'cannot-run',
+        detail,
+        ...(transient ? { transient: true as const } : {})
+      })
 
     const timer = setTimeout(
-      () => failRun('no answer in time'),
+      () => failRun('no answer in time', true),
       opts.timeoutMs ?? QUICK_TEST_TIMEOUT_MS
     )
     const onAbort = (): void => {
@@ -180,8 +195,8 @@ function exchange(child: ChildProcess, opts: QuickTestOptions): Promise<QuickTes
     if (opts.signal?.aborted) return onAbort()
     opts.signal?.addEventListener('abort', onAbort, { once: true })
 
-    child.on('error', (err) => failRun(`could not start: ${err.message}`))
-    child.on('exit', (code, signal) => failRun(`exited (${signal ?? code})`))
+    child.on('error', (err) => failRun(`could not start: ${err.message}`, true))
+    child.on('exit', (code, signal) => failRun(`exited (${signal ?? code})`, false))
     child.stdin?.on('error', () => {
       // EPIPE when the child died: the exit handler reports it.
     })
@@ -214,7 +229,8 @@ function exchange(child: ChildProcess, opts: QuickTestOptions): Promise<QuickTes
 
     void (async () => {
       const init = await ask('init', { subtype: 'initialize' })
-      if (init.subtype !== 'success') return failRun('initialize failed')
+      if (init.subtype !== 'success')
+        return done({ outcome: 'cannot-run', detail: 'initialize failed' })
       initialized = true
       const start = await ask('start', { subtype: 'dictate', op: 'start', language: 'en' })
       if (start.subtype === 'error') {

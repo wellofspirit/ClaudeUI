@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { applyGatePatch, type GateMatch } from '../claude-dictate-gate'
+import { GATE_MATCHER_REVISION, applyGatePatch, type GateMatch } from '../claude-dictate-gate'
 import { ClaudeCannotRunError, patchClaudePayload, type PatchDeps } from '../claude-patch'
 import type { QuickTestOutcome } from '../claude-quick-test'
 
@@ -41,9 +41,12 @@ const MATCH: GateMatch = {
   }
 }
 
+/** A quick-test stub outcome; `~` marks a run that failed instead of answering (`transient`). */
+type Stubbed = QuickTestOutcome | `${QuickTestOutcome}~`
+
 function deps(opts: {
-  before: QuickTestOutcome
-  after?: QuickTestOutcome
+  before: Stubbed
+  after?: Stubbed
   match?: GateMatch
   sign?: 'ok' | 'skipped' | 'failed'
 }): PatchDeps & { tested: string[] } {
@@ -52,8 +55,11 @@ function deps(opts: {
     tested,
     quickTest: async (exe) => {
       tested.push(path.basename(exe))
-      const outcome = tested.length === 1 ? opts.before : (opts.after ?? 'works')
-      return { outcome, detail: `stub ${outcome}` }
+      const stub = tested.length === 1 ? opts.before : (opts.after ?? 'works')
+      const outcome = stub.replace('~', '') as QuickTestOutcome
+      return stub.endsWith('~')
+        ? { outcome, detail: `stub ${outcome}, no answer`, transient: true }
+        : { outcome, detail: `stub ${outcome}` }
     },
     findDictateGate: async () => opts.match ?? MATCH,
     applyGatePatch,
@@ -107,41 +113,118 @@ describe('patchClaudePayload', () => {
     ).rejects.toBeInstanceOf(ClaudeCannotRunError)
   })
 
+  const noGate = (reason: string, matcherBound = false): GateMatch =>
+    matcherBound ? { found: false, reason, matcherBound } : { found: false, reason }
+
+  // retryable: can installing the same version again apply it (the row's Reinstall)?
+  // byMatcher: the matcher decided, so a newer matcher revision re-offers it.
   it.each([
-    [
-      'the official binary answers unexpectedly',
-      { before: 'broken' as const },
-      /answered unexpectedly/
-    ],
-    [
-      'no pattern is found',
-      {
+    {
+      label: 'the official binary answers unexpectedly',
+      opts: { before: 'broken' as const },
+      why: /answered unexpectedly/,
+      retryable: false,
+      byMatcher: false
+    },
+    {
+      label: 'the official binary stops answering after it started',
+      opts: { before: 'broken~' as const },
+      why: /did not answer: stub broken, no answer/,
+      retryable: true,
+      byMatcher: false
+    },
+    {
+      label: 'no pattern is found',
+      opts: { before: 'unsupported' as const, match: noGate('the pattern was not found', true) },
+      why: /the pattern was not found/,
+      retryable: false,
+      byMatcher: true
+    },
+    {
+      label: 'the image has a format this matcher does not read yet',
+      opts: {
         before: 'unsupported' as const,
-        match: { found: false, reason: 'the pattern was not found' } as GateMatch
+        match: noGate('the compiled-code image is format 7, which this ClaudeUI cannot read', true)
       },
-      /the pattern was not found/
-    ],
-    [
-      'the patched copy fails its check',
-      { before: 'unsupported' as const, after: 'broken' as const },
-      /failed its check: stub broken/
-    ],
-    [
-      'the patched copy cannot be signed',
-      { before: 'unsupported' as const, sign: 'failed' as const },
-      /could not be signed: no codesign/
-    ]
-  ])('skips the patch and ships the official binary when %s', async (_label, opts, why) => {
-    const { official, target } = setup()
-    const record = await patchClaudePayload(input(), deps(opts))
-    expect(record.patches).toEqual([])
-    expect(record.patchSkipped).toMatch(why)
-    expect(record.patchSkipped).toMatch(
-      /^Cloud voice is unavailable with Claude Code 2\.1\.400: .*on-device transcription\.$/
-    )
-    expect(fs.readFileSync(target)).toEqual(OFFICIAL)
-    expect(fs.existsSync(official)).toBe(false)
-  })
+      why: /format 7/,
+      retryable: false,
+      byMatcher: true
+    },
+    {
+      label: 'the build has no compiled-code image (a JavaScript build such as 2.1.334)',
+      opts: { before: 'unsupported' as const, match: noGate('no compiled-code image was found') },
+      why: /no compiled-code image/,
+      retryable: false,
+      byMatcher: false
+    },
+    {
+      label: 'the executable is for another architecture',
+      opts: {
+        before: 'unsupported' as const,
+        match: noGate('the executable is arm64, not the expected x64')
+      },
+      why: /not the expected x64/,
+      retryable: false,
+      byMatcher: false
+    },
+    {
+      label: 'the patched copy answers wrongly',
+      opts: { before: 'unsupported' as const, after: 'broken' as const },
+      why: /failed its check: stub broken/,
+      retryable: false,
+      byMatcher: true
+    },
+    {
+      label: 'the patched copy still refuses dictate',
+      opts: { before: 'unsupported' as const, after: 'unsupported' as const },
+      why: /failed its check: stub unsupported/,
+      retryable: false,
+      byMatcher: true
+    },
+    {
+      label: 'the patched copy does not answer in time',
+      opts: { before: 'unsupported' as const, after: 'broken~' as const },
+      why: /failed its check: stub broken, no answer/,
+      retryable: true,
+      byMatcher: false
+    },
+    {
+      label: 'the patched copy could not be started (a held file, an antivirus scan)',
+      opts: { before: 'unsupported' as const, after: 'cannot-run~' as const },
+      why: /failed its check: stub cannot-run, no answer/,
+      retryable: true,
+      byMatcher: false
+    },
+    {
+      label: 'the patched copy exits on its own before it answers',
+      opts: { before: 'unsupported' as const, after: 'cannot-run' as const },
+      why: /failed its check: stub cannot-run/,
+      retryable: false,
+      byMatcher: true
+    },
+    {
+      label: 'the patched copy cannot be signed',
+      opts: { before: 'unsupported' as const, sign: 'failed' as const },
+      why: /could not be signed: no codesign/,
+      retryable: true,
+      byMatcher: false
+    }
+  ])(
+    'skips the patch and ships the official binary when $label',
+    async ({ opts, why, retryable, byMatcher }) => {
+      const { official, target } = setup()
+      const record = await patchClaudePayload(input(), deps(opts))
+      expect(record.patches).toEqual([])
+      expect(record.patchRetryable).toBe(retryable)
+      expect(record.patchRevision).toBe(byMatcher ? GATE_MATCHER_REVISION : undefined)
+      expect(record.patchSkipped).toMatch(why)
+      expect(record.patchSkipped).toMatch(
+        /^Cloud voice is unavailable with Claude Code 2\.1\.400: .*on-device transcription\.$/
+      )
+      expect(fs.readFileSync(target)).toEqual(OFFICIAL)
+      expect(fs.existsSync(official)).toBe(false)
+    }
+  )
 
   it('skips the patch, keeping the official binary, when the copy cannot be written', async () => {
     const { official, target } = setup()
@@ -152,6 +235,7 @@ describe('patchClaudePayload', () => {
     const record = await patchClaudePayload(input(), d)
     expect(record.patches).toEqual([])
     expect(record.patchSkipped).toMatch(/could not be written \(ENOSPC\)/)
+    expect(record.patchRetryable).toBe(true)
     expect(fs.readFileSync(target)).toEqual(OFFICIAL)
     expect(fs.existsSync(official)).toBe(false)
     expect(d.tested).toEqual(['claude-official'])
