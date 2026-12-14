@@ -1195,9 +1195,10 @@ export class OpencodeSession extends BaseSession {
       this.seedDispatchedCosts()
       this.sendStatusLine()
       const history = convertOpencodeHistory(rows, children)
+      const transcripts = Object.entries(history.subagentMessages)
       logger.info(
         'OpencodeSession',
-        `Replaying ${history.messages.length} stored messages for ${info.id}`
+        `Replaying ${history.messages.length} stored messages and ${transcripts.length} subagent transcripts for ${info.id}`
       )
       for (const message of history.messages) {
         this.rememberOpencodeMessage(message)
@@ -1209,6 +1210,18 @@ export class OpencodeSession extends BaseSession {
             this.recordToolOutcome(block.toolUseId, block.isError ? 'error' : 'ok')
         }
       }
+      // The children's transcripts, then their runs' ends, after the parent's messages so
+      // each lands under the call that ran it (pi's replay does the same). Without them the
+      // host holds only the parent's turns, and every client that syncs from it after a
+      // resume (a web client, a reload) shows those cards without their transcripts. Not
+      // into messageHistory: the judge reads the parent's own turns, and the children's
+      // trajectories are `childJudge`'s (seeded above). Both folds are idempotent (an upsert
+      // by message id; a notification merges per call and run), so a client that already
+      // holds them from its own cold load is unchanged.
+      for (const [toolUseId, messages] of transcripts)
+        this.send('session:subagent-message-batch', { toolUseId, messages })
+      for (const notification of history.taskNotifications)
+        this.send('session:task-notification', notification)
     } catch (err) {
       logger.warn('OpencodeSession', `replayStoredHistory failed for ${info.id}: ${errText(err)}`)
     }
