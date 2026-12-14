@@ -642,12 +642,19 @@ export async function loadResumedTranscript(
     // The FORK anchor is passed straight through: without it a fork painted the
     // parent's post-anchor turns above an engine resumed from the truncated
     // prefix. Absent loads the whole transcript, as canonical's own seed does.
-    const { messages, taskNotifications, activeTasks, customTitle, statusLine, warnings } =
-      await window.api.loadSessionHistory(
-        resume.resumeSessionId,
-        projectKey,
-        resume.resumeSessionAt
-      )
+    const {
+      messages,
+      taskNotifications,
+      activeTasks,
+      customTitle,
+      statusLine,
+      warnings,
+      subagentMessages
+    } = await window.api.loadSessionHistory(
+      resume.resumeSessionId,
+      projectKey,
+      resume.resumeSessionAt
+    )
     const state = useSessionStore.getState()
     const session = state.sessions[routingId]
     if (!session) return
@@ -656,6 +663,9 @@ export async function loadResumedTranscript(
       cwd: resume.cwd ?? session.cwd,
       messages,
       taskNotifications,
+      // opencode's and pi's children come back inline, as canonical's own seed takes them;
+      // Claude's load per agent in the background, so its read has none.
+      ...(subagentMessages ? { subagentMessages } : {}),
       ...(activeTasks ? { activeTasks } : {}),
       ...(statusLine ? { statusLine } : {})
     })

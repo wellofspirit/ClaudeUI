@@ -49,17 +49,24 @@ export async function seedCanonicalTranscript(
         ? claudeProjectKeyFor(resumeSessionId, cwd)
         : cwdToProjectKey(cwd)
     const contentFirst = (engineId ?? 'claude') === 'claude' && !resumeSessionAt
-    const { messages, taskNotifications, statusLine, activeTasks } = await loadSessionHistory(
-      resumeSessionId,
-      projectKey,
-      resumeSessionAt,
-      engineId,
-      contentFirst ? { deferStatusLine: true } : undefined
-    )
+    const { messages, taskNotifications, statusLine, activeTasks, subagentMessages } =
+      await loadSessionHistory(
+        resumeSessionId,
+        projectKey,
+        resumeSessionAt,
+        engineId,
+        contentFirst ? { deferStatusLine: true } : undefined
+      )
     syncCore.seedSession(routingId, {
       cwd,
       messages,
       taskNotifications,
+      // The children's transcripts a reader returns inline (opencode, pi). Claude's stay
+      // in their sidecar files and come back per agent, so it has none here. Without them
+      // a session respawned after an idle exit (the exit evicted canonical's transcript,
+      // and the reconnect replays nothing) shows every subagent card empty to a client
+      // that syncs from the host.
+      ...(subagentMessages ? { subagentMessages } : {}),
       // The X-Agents still running (ADR-105 §5): a resumed parent's cards and roster.
       ...(activeTasks ? { activeTasks } : {}),
       ...(statusLine ? { statusLine } : {}),

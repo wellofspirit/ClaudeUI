@@ -85,3 +85,28 @@ describe('seedCanonicalTranscript — content-first for a non-fork Claude resume
     expect(syncCore.getCanonicalState().sessions[RID].statusLine).toEqual(held)
   })
 })
+
+describe('seedCanonicalTranscript — subagent transcripts a reader returns inline', () => {
+  const child = { id: 'msg_c0', role: 'assistant' as const, content: [], timestamp: 1 }
+
+  it('seeds them, so a client that syncs after an idle exit and respawn still sees each card', async () => {
+    readSessionHistory.mockResolvedValueOnce({
+      messages: [],
+      taskNotifications: [],
+      customTitle: null,
+      statusLine: null,
+      agentIdToToolUseId: {},
+      warnings: [],
+      subagentMessages: { call_old: [child] }
+    } as never)
+    await seedCanonicalTranscript(RID, 'sess', '/r/repo', undefined, 'opencode')
+    expect(syncCore.getCanonicalState().sessions[RID].subagentMessages).toEqual({
+      call_old: [child]
+    })
+  })
+
+  it('a reader with none (Claude: its transcripts load per agent) leaves the map empty', async () => {
+    await seedCanonicalTranscript(RID, 'sess', '/r/repo', undefined, 'claude')
+    expect(syncCore.getCanonicalState().sessions[RID].subagentMessages).toEqual({})
+  })
+})

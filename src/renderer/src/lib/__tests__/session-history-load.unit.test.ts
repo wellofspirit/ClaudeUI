@@ -485,6 +485,19 @@ describe('a fill that live events already beat', () => {
 
     expect(store().sessions['sess'].activeTasks).toEqual({ toolu_1: record })
   })
+
+  it('keeps the subagent transcripts an opencode or pi read returns inline', async () => {
+    evictedEntry([], { sdkActive: true })
+    const child = { id: 'c1', role: 'assistant', content: [], timestamp: 1 }
+    loadSessionHistory.mockResolvedValue({
+      ...(history('h1') as object),
+      subagentMessages: { call_old: [child] }
+    })
+
+    await loadResumedTranscript('sess', { resumeSessionId: 'sess' })
+
+    expect(store().sessions['sess'].subagentMessages).toEqual({ call_old: [child] })
+  })
 })
 
 describe('a sidebar click on a parent whose X-Agent still runs (ADR-105 §5)', () => {

@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onHostPlatform } from '../../../test/helpers/host-platform'
 import { foldOutputs, normalizeTranscript } from '../../../test/helpers/opencode-v2-transcript'
 import { subscribeWindowToSync } from '../../../test/helpers/sync-subscriber-window'
-import { clearSyncSubscribersForTests } from '../../services/sync-host'
+import { clearSyncSubscribersForTests, syncCore } from '../../services/sync-host'
 import type { OpencodeFeedItem } from '../opencode-event-stream'
 import type { OpencodeEvent } from '../protocol-v2/events'
 
@@ -802,6 +802,9 @@ describe('lifecycle', () => {
     // The catch-up read ran (activeSessions first) and re-emitted nothing old.
     expect(h.client.activeSessions).toHaveBeenCalled()
     expect(payloads('session:message').filter((m) => m.id === 'msg_a0')).toHaveLength(1)
+    // No subagent ran: nothing to replay beyond the parent's own turns.
+    expect(payloads('session:subagent-message-batch')).toEqual([])
+    expect(payloads('session:task-notification')).toEqual([])
     // Only ClaudeUI's own stale item is cancelled; another client's is not ours.
     expect(h.client.cancelInbox).toHaveBeenCalledWith(SID, `${CLAUDEUI_INBOX_PREFIX}stale`)
     expect(h.client.cancelInbox).not.toHaveBeenCalledWith(SID, 'msg_other_client')
@@ -5161,6 +5164,35 @@ describe('a reopened chat resumes a stored child', () => {
       metadata: { sessionID: OLD, status: 'running' }
     })
   ]
+
+  it('the replay carries the stored child’s transcript and its run’s end, after the parent’s messages', async () => {
+    syncCore.resetCanonicalForTests()
+    syncCore.emit('session:created', ['route-1', { cwd: CWD, resumeSessionId: SID }])
+    await reopened()
+    expect(payloads('session:subagent-message-batch')).toEqual([
+      { toolUseId: 'call_old', messages: [expect.objectContaining({ id: 'msg_c0' })] }
+    ])
+    expect(payloads('session:task-notification')).toEqual([
+      expect.objectContaining({ toolUseId: 'call_old', status: 'completed' })
+    ])
+    // The parent's call first, so the transcript lands under a card the replica already holds.
+    const channels = sent.map(([channel]) => channel)
+    const parent = sent.findIndex(
+      ([channel, , data]) =>
+        channel === 'session:message' && (data as { id?: string }).id === 'msg_a0'
+    )
+    expect(parent).toBeGreaterThanOrEqual(0)
+    expect(channels.indexOf('session:subagent-message-batch')).toBeGreaterThan(parent)
+    expect(channels.indexOf('session:task-notification')).toBeGreaterThan(
+      channels.indexOf('session:subagent-message-batch')
+    )
+    // What a client syncing from the host after the resume is handed.
+    const canonical = syncCore.getCanonicalState().sessions['route-1']
+    expect(canonical.subagentMessages.call_old?.map((m) => m.id)).toEqual(['msg_c0'])
+    expect(canonical.taskNotifications).toEqual([
+      expect.objectContaining({ toolUseId: 'call_old', status: 'completed' })
+    ])
+  })
 
   it('the resuming call is the child’s next run', async () => {
     await reopened()
