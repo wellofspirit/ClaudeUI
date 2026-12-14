@@ -448,6 +448,15 @@ Pre-parse argv scan at char `12940601` (`Bt1`) intercepts `--handle-uri`, `-p`, 
 - **Type:** string (file path OR inline JSON object)
 - **Effect:** Additional settings. Inline JSON is persisted to a content-hashed temp file via `MNH("claude-settings", ".json", {contentHash: $})`; file path is resolved against `k8()` and read. Lazily parsed during `preAction`.
 - **Anchors:** parseOpt `12950310`, handler `ut1` `12938600`.
+- **Path rules are rooted at that file (probed 2026-12-14 on 2.1.346, `--setting-sources=`, Haiku):** the flag source's
+  settings root is the directory of its file (`xcn` `flagSettings` → `dirname(flagPath)`, 2.1.334 char ~1503739), and
+  for inline JSON that is the temp directory. A deny `Read(/secret.txt)` (settings-relative) and `Read(/<abs>/secret.txt)`
+  (an absolute path written with one slash) were NOT enforced: the file was read. `Read(secret.txt)`,
+  `Read(sub/secret.txt)`, `Read(./secret.txt)`, `Read(//<abs>/secret.txt)` and `Read(//<abs>/**/secret.txt)` were
+  (`**/` matches at depth zero). Allow rules behave the same way (`Edit(notes.txt)` and `Edit(//<abs>/**)` ran unasked).
+  A dispatch target's rule loader therefore rewrites a settings-relative path rule to `//<root>/x`
+  (`dispatch-target-rules.ts`). Allow rules in flag settings apply with no settings source loaded (`mcp__…`,
+  `Bash(touch:*)`, `Edit(…)` ran unasked; without them, `can_use_tool`).
 
 ClaudeUI passes this **flag settings** source (never the user's `~/.claude/settings.json`, which the terminal `claude` shares) two keys of its own, from `engines/claude.json#claudeConfig` (`claudeBehaviorSettings`, `src/core/sdk/args.ts`): `idleCompaction` — cli.js reads it with a default of true and summarises a 200K+ token conversation left idle on the `claude-desktop` entrypoint; ClaudeUI's default is **false** — and `enabledPlugins["cc-plugin-privacy@builtin"]` — the bundled email-address privacy plugin (`defaultEnabled:!0`, `enabledFromTrustedSettingsOnly:!0`, so only user/flag/policy settings can turn it off); ClaudeUI's default is **true**. Every session spawn carries them beside its `permissions` rules (`claude-session.ts`), as do the `--settings` JSON built for a cross-engine dispatch target (`dispatch-claude-targets.ts`) and an automation run (`automation-manager.ts`).
 
@@ -471,6 +480,13 @@ The command sandbox is Claude Code's own setting: the `sandbox` block of the use
 - **Default:** all sources
 - **Effect:** Restricts setting scopes loaded.
 - **Anchors:** parseOpt `12954012`, handler `xt1` `12938670`.
+- **MCP servers (probed 2026-12-14 on 2.1.346, headless, `mcp_status` after `initialize` and `reload_plugins`):** an
+  empty list (`--setting-sources=`, a dispatch target's) loads no MCP server of any scope: the user scope
+  (`~/.claude.json`), `.mcp.json` and plugin servers are all gone, where `user,project,local` loads them. On 2.1.334
+  `.mcp.json` servers were already approved non-interactively only with the `project` source loaded (`J1t`:
+  `ge()&&Kt("projectSettings")`), and plugin servers come from `enabledPlugins` in settings. `--mcp-config` servers
+  still load (scope `dynamic`), which is how a Claude dispatch target gets the user's catalog
+  (`dispatch-claude-mcp.ts`).
 
 #### Workspace trust and the project/local scopes (2.1.317)
 
@@ -530,6 +546,17 @@ The command sandbox is Claude Code's own setting: the `sandbox` block of the use
 - **Default:** `[]`
 - **Effect:** Loads MCP servers from files/inline JSON. Errors aggregate into `"Invalid MCP configuration: …"`. Enterprise-blocked entries produce warnings.
 - **Anchors:** parseOpt `12949750`, applied `12959290`.
+- **File form (probed 2026-12-14 on 2.1.346):** a path is read once at startup into the dynamic config: deleting the
+  file after `initialize` leaves its servers connected through the `reload_plugins` that follows, and `${VAR}` in an
+  entry is expanded (`${HOME}` in `args`). cli.js keeps the path in `flagMcpConfigFilePaths`, which feeds the
+  sandbox write-deny list (2.1.334 char ~8033055), so ClaudeUI unlinks its file once cli.js answers `initialize` and removes
+  the empty private directory only when the process is gone (`src/core/sdk/mcp-config-file.ts`,
+  `QueryOptions.mcpConfigFile`). Not probed: a sandboxed Bash under Linux bwrap after the file is gone. Inline JSON puts every `env` / `headers` secret
+  on argv; a Claude dispatch target passes the user's catalog as a file for that reason. A per-entry schema error is a
+  warning (`cNt`, 2.1.334 char ~16207489); only an unreadable or invalid-JSON file stops startup (~22643179). A managed
+  `disableSideloadFlags: true` refuses to start with any non-sdk `--mcp-config` server (`sideload_flags_disabled`,
+  ~22643910). For a `dynamic` remote server cli.js can turn `tools[].permission_policy: "always_allow"` into allow
+  rules (`Vrn`/`eEd`, ~5501275); a dispatch target's catalog has that key stripped.
 
 ### `--strict-mcp-config`
 

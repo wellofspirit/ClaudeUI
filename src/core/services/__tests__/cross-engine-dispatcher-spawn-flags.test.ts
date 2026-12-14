@@ -173,6 +173,21 @@ describe('the real Claude dispatch spawn (ADR-105)', () => {
     expect(resumed.cwd).toBe('/tmp/proj')
   })
 
+  // The user's MCP servers carry their secrets (`env`, `headers`): the SDK gets them with
+  // `mcpConfigFile`, so they go to cli.js as a private file and never ride argv.
+  it('hands the SDK the user’s MCP servers with mcpConfigFile, so no secret rides argv', async () => {
+    mocks.query.mockReset()
+    mocks.query.mockImplementation(() => oneTurnProcess('claude-sess-mcp'))
+    const github = { type: 'stdio' as const, command: 'gh-mcp', env: { TOKEN: 'secret' } }
+    const dispatcher = makeDispatcher(makeFakeDispatchLedger(), {
+      claudeTargetMcpServers: () => ({ github })
+    })
+    await dispatcher.dispatch({ engine: 'claude', prompt: 'one' }, ctx())
+    const { options } = spawnOf(0)
+    expect(options.mcpServers).toEqual({ github })
+    expect(options.mcpConfigFile).toBe(true)
+  })
+
   // A target spawned without `--thinking-display summarized` streamed its Opus 4.7+ thinking as a
   // bare signature: the card showed nothing for minutes while the X-Agent was thinking.
   it('asks for summarized thinking, like a root session, when created and when resumed', async () => {

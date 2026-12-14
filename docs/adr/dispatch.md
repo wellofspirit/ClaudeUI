@@ -60,8 +60,37 @@ routes that prefix to the dispatcher, not to the session, and the answer resolve
 
 - A target never has its own approval UI and never decides a forwarded ask by itself; with no judge the card is the
   human's. Child sessions of a target (opencode task children) are registered so their asks are forwarded too.
-- Every target carries the user's deny and ask rules, never the allow rules (ADR-085 §2), and the host's robust matcher
-  runs on every forwarded ask: a denied command is refused and an ask-rule command reaches the human in every mode.
+- Every target carries the user's deny and ask rules (ADR-085 §2), and the host's robust matcher runs on every
+  forwarded ask: a denied command is refused and an ask-rule command reaches the human in every mode.
+- **A target follows the user's allow rules**, as a native subagent does on every engine (cli.js shares the session's
+  permission context with its subagents; opencode's follow the parent, ADR-085 ruling 4; pi's share the ladder). They
+  are the dispatcher's own allows in the target's project (`targetAllowRules`, `dispatch-target-rules.ts`): user-scope
+  allows, plus the project and local allows of the rule directories (the dispatcher's, its origin's, the target's)
+  whose `claudeProjectKey` is the target's, and only while that project is trusted (`hasTrustDialogAccepted`, the key
+  cli.js gates allows on). A worktree shares its main checkout's key; a target in another repository takes none of
+  the dispatching repository's (an MCP rule matches a server by name). Never for a restricted caller's dispatch, never
+  a rule naming one of ClaudeUI's own servers or every server at once (the report and the message to the dispatcher
+  stay under the classifier, and dispatch stays impossible), never the user's "allow for this session" clicks.
+  - pi and opencode targets apply them in their ladders and compiled rulesets as their sessions do, and in a judged
+    auto mode a narrow allow skips the judge through the same `allowRuleAction` hook a session passes (ADR-085 §4;
+    never for the X-Agent's own message). Antigravity targets read them through the same `rules()` as a session.
+  - A Claude target gets them in `--settings` beside deny and ask, so cli.js applies them with session parity
+    (an allow returns before auto's classifier; auto strips the classifier-bypassing shapes itself). A target runs
+    `default` under a plan parent (ADR-088), so plan's precedence over edit and command allows (ADR-085 ruling 7) is
+    kept on the process: a spawn under plan holds back the `Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`Bash`/
+    `PowerShell` allows and adds them with `apply_flag_settings` once the parent leaves plan; entering plan with them
+    in force adds an ask of each same rule, which outranks that allow and nothing else (a read-only command still
+    runs unasked). cli.js merges flag-settings arrays (probed on 2.1.346), so nothing is removed live: after the
+    parent leaves plan those calls ask again (a `dontAsk` target is denied them) until the process is respawned at
+    the X-Agent's next run, and a switch lands at the next pull point (turn start or an ask). A failed apply is rolled
+    back and retried at the next pull point.
+  - Path rules reach a Claude target anchored: cli.js stores inline `--settings` in a temp file and roots a
+    settings-relative rule (`Read(/x)`) there, so it never matched (probed: `Read(/secret.txt)` read the file); the
+    rule loader rewrites it to `//<root>/x` against its own settings root for every target (`targetClaudeRulesFor`).
+    Bare, `./` and middle-slash rules were already enforced.
+  - Residuals: a Claude target's allows are fixed at spawn (a revoked allow holds until it respawns); a `dontAsk`
+    target now runs allowed calls instead of denying them; an allowed Bash call never reaches the host's §1 check in
+    `awaitClaudeTargetApproval`, exactly as in an interactive Claude session.
 - A target parked on an unanswered forwarded approval counts as alive for the inactivity limit, and the answer starts a
   fresh window. The absolute limit keeps running while parked, deliberately.
 - A give-up path (timeout, stop, caller abort) dismisses the target's pending approval cards.
@@ -404,7 +433,8 @@ Rejected: a push-based mode notification (a new seam through every session class
   refused with a clear message before anything spawns; restoring the directory makes it resumable again.
 - **Rules union.** A target's deny and ask rules are the union of the rules for the dispatcher's directory and for the
   target's, parent first. They only tighten: a worktree target never loses the parent's `.claude/settings.local.json`
-  rules. Allow rules are empty in every target ruleset (ADR-033, ADR-085).
+  rules. Allow rules are not a union: only those of the target's own trusted project count (ADR-033's approval
+  forwarding, "A target follows the user's allow rules").
 
 ### Amendment of 2026-10-24: a target's additional directories are its workspace
 
@@ -470,7 +500,9 @@ enabled, and it ran at Claude Code's own default effort.
   target whose earlier result is still being delivered. This is the binding a target's `--settings` rules and
   `--add-dir` scope have (ADR-108).
 - **Nothing else changes.** A target still loads no settings source, gets no hosted tools, and keeps its own
-  permission mode and rule handling (ADR-033, ADR-085, ADR-088).
+  permission mode and rule handling (ADR-033, ADR-085, ADR-088). It does get the user's MCP servers: the shared
+  catalog for its directory, as a private `--mcp-config` file (ADR-096, `shared-catalogs.md`), since with no
+  settings source cli.js loads none.
 - **A dead process says why.** Claude Code explains a refusal to start on stderr, so the failure a target's
   run reports quotes the last lines its process wrote there.
 - **An automation run is bound the same way** (added 2026-11-13). It is the other Claude Code process of ClaudeUI's

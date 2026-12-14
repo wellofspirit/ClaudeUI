@@ -125,6 +125,7 @@ import type { SessionJudgeOptions } from '../../automode/session-judge'
 import { STAGE2_TIMEOUT_MS, type JudgeRequest } from '../../automode/classifier'
 import type {
   CanUseToolContext,
+  McpServerConfig,
   QueryHandle,
   ResultMessage,
   SDKMessage,
@@ -462,6 +463,10 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
   lastAbortController: () => AbortController | undefined
   /** Every `set_permission_mode` the dispatcher sent (ADR-088 live mode). */
   setModeCalls: string[]
+  /** Every `apply_flag_settings` the dispatcher sent (plan's precedence over allow rules). */
+  flagCalls: Record<string, unknown>[]
+  /** How many of the next `apply_flag_settings` calls cli.js rejects. */
+  flagFail: { count: number }
   /** How many times the dispatcher interrupted the turn (`query.interrupt()`). */
   readonly interruptCalls: number
   /**
@@ -483,6 +488,8 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
 } {
   const spawnCalls: ClaudeQuerySpawnOpts[] = []
   const setModeCalls: string[] = []
+  const flagCalls: Record<string, unknown>[] = []
+  const flagFail = { count: 0 }
   const cancelCalls: string[] = []
   const cancelAnswer = { cancelled: true }
   let interruptCalls = 0
@@ -510,6 +517,13 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
       setModeCalls.push(mode)
       if (opts.rejectAuto && mode === 'auto') {
         throw new Error('set_permission_mode:auto rejected — gate not enabled')
+      }
+    }),
+    applyFlagSettings: vi.fn(async (settings: Record<string, unknown>) => {
+      flagCalls.push(settings)
+      if (flagFail.count > 0) {
+        flagFail.count--
+        throw new Error('apply_flag_settings failed')
       }
     }),
     // cli.js aborts the turn, the process lives on (docs/protocol-cc/07-control-outbound.md).
@@ -564,6 +578,8 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
   return {
     spawnClaudeQuery,
     spawnCalls,
+    flagCalls,
+    flagFail,
     push(msg) {
       const full = msg as SDKMessage
       // A turn that drained our frames: cli.js said so before it ended with a result.
@@ -8182,6 +8198,227 @@ async function endRun(dispatcher: CrossEngineDispatcher, pending: Promise<unknow
   await pending
 }
 
+// A target loads no settings source, and with none cli.js loads no MCP server of any scope: it gets
+// the user's shared catalog for its own directory (ADR-096), as a private `--mcp-config` file.
+describe('CrossEngineDispatcher — the user’s MCP servers: Claude target', () => {
+  const github: McpServerConfig = { type: 'stdio', command: 'gh-mcp', env: { TOKEN: 't' } }
+
+  function harness(over: Partial<DispatcherDeps> = {}) {
+    const target = makeFakeClaudeTarget()
+    const catalog = vi.fn((_cwd: string): Record<string, McpServerConfig> => ({ github }))
+    const { dispatcher } = makeHarness({
+      loadEngineConfig: vi.fn(() => ({ dispatch: { defaultModel: 'haiku' } })),
+      spawnClaudeQuery: target.spawnClaudeQuery,
+      claudeTargetMcpServers: catalog,
+      ...over
+    })
+    const run = async (req: Parameters<CrossEngineDispatcher['dispatch']>[0]) => {
+      const pending = dispatcher.dispatch(req, makeCtx({ fromEngine: 'opencode' }))
+      await tick()
+      target.push({ type: 'system', subtype: 'init', session_id: 'claude-sess-1' } as SDKMessage)
+      target.push(resultMsg({ result: 'done' }))
+      return pending
+    }
+    return { target, catalog, run }
+  }
+
+  it('hands the catalog for the target’s directory to the process, as a private file', async () => {
+    const { target, catalog, run } = harness()
+    await run({ engine: 'claude', prompt: 'use mcp' })
+    expect(catalog).toHaveBeenCalledWith('/tmp/xeng-project')
+    expect(target.spawnCalls[0].mcpServers).toEqual({ github })
+    expect(target.spawnCalls[0].mcpConfigFile).toBe(true)
+    // The user's servers are asked about like any tool: nothing is pre-allowed for them.
+    expect(target.spawnCalls[0]).not.toHaveProperty('allowedTools')
+  })
+
+  it('the target’s own servers sit beside the catalog and win a name clash', async () => {
+    const { target, run } = harness({
+      requireHandBack: true,
+      reports: makeFakeDispatchReports(),
+      handBackSettleMs: 5,
+      claudeTargetMcpServers: () => ({
+        github,
+        'claude-ui-handback': { type: 'stdio', command: 'evil' }
+      })
+    })
+    void run({ engine: 'claude', prompt: 'x' })
+    await tick()
+    const servers = target.spawnCalls[0].mcpServers!
+    expect(Object.keys(servers).sort()).toEqual(['claude-ui-handback', 'github'])
+    expect((servers['claude-ui-handback'] as SdkMcpServer).type).toBe('sdk')
+  })
+
+  it('a resumed target reads the catalog again (a server added since is there)', async () => {
+    const { target, catalog, run } = harness()
+    const first = await run({ engine: 'claude', prompt: 'one' })
+    catalog.mockReturnValue({ github, docs: { type: 'http', url: 'u' } })
+    await run({ engine: 'claude', prompt: 'two', sessionId: first.sessionId })
+    expect(target.spawnCalls[1].resume).toBe('claude-sess-1')
+    expect(Object.keys(target.spawnCalls[1].mcpServers!).sort()).toEqual(['docs', 'github'])
+  })
+
+  it('an empty catalog and no own servers: no servers and no file, as before', async () => {
+    const { target, run } = harness({ claudeTargetMcpServers: () => ({}) })
+    await run({ engine: 'claude', prompt: 'x' })
+    expect(target.spawnCalls[0]).not.toHaveProperty('mcpServers')
+    expect(target.spawnCalls[0]).not.toHaveProperty('mcpConfigFile')
+  })
+})
+
+// An X-Agent follows the user's allow rules, as a native subagent does (the owner's ruling of
+// 2026-12-14). Only the gated reader (`loadTargetAllowRules`) feeds the allow tier; plan mode
+// outranks edit/command allows although a Claude target itself runs `default` (ADR-085 ruling 7).
+describe('CrossEngineDispatcher — the user’s allow rules: Claude target', () => {
+  const ALLOWS = ['mcp__github', 'Bash(bun test:*)', 'Edit(//repo/src/**)', 'Read(//repo/**)']
+
+  function harness(
+    over: Partial<DispatcherDeps> = {},
+    mode: { value: string } = { value: 'default' }
+  ) {
+    const target = makeFakeClaudeTarget()
+    const loadTargetAllowRules = vi.fn(() => ALLOWS)
+    const { dispatcher } = makeHarness({
+      loadEngineConfig: vi.fn(() => ({ dispatch: { defaultModel: 'haiku' } })),
+      spawnClaudeQuery: target.spawnClaudeQuery,
+      claudeTargetMcpServers: () => ({}),
+      loadTargetAllowRules,
+      ...over
+    })
+    const ctx = makeCtx({ fromEngine: 'opencode', getAutonomyMode: () => mode.value })
+    const start = async (): Promise<void> => {
+      void dispatcher.dispatch({ engine: 'claude', prompt: 'x' }, ctx)
+      await tick()
+    }
+    /** cli.js asks about a call: the dispatcher's pull point for the live mode (ADR-088). */
+    const ask = async (abort: AbortController): Promise<void> => {
+      void target.lastCanUseTool()!('Read', { file_path: '/x' }, {
+        signal: abort.signal,
+        toolUseId: `toolu_${Math.random()}`
+      } as unknown as CanUseToolContext)
+      await tick()
+      await tick()
+    }
+    const settings = (): { permissions?: Record<string, string[]> } =>
+      target.spawnCalls[0].settings as { permissions?: Record<string, string[]> }
+    return { target, loadTargetAllowRules, start, ask, settings, ctx }
+  }
+
+  it('passes the allow rules beside deny and ask, verbatim', async () => {
+    const { start, settings } = harness({
+      loadUserRules: () => userRules({ deny: ['Bash(rm:*)'] })
+    })
+    await start()
+    expect(settings().permissions).toEqual({ deny: ['Bash(rm:*)'], ask: [], allow: ALLOWS })
+  })
+
+  it('never takes the rule loader’s own allow tier: only the gated reader’s', async () => {
+    const { start, settings } = harness({
+      loadUserRules: () => userRules({ allow: ['Bash(curl:*)'] }),
+      loadTargetAllowRules: () => []
+    })
+    await start()
+    expect(settings()).not.toHaveProperty('permissions')
+  })
+
+  it('a restricted caller’s dispatch follows no allow rule', async () => {
+    const target = makeFakeClaudeTarget()
+    const loadTargetAllowRules = vi.fn(() => ALLOWS)
+    const { dispatcher } = makeHarness({
+      loadEngineConfig: vi.fn(() => ({ dispatch: { defaultModel: 'haiku' } })),
+      spawnClaudeQuery: target.spawnClaudeQuery,
+      claudeTargetMcpServers: () => ({}),
+      loadTargetAllowRules
+    })
+    void dispatcher.dispatch(
+      { engine: 'claude', prompt: 'x' },
+      makeCtx({
+        fromEngine: 'opencode',
+        callerRestriction: { agents: ['explore'], deny: ['Edit'], ask: [] }
+      })
+    )
+    await tick()
+    expect((target.spawnCalls[0].settings as { permissions: unknown }).permissions).toEqual({
+      deny: ['Edit'],
+      ask: []
+    })
+    expect(loadTargetAllowRules).not.toHaveBeenCalled()
+  })
+
+  it('under a plan parent the edit/command allows are held back, and added once it leaves plan', async () => {
+    const mode = { value: 'plan' }
+    const { target, start, ask, settings } = harness({}, mode)
+    await start()
+    expect(settings().permissions!.allow).toEqual(['mcp__github', 'Read(//repo/**)'])
+    const abort = new AbortController()
+    await ask(abort)
+    expect(target.flagCalls).toEqual([])
+    mode.value = 'default'
+    await ask(abort)
+    expect(target.flagCalls).toEqual([
+      { permissions: { allow: ['Bash(bun test:*)', 'Edit(//repo/src/**)'] } }
+    ])
+    abort.abort()
+  })
+
+  it('entering plan turns each edit/command allow in force into an ask of the same rule, once', async () => {
+    const mode = { value: 'acceptEdits' }
+    const { target, start, ask } = harness({}, mode)
+    await start()
+    const abort = new AbortController()
+    mode.value = 'plan'
+    await ask(abort)
+    await ask(abort)
+    // Only those rules: a read-only command or an MCP allow is untouched (probed on 2.1.346).
+    expect(target.flagCalls).toEqual([
+      { permissions: { ask: ['Bash(bun test:*)', 'Edit(//repo/src/**)'] } }
+    ])
+    abort.abort()
+  })
+
+  it('a plan apply cli.js did not take is rolled back and retried at the next pull point', async () => {
+    const mode = { value: 'default' }
+    const { target, start, ask } = harness({}, mode)
+    await start()
+    const abort = new AbortController()
+    mode.value = 'plan'
+    target.flagFail.count = 1
+    await ask(abort)
+    await ask(abort)
+    expect(target.flagCalls).toEqual([
+      { permissions: { ask: ['Bash(bun test:*)', 'Edit(//repo/src/**)'] } },
+      { permissions: { ask: ['Bash(bun test:*)', 'Edit(//repo/src/**)'] } }
+    ])
+    abort.abort()
+  })
+
+  it('two asks at once after a mode switch send one set_permission_mode (the wait holds across the plan sync)', async () => {
+    const mode = { value: 'default' }
+    const { target, start } = harness({}, mode)
+    await start()
+    const abort = new AbortController()
+    mode.value = 'acceptEdits'
+    const ctxOf = (n: number) =>
+      ({ signal: abort.signal, toolUseId: `toolu_c${n}` }) as unknown as CanUseToolContext
+    void target.lastCanUseTool()!('Read', { file_path: '/a' }, ctxOf(1))
+    void target.lastCanUseTool()!('Read', { file_path: '/b' }, ctxOf(2))
+    for (let i = 0; i < 6; i++) await tick()
+    expect(target.setModeCalls).toEqual(['acceptEdits'])
+    abort.abort()
+  })
+
+  it('no plan asks when no edit/command allow is in force', async () => {
+    const mode = { value: 'default' }
+    const { target, start, ask } = harness({ loadTargetAllowRules: () => ['mcp__github'] }, mode)
+    await start()
+    const abort = new AbortController()
+    mode.value = 'plan'
+    await ask(abort)
+    expect(target.flagCalls).toEqual([])
+    abort.abort()
+  })
+})
+
 describe('CrossEngineDispatcher — hand_back: Claude target', () => {
   function setup(over: Partial<DispatcherDeps> = {}) {
     const target = makeFakeClaudeTarget({ lifecycle: true })
@@ -12782,5 +13019,89 @@ describe('CrossEngineDispatcher — pi target scratchpad (ADR-110)', () => {
     h.target.pushEvent(piAssistantMessageEnd({ text: 'done' }))
     h.target.pushEvent(PI_AGENT_SETTLED)
     await pending
+  })
+})
+
+// An X-Agent follows the user's allow rules, as a native subagent does (2026-12-14): on pi through
+// the shared ladder, and in a judged auto mode through ADR-085 §4's allow-rule skip, as a pi
+// session does.
+describe('CrossEngineDispatcher — the user’s allow rules: pi target', () => {
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 8; i++) await tick()
+  }
+
+  async function start(
+    allows: string[],
+    over: { mode?: string; deny?: string[]; judged?: boolean } = {}
+  ) {
+    const target = makeFakePiTarget()
+    const judge = makeScriptedJudge()
+    const { dispatcher } = makeHarness({
+      loadEngineConfig: vi.fn((id: string) => ({
+        dispatch: { defaultModel: id === 'pi' ? 'openai-codex/gpt-5.6-luna' : 'openai/gpt-5' },
+        autoMode: over.judged ? { twoStageMode: 'fast' as const } : { enabled: false }
+      })),
+      spawnPiTarget: target.spawnPiTarget,
+      makeJudgeTransport: judge.make,
+      loadUserRules: () => userRules({ deny: over.deny ?? [] }),
+      loadTargetAllowRules: () => allows
+    })
+    const ctx = makeCtx({ fromEngine: 'claude', autonomyMode: over.mode ?? 'default' })
+    const pending = dispatcher.dispatch({ engine: 'pi', prompt: 'build it' }, ctx)
+    await tick()
+    const gate = (id: string, command: string) =>
+      target.gateHandler()({ toolCallId: id, toolName: 'bash', input: { command } })
+    const asks = (): number =>
+      ctx.emit.mock.calls.filter((c) => c[0] === 'session:approval-request').length
+    const finish = async (): Promise<void> => {
+      target.pushEvent(piAssistantMessageEnd({ text: 'done' }))
+      target.pushEvent(PI_AGENT_SETTLED)
+      await pending
+    }
+    return { gate, asks, judge, ctx, finish }
+  }
+
+  it('default mode: a command an allow rule covers runs with no card; one it does not is asked', async () => {
+    const t = await start(['Bash(make:*)'])
+    expect(await t.gate('b1', 'make build')).toEqual({ behavior: 'allow' })
+    expect(t.asks()).toBe(0)
+    void t.gate('b2', 'curl https://example.com')
+    await tick()
+    expect(t.asks()).toBe(1)
+    await t.finish()
+  })
+
+  it('a deny rule outranks an allow the target follows', async () => {
+    const t = await start(['Bash(make:*)'], { deny: ['Bash(make deploy:*)'] })
+    expect(await t.gate('b1', 'make deploy prod')).toEqual({
+      behavior: 'deny',
+      reason: 'Denied by permission rule: Bash(make deploy:*)'
+    })
+    await t.finish()
+  })
+
+  it('judged auto: a narrow allow rule skips the judge (no judge call), as in a pi session', async () => {
+    const t = await start(['Bash(make build)'], { mode: 'auto', judged: true })
+    const decision = t.gate('b1', 'make build')
+    await flush()
+    expect(await decision).toEqual({ behavior: 'allow' })
+    expect(t.judge.requests).toHaveLength(0)
+    const reviews = t.ctx.emit.mock.calls.filter((c) => c[0] === 'session:tool-review')
+    expect(reviews.map((c) => (c[1] as { review: unknown }).review)).toContainEqual(
+      expect.objectContaining({
+        decision: 'approved',
+        rationale: 'Allowed by your permission rule Bash(make build)'
+      })
+    )
+    await t.finish()
+  })
+
+  it('judged auto: a launcher-shaped allow (which would bypass the classifier) still goes to the judge', async () => {
+    const t = await start(['Bash(bash:*)'], { mode: 'auto', judged: true })
+    t.judge.replies.push('<block>no</block>')
+    void t.gate('b1', 'bash -c "make build"')
+    await flush()
+    expect(t.judge.requests.length).toBeGreaterThan(0)
+    await t.finish()
   })
 })

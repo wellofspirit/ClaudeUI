@@ -1,6 +1,6 @@
 # Permissions: modes, rule ladders and path containment
 
-Governs: `src/core/permissions/`, `src/core/pi/permission-engine.ts`, `src/core/pi/pi-path-scope.ts`, `src/core/pi/pi-scratchpad.ts`, `src/core/pi/PiSession.ts`, `src/core/opencode/permission-v2.ts`, `src/core/opencode/permission-compiler.ts`, `src/core/opencode/host-precheck.ts`, `src/core/opencode/session-allows.ts`, `src/core/opencode/broad-bash-globs.ts`, `src/core/opencode/subagent-permissions.ts`, `src/core/automode/allow-rule-skip.ts`, `src/core/automode/allow-rule-gate.ts`, `src/core/automode/agent-control-paths.ts`, `src/core/services/claude-settings.ts`, `src/core/services/dispatch-pi-targets.ts`, `src/core/services/dispatch-opencode-targets.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/core/services/cross-engine-dispatcher.ts`, `src/shared/permission-modes.ts`
+Governs: `src/core/permissions/`, `src/core/pi/permission-engine.ts`, `src/core/pi/pi-path-scope.ts`, `src/core/pi/pi-scratchpad.ts`, `src/core/pi/PiSession.ts`, `src/core/opencode/permission-v2.ts`, `src/core/opencode/permission-compiler.ts`, `src/core/opencode/host-precheck.ts`, `src/core/opencode/session-allows.ts`, `src/core/opencode/broad-bash-globs.ts`, `src/core/opencode/subagent-permissions.ts`, `src/core/automode/allow-rule-skip.ts`, `src/core/automode/allow-rule-gate.ts`, `src/core/automode/agent-control-paths.ts`, `src/core/services/claude-settings.ts`, `src/core/services/dispatch-pi-targets.ts`, `src/core/services/dispatch-opencode-targets.ts`, `src/core/services/dispatch-claude-targets.ts`, `src/core/services/cross-engine-dispatcher.ts`, `src/core/services/dispatch-target-rules.ts`, `src/core/pi/allow-rule-action.ts`, `src/core/opencode/allow-rule-action.ts`, `src/shared/permission-modes.ts`
 
 What a session may do without asking, on every engine: the four autonomy modes and the default a new session
 starts in, how the user's Claude permission rules (`allow`/`ask`/`deny`, `additionalDirectories`) are shared and
@@ -159,10 +159,13 @@ card, `source: 'rule'`); §1 ask goes to the human, never the judge; then the en
   set, then (plan only) a user allow covering a plan-read-only command, then continue (judge in auto, else the card).
   Scopes are read fresh per ask, so a settings edit binds the next ask. An internal failure answers ask, never allow.
 - ADR-084's read-only checker re-checks Bash deny/ask rules through §1, so the bypass and the ladders cannot disagree.
-- **Dispatch targets:** opencode and pi targets get the user's deny/ask rules (never allow rules; ADR-033, and
-  ADR-108 for the union of the dispatcher's and the target's directories); Claude targets get
-  `settings.permissions.{deny, ask}` (cli.js honours them even under `bypassPermissions`) plus §1 in
-  `awaitClaudeTargetApproval`. Target CHILD sessions are registered so their asks are forwarded and never park.
+- **Dispatch targets:** every target gets the user's deny/ask rules (ADR-108 for the union of the dispatcher's and the
+  target's directories) and the allow rules of its own trusted project (`targetAllowRules`; `dispatch.md`, "A target
+  follows the user's allow rules"); pi and opencode apply them in their ladders, and a judged target skips the judge
+  for a narrow allow as a session does (§4). Claude targets get `settings.permissions.{deny, ask, allow}` (cli.js
+  honours deny/ask even under `bypassPermissions`), with settings-relative path rules anchored to `//<root>/…`, plus
+  §1 in `awaitClaudeTargetApproval` for every call cli.js still asks about (an allowed Bash call no longer reaches it,
+  as in a session). Target CHILD sessions are registered so their asks are forwarded and never park.
 
 ### §3 Engine-side first lines: an engine-side allow never beats a deny/ask
 
@@ -573,7 +576,8 @@ spelling, so calls are judged as outside paths (an ask, never an allow: fails sa
 The ladder takes the user's effective mode and whether a judge is on. `auto`/`full` with the judge on decide from the
 Accept Edits base with allow rules stripped; with it off they decide from the `default` base with the user's full rule
 set (their allow rules are how they stop being asked). opencode gates a judge-off auto like `default`. A pi dispatch
-target keeps its allow-free target rules and, with the judge off, asks like `default`, not allow-all (ADR-088).
+target keeps its target rules (deny/ask, and the allow rules of its own trusted project, `dispatch.md`) and, with the
+judge off, asks like `default`, not allow-all (ADR-088).
 
 ### Session allows never stand in for the judge (ADR-110 §4)
 

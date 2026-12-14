@@ -362,7 +362,11 @@ Merge arbitrary settings into the `flagSettings` layer. `null` values delete key
 
 **Side effects:**
 
-- Merges `{...prev, ...settings}`, deletes null-valued keys.
+- Merges `{...prev, ...settings}`, deletes null-valued keys. **Probed 2026-12-14 on 2.1.346** (`get_settings` and a live
+  Bash call): the merge is deep and arrays are UNIONED, so `permissions: { allow: [] }` and `permissions: { allow: null }`
+  both leave an earlier `allow` entry in force; sending `allow: ["B"]` over `["A"]` gives both. Rules can be added
+  live but not removed. An `ask: ["Bash", "Edit", …]` added this way outranks an `allow` already there (the call asks),
+  which is how a Claude dispatch target keeps plan's precedence over edit/command allows (`dispatch.md`).
 - Persists via `O76(merged)`.
 - `model` key special-cased — updates `l2()`.
 - Notifies `LE.notifyChange('flagSettings')`. In 2.1.317 (`wI`) the notify is skipped only when all four of these hold:

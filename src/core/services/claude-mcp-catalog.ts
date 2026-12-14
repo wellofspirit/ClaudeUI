@@ -88,6 +88,17 @@ export function bridgedServerName(name: string): string {
   return name.replace(/[^A-Za-z0-9_-]/g, '_')
 }
 
+/**
+ * A server name ClaudeUI keeps for its own tools (`claudeui`, `claude-ui`, `claude-ui-mockup`,
+ * `claude-ui-collab`, `claude-ui-sessions`, a dispatch target's `claude-ui-handback`, …): a user
+ * server of that name is never handed to an agent beside them, and a rule naming one is ClaudeUI's
+ * policy, not the user's MCP. Pass the name as cli.js spells it (`bridgedServerName`). The same
+ * test as the Antigravity bridge's reserved check.
+ */
+export function isClaudeUiServerName(name: string): boolean {
+  return /^claude[-_]?ui/i.test(name)
+}
+
 // ---------------------------------------------------------------------------
 // Entry validation (R7)
 // ---------------------------------------------------------------------------

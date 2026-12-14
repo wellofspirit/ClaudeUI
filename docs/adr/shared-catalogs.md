@@ -1,6 +1,6 @@
 # Shared catalogs: MCP servers, agent definitions and skills across engines
 
-Governs: `src/core/services/claude-mcp-catalog.ts`, `src/core/services/claude-plugin-mcp.ts`, `src/core/services/claude-skill-catalog.ts`, `src/core/services/claude-skill-invoke.ts`, `src/core/agents/`, `src/core/pi/pi-mcp-bridge.ts`, `src/core/pi/pi-skill-bridge.ts`, `src/core/opencode/claude-agent-shim.ts`, `src/core/opencode/claude-mcp-bridge.ts`
+Governs: `src/core/services/claude-mcp-catalog.ts`, `src/core/services/claude-plugin-mcp.ts`, `src/core/services/claude-skill-catalog.ts`, `src/core/services/claude-skill-invoke.ts`, `src/core/agents/`, `src/core/pi/pi-mcp-bridge.ts`, `src/core/pi/pi-skill-bridge.ts`, `src/core/opencode/claude-agent-shim.ts`, `src/core/opencode/claude-mcp-bridge.ts`, `src/core/services/dispatch-claude-mcp.ts`
 
 The rule the three decisions share: an opencode or pi session gets what a Claude session in the same folder would
 load (MCP servers, agent definitions, skills and legacy commands), resolved host-side the way cli.js resolves them,
@@ -104,6 +104,22 @@ nested calls and resumes. `mcp__...` entries in `tools` / `disallowedTools` are 
 form (`mcp__my-srv__get-issue` -> `mcp__my_srv__get_issue`, a bare `mcp__github` -> `mcp__github__*`). The dispatcher's
 pi TARGET registers the catalog for the dispatch cwd too, gated by the target's gate (user deny/ask rules with
 `mcpRuleKey`, then the target judge); MCP tools are not a recursion path, a target still never gets `dispatch_agent`.
+
+### Claude dispatch targets: the catalog as a private `--mcp-config` file
+
+A Claude X-Agent loads no settings source (`--setting-sources=`), and with none cli.js loads no MCP server of any scope
+(probed on 2.1.346: user, project and plugin servers are all gone). So it gets the catalog for its own directory like
+the other engines' targets (`claudeTargetMcpServers`, `dispatch-claude-mcp.ts`), read at every spawn, new or resumed,
+as `--mcp-config` servers (`dynamic` scope). On the way in: disabled entries and ClaudeUI's own server names
+(`isClaudeUiServerName`) are dropped, its own `hand_back` and `session_message` servers win a clash, and
+`tools[].permission_policy` is stripped (under `dynamic` scope cli.js can turn `"always_allow"` into an allow rule, so a
+repository's `.mcp.json` would grant itself one). Under a managed `disableSideloadFlags: true` it gets none (cli.js
+would refuse to start); MDM and server-delivered policy are not read. The servers reach cli.js as a private file
+(`mcpConfigFile`, `src/core/sdk/mcp-config-file.ts`: directory 0700, file 0600), never as inline JSON on argv, where an
+`env` or `headers` secret would be readable by other local users. The file is unlinked once cli.js answers
+`initialize` (a `Read(~/.claude.json)` deny would not cover the copy); its empty directory goes with the process, and
+a day-old leftover of the same user's is swept. A plugin http server loses a stored OAuth token there (cli.js keys it by name, and `plugin:p:s` becomes
+`plugin_p_s`); each target starts the user's stdio servers itself.
 
 ### Catalog changes, live controls, OAuth
 

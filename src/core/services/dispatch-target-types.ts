@@ -257,8 +257,17 @@ export interface ClaudeQuerySpawnOpts {
    * of the user's additional directories.
    */
   additionalDirectories?: string[]
-  /** In-process MCP servers for the target: its `hand_back` (ADR-105 §3). */
+  /**
+   * The target's MCP servers: the user's shared catalog for its directory
+   * (`claudeTargetMcpServers`, ADR-096) plus its own in-process `hand_back` (ADR-105 §3) and
+   * `session_message` (§4) servers, which win a name clash.
+   */
   mcpServers?: Record<string, McpServerConfig>
+  /**
+   * Hand the non-sdk servers to cli.js as a private file, never as inline JSON on argv
+   * (`QueryOptions.mcpConfigFile`): catalog entries carry the user's secrets.
+   */
+  mcpConfigFile?: boolean
   /** Tools the process may call without asking (`--allowedTools`): `hand_back` and `session_message`, only in `dontAsk`/`bypassPermissions`. */
   allowedTools?: string[]
   /** Every stream-json frame as it is read off the wire, before the dispatcher's own loop (who made a tool call). */
@@ -326,12 +335,33 @@ export interface DispatcherDeps {
    */
   claudeTargetEffort?: (model: string) => EffortLevel | undefined
   /**
-   * The user's merged Claude permission rules for a cwd (ADR-085 §3 — every
-   * target gets their deny/ask tiers, never their allow tier). Defaults to
-   * `mergedClaudeRulesFor`, which reads the user's settings files; tests inject
-   * a stub to stay hermetic.
+   * The user's MCP servers for a Claude target in `cwd`: the shared catalog (ADR-096) minus
+   * disabled entries, ClaudeUI's own names and self-granted allows. Read at every spawn, new or
+   * resumed. Defaults to `claudeTargetMcpServers` (`dispatch-claude-mcp.ts`); never throws.
+   */
+  claudeTargetMcpServers?: (cwd: string) => Record<string, McpServerConfig>
+  /**
+   * The user's merged Claude permission rules for a cwd (ADR-085 §3): every target gets the
+   * deny/ask tiers of each rule directory; the `allow` this returns is never used (the allow tier
+   * is `loadTargetAllowRules`'). Defaults to `targetClaudeRulesFor` (`dispatch-target-rules.ts`:
+   * `mergedClaudeRulesFor` with settings-relative path rules anchored), which reads the user's
+   * settings files; tests inject a stub to stay hermetic.
    */
   loadUserRules?: (cwd: string) => MergedClaudeRules
+  /**
+   * The allow rules a target in `targetCwd` follows (an X-Agent follows the user's allow rules as a
+   * native subagent does): user scope, plus the project/local allows of the rule directories in
+   * the target's own project while it is trusted (`isTrusted`), minus rules naming ClaudeUI's own
+   * servers. Defaults to `targetAllowRules` (`dispatch-target-rules.ts`). Not called for a
+   * restricted caller (no allows then).
+   */
+  loadTargetAllowRules?: (
+    targetCwd: string,
+    dirs: readonly string[],
+    isTrusted: (dir: string) => boolean
+  ) => string[]
+  /** Workspace trust for a directory (`hasTrustDialogAccepted`). Defaults to `getWorkspaceTrust`. */
+  isWorkspaceTrusted?: (dir: string) => boolean
   /**
    * The judge transport factory for pi/opencode targets in auto mode
    * (ADR-088). Defaults to `makeSessionJudgeTransport` (ClaudeUI's own HTTP
@@ -743,6 +773,20 @@ export interface ClaudeTargetEntry extends TargetLedgerFields {
   /** In-flight `syncClaudeTargetMode`, so concurrent callers serialize on it. */
   modeSync: Promise<void> | null
   /**
+   * Plan mode outranks allow rules for edits and commands (ADR-085 ruling 7), but a target never
+   * runs in plan (`plan` -> `default`, ADR-088), so the rule is kept with the process's flag
+   * settings (`syncClaudeTargetPlanRules`). The edit/command allow rules held back while the
+   * parent is in plan: left out of a spawn under plan, added live once the parent leaves it.
+   */
+  planHeldAllows: string[]
+  /** The edit/command allow rules in force on this process (spawned with them, or added live). */
+  activeEditAllows: string[]
+  /**
+   * The edit/command allows turned into asks of the same rule on entering plan. cli.js merges
+   * flag-settings arrays, so they stay until the process is respawned.
+   */
+  planAskedAllows: string[]
+  /**
    * The Claude account this target's turns are billed to (ADR-071 §3),
    * resolved ONCE at creation. A dispatched cli.js process reads the app's
    * credentials when it is spawned and holds them for its whole life, so
@@ -896,6 +940,12 @@ export interface PiTargetEntry extends TargetLedgerFields {
    * ledger row id so a resume finds the same directory. Undefined when it could not be made.
    */
   scratchpad: PiScratchpad | undefined
+  /**
+   * The MCP server names this process knows (the bridged catalog plus pi's own `mcp.json`, read
+   * at spawn as `PiSession.loadMcpCatalog` does): the allow-rule skip maps a pi tool name back to
+   * its Claude-form server with them (`allowRuleActionFor`).
+   */
+  knownMcpServers: string[]
   /** The child process + its OWN loopback approval-gate host (ADR-033 §4 — a
    *  dispatch target gets its own bridge, never shares the dispatching
    *  session's), driven by the shared `PiChildRunner` (ADR-089). */

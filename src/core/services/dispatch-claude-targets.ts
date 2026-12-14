@@ -10,6 +10,7 @@ import { collectToolUseIds } from '../automode/trajectory'
 import { claudeSpawnPrep } from '../providers/claude-spawn-prep'
 import { claudeBehaviorSettings } from '../sdk/args'
 import { claudeSandboxFlags } from './claude-sandbox-settings'
+import { claudeTargetMcpServers } from './dispatch-claude-mcp'
 import { claudeStderrTail } from './claude-stderr-tail'
 import { loadEngineConfig } from './ui-config'
 import { appSetting } from './app-settings'
@@ -29,6 +30,7 @@ import type {
   CanUseTool,
   CanUseToolContext,
   CanUseToolResult,
+  McpServerConfig,
   PermissionMode,
   QueryHandle,
   ResultMessage,
@@ -200,6 +202,14 @@ function mapAutonomyToClaudeTargetMode(autonomyMode: string): {
   }
 }
 
+/** The tools whose allow rules plan mode outranks (ADR-085 ruling 7: edits, writes and commands). */
+const PLAN_HELD_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell']
+
+/** An allow rule plan mode outranks: one for an edit/write tool or a shell. */
+function heldInPlan(rule: string): boolean {
+  return PLAN_HELD_TOOLS.includes(rule.split('(')[0])
+}
+
 /**
  * Real default for `DispatcherDeps.claudeTargetEffort` (ADR-116): the effort a NEW Claude
  * session gets for `model` with no pick of its own, by the sessions' ladder for a headless
@@ -271,6 +281,7 @@ async function defaultSpawnClaudeQuery(opts: ClaudeQuerySpawnOpts): Promise<Quer
         ? { additionalDirectories: opts.additionalDirectories }
         : {}),
       ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+      ...(opts.mcpConfigFile ? { mcpConfigFile: true } : {}),
       ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
       ...(opts.onInboundFrame ? { onInboundFrame: opts.onInboundFrame } : {}),
       ...(opts.thinking ? { thinking: opts.thinking } : {}),
@@ -292,6 +303,7 @@ export class ClaudeTargets {
   private readonly host: DispatchTargetHost
   private readonly spawnClaudeQuery: SpawnClaudeQueryFn
   private readonly claudeTargetEffort: (model: string) => EffortLevel | undefined
+  private readonly claudeTargetMcpServers: (cwd: string) => Record<string, McpServerConfig>
   private readonly locateTranscript: (sessionId: string, cwd: string) => string | null
   private readonly ownWorkWaitMs: number
 
@@ -300,6 +312,7 @@ export class ClaudeTargets {
     const deps = host.deps
     this.spawnClaudeQuery = deps.spawnClaudeQuery ?? defaultSpawnClaudeQuery
     this.claudeTargetEffort = deps.claudeTargetEffort ?? defaultClaudeTargetEffort
+    this.claudeTargetMcpServers = deps.claudeTargetMcpServers ?? claudeTargetMcpServers
     this.locateTranscript = deps.locateClaudeTranscript ?? locateClaudeTranscript
     this.ownWorkWaitMs = deps.ownWorkWaitMs ?? OWN_WORK_WAIT_MS
   }
@@ -1077,14 +1090,22 @@ export class ClaudeTargets {
   ): Promise<void> {
     const { entry } = shell
     const mode = mapAutonomyToClaudeTargetMode(liveMode(ctx))
-    // ADR-085 §3 — the user's deny/ask rules as the target's flag
-    // settings (never the allow tier); omitted when there are none.
-    const { deny, ask, additionalDirectories } = this.host.targetRules(
+    // ADR-085 §3 — the user's rules as the target's flag settings: deny and ask, and the allow
+    // rules it follows (`targetRules`: the dispatcher's own in this project, none for a restricted
+    // caller); omitted when there are none. Path rules arrive anchored (`//<root>/…`): cli.js roots
+    // flag settings at the temp file it stores them in. While the parent is in plan, the
+    // edit/command allows are held back (plan outranks them; the target itself runs `default`).
+    const { deny, ask, allow, additionalDirectories } = this.host.targetRules(
       cwd,
       ctx.cwd,
       ctx.callerRestriction,
       ctx.originCwd
     )
+    const inPlan = liveMode(ctx) === 'plan'
+    const allowNow = inPlan ? allow.filter((rule) => !heldInPlan(rule)) : allow
+    entry.planHeldAllows = inPlan ? allow.filter(heldInPlan) : []
+    entry.activeEditAllows = allowNow.filter(heldInPlan)
+    entry.planAskedAllows = []
     const addDirs = existingDirectories(additionalDirectories, 'CrossEngineDispatcher')
     // The target is a cli.js of ours too, so it carries the Claude engine's two
     // behaviour switches (`engines/claude.json#claudeConfig`, read per spawn):
@@ -1097,6 +1118,47 @@ export class ClaudeTargets {
     // setting of the moment, as its `--settings` rules and `--add-dir` scope do.
     const sandbox = claudeSandboxFlags('target')
     const effort = this.claudeTargetEffort(model)
+    // The target's MCP servers. First the user's own: the shared catalog for this directory
+    // (ADR-096; `dispatch-claude-mcp.ts`), read per spawn like the rules above. A target loads no
+    // settings source, and with none cli.js loads no MCP server of any scope.
+    //
+    // Then its own two, which win a name clash. The report channel (ADR-105 §3): a one-tool server
+    // of its own. It is in the process's `allowedTools` only where cli.js would otherwise DENY it:
+    // `dontAsk` (an ask is a denial there) and `bypassPermissions` (never asks). Every asking mode
+    // leaves it out: `canUseTool` allows it (a report is not an action to approve), and an allow
+    // rule would also skip the classifier in auto, which reviews the report (probed on cli.js
+    // 2.1.293 with Haiku: an allowed call runs with no ask and no frame, a blocked one is a
+    // `permission_denied` frame after the announcing assistant frame and before the tool_result).
+    // `session_message` (ADR-105 §4) rides a `claude-ui-sessions` server of its own with that one
+    // tool, so its name, label and the user's deny rules are a root session's. Under the same
+    // pre-allow rule as the report (see `claudeOwnToolsPreAllowed`); in the asking modes
+    // `awaitClaudeTargetApproval` allows it, and in auto cli.js's classifier reviews it as the
+    // X-Agent's own action (a block is cli.js's denial: the handler never runs).
+    const mcpServers: Record<string, McpServerConfig> = {
+      ...this.claudeTargetMcpServers(cwd),
+      ...(entry.handBack
+        ? {
+            [HAND_BACK_SERVER_NAME]: createHandBackServer(async (report, callId) => {
+              // cli.js hands a subagent the in-process MCP tools too: only the X-Agent's own
+              // call is its report (the owner comes from the stream, as for the session tools).
+              const owner = await entry.toolUseOwners.ownerOf(callId)
+              if (owner === 'subagent') return { text: HAND_BACK_SUBAGENT_TEXT, isError: true }
+              if (owner === 'unknown') return { text: HAND_BACK_UNATTRIBUTED_TEXT, isError: true }
+              const asked = callId === undefined ? undefined : entry.askedHandBacks.get(callId)
+              if (callId !== undefined) entry.askedHandBacks.delete(callId)
+              return this.host.receiveHandBack(entry, report, callId, asked)
+            })
+          }
+        : {}),
+      ...(entry.canMessage
+        ? {
+            [SESSION_TOOLS_SERVER_NAME]: createSessionToolsServer({
+              xAgent: true,
+              getCaller: () => this.host.xAgentCaller(entry)
+            })
+          }
+        : {})
+    }
     entry.query = await this.spawnClaudeQuery({
       cwd,
       model,
@@ -1112,59 +1174,21 @@ export class ClaudeTargets {
       ...ids,
       settings: {
         ...behavior,
-        ...(deny.length > 0 || ask.length > 0 ? { permissions: { deny, ask } } : {})
+        ...(deny.length > 0 || ask.length > 0 || allowNow.length > 0
+          ? { permissions: { deny, ask, ...(allowNow.length > 0 ? { allow: allowNow } : {}) } }
+          : {})
       },
       // The target's scope as `--add-dir` (ADR-108 as amended): cli.js loads no settings here.
       ...(addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
-      // The target's report channel (ADR-105 §3): a one-tool server of its own. It is in the
-      // process's `allowedTools` only where cli.js would otherwise DENY it: `dontAsk` (an ask is a
-      // denial there) and `bypassPermissions` (never asks). Every asking mode leaves it out:
-      // `canUseTool` allows it (a report is not an action to approve), and an allow rule would
-      // also skip the classifier in auto, which reviews the report (probed on cli.js 2.1.293 with
-      // Haiku: an allowed call runs with no ask and no frame, a blocked one is a
-      // `permission_denied` frame after the announcing assistant frame and before the tool_result).
-      // `session_message` (ADR-105 §4) rides a `claude-ui-sessions` server of its own with that one
-      // tool, so its name, label and the user's deny rules are a root session's. Under the same
-      // pre-allow rule as the report (see `claudeOwnToolsPreAllowed`); in the asking modes
-      // `awaitClaudeTargetApproval` allows it, and in auto cli.js's classifier reviews it as the
-      // X-Agent's own action (a block is cli.js's denial: the handler never runs).
-      ...(entry.handBack || entry.canMessage
+      // The catalog's entries carry the user's secrets (`env`, `headers`): a private file, never
+      // argv (`mcp-config-file.ts`).
+      ...(Object.keys(mcpServers).length > 0 ? { mcpServers, mcpConfigFile: true } : {}),
+      ...((entry.handBack || entry.canMessage) && claudeOwnToolsPreAllowed(mode.permissionMode)
         ? {
-            mcpServers: {
-              ...(entry.handBack
-                ? {
-                    [HAND_BACK_SERVER_NAME]: createHandBackServer(async (report, callId) => {
-                      // cli.js hands a subagent the in-process MCP tools too: only the X-Agent's own
-                      // call is its report (the owner comes from the stream, as for the session tools).
-                      const owner = await entry.toolUseOwners.ownerOf(callId)
-                      if (owner === 'subagent')
-                        return { text: HAND_BACK_SUBAGENT_TEXT, isError: true }
-                      if (owner === 'unknown')
-                        return { text: HAND_BACK_UNATTRIBUTED_TEXT, isError: true }
-                      const asked =
-                        callId === undefined ? undefined : entry.askedHandBacks.get(callId)
-                      if (callId !== undefined) entry.askedHandBacks.delete(callId)
-                      return this.host.receiveHandBack(entry, report, callId, asked)
-                    })
-                  }
-                : {}),
-              ...(entry.canMessage
-                ? {
-                    [SESSION_TOOLS_SERVER_NAME]: createSessionToolsServer({
-                      xAgent: true,
-                      getCaller: () => this.host.xAgentCaller(entry)
-                    })
-                  }
-                : {})
-            },
-            ...(claudeOwnToolsPreAllowed(mode.permissionMode)
-              ? {
-                  allowedTools: [
-                    ...(entry.handBack ? [CLAUDE_HAND_BACK_TOOL] : []),
-                    ...(entry.canMessage ? [CLAUDE_SESSION_MESSAGE_TOOL] : [])
-                  ]
-                }
-              : {})
+            allowedTools: [
+              ...(entry.handBack ? [CLAUDE_HAND_BACK_TOOL] : []),
+              ...(entry.canMessage ? [CLAUDE_SESSION_MESSAGE_TOOL] : [])
+            ]
           }
         : {}),
       onInboundFrame: (frame) => {
@@ -1175,6 +1199,55 @@ export class ClaudeTargets {
     entry.iterator = entry.query[Symbol.asyncIterator]()
     entry.appliedPermissionMode = mode.permissionMode
     entry.bypassSpawned = mode.allowDangerouslySkipPermissions
+  }
+
+  /**
+   * Keep plan's precedence over the edit/command allow rules on a live process (ADR-085 ruling 7),
+   * at the same pull points as the mode (ADR-088: turn start and every ask). Entering plan turns
+   * each of those allows in force into an ask of the same rule, which outranks it and nothing else
+   * (probed on 2.1.346: `ask: ["Bash(touch:*)"]` over the same allow asks for `touch`, while a
+   * read-only `ls` still runs unasked). Leaving plan adds the allows a spawn under plan held back.
+   * Nothing can be removed live (cli.js merges flag-settings arrays), so an ask added here holds
+   * until the process is respawned (the next run of the X-Agent): those calls ask again, and a
+   * `dontAsk` target is denied them. A failed apply is rolled back so the next pull point retries.
+   */
+  private async syncClaudeTargetPlanRules(entry: ClaudeTargetEntry): Promise<void> {
+    const inPlan = liveMode(entry.ctx) === 'plan'
+    if (inPlan) {
+      const asked = new Set(entry.planAskedAllows)
+      const ask = entry.activeEditAllows.filter((rule) => !asked.has(rule))
+      if (ask.length === 0) return
+      entry.planAskedAllows = [...entry.planAskedAllows, ...ask]
+      if (!(await this.applyTargetPermissions(entry, { ask }))) {
+        entry.planAskedAllows = entry.planAskedAllows.filter((rule) => !ask.includes(rule))
+      }
+      return
+    }
+    const allow = entry.planHeldAllows
+    if (allow.length === 0) return
+    entry.planHeldAllows = []
+    entry.activeEditAllows = [...entry.activeEditAllows, ...allow]
+    if (!(await this.applyTargetPermissions(entry, { allow }))) {
+      entry.planHeldAllows = allow
+      entry.activeEditAllows = entry.activeEditAllows.filter((rule) => !allow.includes(rule))
+    }
+  }
+
+  /** Add rules to a live target's flag settings; false (logged) when cli.js did not take them. */
+  private async applyTargetPermissions(
+    entry: ClaudeTargetEntry,
+    permissions: { ask: string[] } | { allow: string[] }
+  ): Promise<boolean> {
+    try {
+      await entry.query.applyFlagSettings({ permissions })
+      return true
+    } catch (err) {
+      logger.warn(
+        'CrossEngineDispatcher',
+        `claude target: plan rules not applied (${Object.keys(permissions)[0]}) — ${errText(err)}`
+      )
+      return false
+    }
   }
 
   /**
@@ -1217,6 +1290,9 @@ export class ClaudeTargets {
       bypassSpawned: false,
       autoRejectedReported: false,
       modeSync: null,
+      planHeldAllows: [],
+      activeEditAllows: [],
+      planAskedAllows: [],
       account,
       ownTasks: new Map(),
       pendingWake: new Map(),
@@ -1315,6 +1391,10 @@ export class ClaudeTargets {
    * `entry.modeSync`; each re-reads the live mode once the previous sync ends.
    */
   private async syncClaudeTargetMode(entry: ClaudeTargetEntry): Promise<void> {
+    while (entry.modeSync) await entry.modeSync
+    // Before the mode: `plan` and `default` are the same process mode for a target. It awaits, so
+    // the wait is taken again: from here to `entry.modeSync = pending` nothing may yield.
+    await this.syncClaudeTargetPlanRules(entry)
     while (entry.modeSync) await entry.modeSync
     let wanted = mapAutonomyToClaudeTargetMode(liveMode(entry.ctx)).permissionMode
     if (wanted === 'auto' && entry.autoRejectedReported) wanted = 'default'

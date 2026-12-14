@@ -97,7 +97,7 @@ export interface JudgePipelineHooks {
    * opencode's `workdir` lives — is not known). The judge decides instead.
    */
   skipReadOnlyGate?: boolean
-  /** Omit to skip the allow-rule gate (the dispatch targets carry no allow rules). */
+  /** Omit to skip the allow-rule gate (the hand-back review, which judges a report, not a call). */
   allowRuleAction?: (
     toolName: string,
     input: Record<string, unknown>
