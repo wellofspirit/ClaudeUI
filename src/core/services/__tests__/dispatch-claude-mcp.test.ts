@@ -32,6 +32,8 @@ function writeJson(file: string, data: unknown): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify(data))
 }
+/** The key cli.js gives a project in `~/.claude.json`: forward slashes, on Windows too. */
+const keyOf = (dir: string): string => dir.replace(/\\/g, '/')
 const writeGlobal = (data: Record<string, unknown>): void =>
   writeJson(path.join(cfg, '.claude.json'), data)
 
@@ -51,7 +53,7 @@ describe('claudeTargetMcpServers', () => {
   it('hands over the user, project and local servers as their configs', () => {
     writeGlobal({
       mcpServers: { github: { type: 'stdio', command: 'gh-mcp', env: { TOKEN: 'x' } } },
-      projects: { [repo]: { mcpServers: { local1: { type: 'stdio', command: 'l' } } } }
+      projects: { [keyOf(repo)]: { mcpServers: { local1: { type: 'stdio', command: 'l' } } } }
     })
     writeJson(path.join(repo, '.mcp.json'), {
       mcpServers: { docs: { type: 'http', url: 'https://docs.example/mcp' } }
@@ -65,7 +67,7 @@ describe('claudeTargetMcpServers', () => {
   it('leaves out a server the user disabled for the project', () => {
     writeGlobal({
       mcpServers: { on: { command: 'a' }, off: { command: 'b' } },
-      projects: { [repo]: { disabledMcpServers: ['off'] } }
+      projects: { [keyOf(repo)]: { disabledMcpServers: ['off'] } }
     })
     expect(Object.keys(servers())).toEqual(['on'])
   })

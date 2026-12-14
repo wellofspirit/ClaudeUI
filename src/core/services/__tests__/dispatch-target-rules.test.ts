@@ -12,6 +12,7 @@ import * as path from 'node:path'
 import type { ClaudePermissions, PermissionScope } from '../../../shared/types'
 import {
   anchorRootRelativeRule,
+  claudeAbsoluteRoot,
   targetAllowRules,
   targetClaudeRulesFor
 } from '../dispatch-target-rules'
@@ -31,6 +32,17 @@ function loader(
 ): (scope: PermissionScope, dir: string) => ClaudePermissions {
   return (scope, dir) => perms((scope === 'user' ? table.user?.['*'] : table[scope]?.[dir]) ?? {})
 }
+
+describe('claudeAbsoluteRoot', () => {
+  it.each([
+    ['/repo', '//repo'],
+    ['/repo/', '//repo'],
+    ['C:\\Users\\me\\.claude', '//c/Users/me/.claude'],
+    ['D:/', '//d']
+  ])('%s is %s', (root, want) => {
+    expect(claudeAbsoluteRoot(root)).toBe(want)
+  })
+})
 
 describe('anchorRootRelativeRule', () => {
   it.each([
@@ -72,11 +84,9 @@ describe('targetClaudeRulesFor', () => {
         local: { '/repo': { allow: ['Edit(/scratch/**)'] } }
       })
     )
-    const home = path.join(os.homedir(), '.claude').replace(/\\/g, '/')
-    expect(rules.deny).toEqual([
-      `Read(${home.startsWith('/') ? '/' : '//'}${home}/u.txt)`,
-      'Read(//repo/.env)'
-    ])
+    // The user's root in Claude's absolute form, on any platform (`//c/Users/…` on Windows).
+    const home = claudeAbsoluteRoot(path.join(os.homedir(), '.claude'))
+    expect(rules.deny).toEqual([`Read(${home}/u.txt)`, 'Read(//repo/.env)'])
     expect(rules.ask).toEqual(['Edit(//repo/infra/**)'])
     expect(rules.allow).toEqual(['Edit(//repo/scratch/**)'])
   })

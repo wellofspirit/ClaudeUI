@@ -81,7 +81,7 @@ export function anchorRootRelativeRule(rule: unknown, root: string): string | nu
  * Windows the drive as a lowercase segment with no colon (`C:\work` -> `//c/work`), the only drive
  * spelling cli.js recognises (`permission-engine.ts` `windowsDriveRule`). No trailing slash.
  */
-function claudeAbsoluteRoot(root: string): string {
+export function claudeAbsoluteRoot(root: string): string {
   const r = root.replace(/\\/g, '/').replace(/\/+$/, '')
   const drive = /^([A-Za-z]):(\/.*)?$/.exec(r)
   if (drive) return `//${drive[1].toLowerCase()}${drive[2] ?? ''}`
