@@ -454,11 +454,22 @@ Pre-parse argv scan at char `12940601` (`Bt1`) intercepts `--handle-uri`, `-p`, 
   (an absolute path written with one slash) were NOT enforced: the file was read. `Read(secret.txt)`,
   `Read(sub/secret.txt)`, `Read(./secret.txt)`, `Read(//<abs>/secret.txt)` and `Read(//<abs>/**/secret.txt)` were
   (`**/` matches at depth zero). Allow rules behave the same way (`Edit(notes.txt)` and `Edit(//<abs>/**)` ran unasked).
-  A dispatch target's rule loader therefore rewrites a settings-relative path rule to `//<root>/x`
-  (`dispatch-target-rules.ts`). Allow rules in flag settings apply with no settings source loaded (`mcp__…`,
-  `Bash(touch:*)`, `Edit(…)` ran unasked; without them, `can_use_tool`).
+  ClaudeUI's rule loader therefore anchors a settings-relative path rule at its settings root as `//<root>/x`
+  (`src/core/services/claude-rule-anchor.ts`; a deny or ask also keeps its written form and is anchored at the
+  directory it is applied in), for dispatch targets and for every engine's sessions. The roots (2.1.334 `Clo` →
+  `a4e` → `p9a`/`xcn`): project and local settings → the session cwd; user settings → the config dir
+  (`CLAUDE_CONFIG_DIR` or `~/.claude`); flag settings → the directory of the flag file. Allow rules in flag settings
+  apply with no settings source loaded (`mcp__…`, `Bash(touch:*)`, `Edit(…)` ran unasked; without them,
+  `can_use_tool`).
+- **No allow rule pre-approves a write under `.claude/` (probed 2026-12-15 on 2.1.346, Haiku):** with
+  `Edit(//<abs>/.claude/ui/**)` and `Write(…)` in flag settings, an Edit of `.claude/ui/mockups/m1/index.html` still
+  sent `can_use_tool` ("… which is a sensitive file."), as did the single-slash form and no rule at all; the control
+  `Edit(//<abs>/sub/**)` edited `sub/notes.txt` unasked. `.claude` is one of cli.js's protected directories
+  (`DANGEROUS_DIRECTORIES`), and in its write check (2.1.334 `QL`, `checkWritePermissionForTool`) the path safety
+  check returns ask before the allow rules are read; only session-scope allows come earlier. The interactive
+  session therefore sends no `permissions` of its own (it used to send an inert `.claude/ui/**` allow, #328).
 
-ClaudeUI passes this **flag settings** source (never the user's `~/.claude/settings.json`, which the terminal `claude` shares) two keys of its own, from `engines/claude.json#claudeConfig` (`claudeBehaviorSettings`, `src/core/sdk/args.ts`): `idleCompaction` — cli.js reads it with a default of true and summarises a 200K+ token conversation left idle on the `claude-desktop` entrypoint; ClaudeUI's default is **false** — and `enabledPlugins["cc-plugin-privacy@builtin"]` — the bundled email-address privacy plugin (`defaultEnabled:!0`, `enabledFromTrustedSettingsOnly:!0`, so only user/flag/policy settings can turn it off); ClaudeUI's default is **true**. Every session spawn carries them beside its `permissions` rules (`claude-session.ts`), as do the `--settings` JSON built for a cross-engine dispatch target (`dispatch-claude-targets.ts`) and an automation run (`automation-manager.ts`).
+ClaudeUI passes this **flag settings** source (never the user's `~/.claude/settings.json`, which the terminal `claude` shares) two keys of its own, from `engines/claude.json#claudeConfig` (`claudeBehaviorSettings`, `src/core/sdk/args.ts`): `idleCompaction` — cli.js reads it with a default of true and summarises a 200K+ token conversation left idle on the `claude-desktop` entrypoint; ClaudeUI's default is **false** — and `enabledPlugins["cc-plugin-privacy@builtin"]` — the bundled email-address privacy plugin (`defaultEnabled:!0`, `enabledFromTrustedSettingsOnly:!0`, so only user/flag/policy settings can turn it off); ClaudeUI's default is **true**. Every session spawn carries them (`claude-session.ts`, no `permissions` of its own), as do the `--settings` JSON built for a cross-engine dispatch target (`dispatch-claude-targets.ts`) and an automation run (`automation-manager.ts`).
 
 The command sandbox is Claude Code's own setting: the `sandbox` block of the user settings file, which ClaudeUI's Claude page edits and the terminal `claude` shares (ADR-009). While that block has `enabled: true`, the same JSON also carries a `sandbox` key (`claudeSandboxFlags`, `src/core/services/claude-sandbox-settings.ts`): the keys of the user's block that the Claude page knows, rebuilt with checked types, plus `failIfUnavailable: true`, for a session, a dispatch target and an automation run, and for the last two `autoAllowBashIfSandboxed: false` as well (ADR-116). A switch the user's block does not state is not stated there either. With the block not enabled a session and a target carry no `sandbox` key, and a run carries `{ "autoAllowBashIfSandboxed": false }` alone. ClaudeUI never sends `enabled: false`. What cli.js does with it (probed on 2.1.321; the absent auto-allow default re-read on 2.1.326):
 

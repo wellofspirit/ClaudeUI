@@ -1119,14 +1119,12 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
           settingSources: ['user', 'project', 'local'],
           // `--settings` flag settings: the two cli.js behaviour switches the
           // Claude engine's settings own (read fresh per spawn, so a change
-          // binds the next session start/respawn) beside the paths our own UI
-          // tools write, which stay allowed without a card.
-          settings: {
-            ...claudeBehaviorSettings(claudeConfig),
-            permissions: {
-              allow: [`Edit(${this.cwd}/.claude/ui/**)`, `Write(${this.cwd}/.claude/ui/**)`]
-            }
-          },
+          // binds the next session start/respawn). No allow rule for our own
+          // UI files under `<cwd>/.claude/ui/`: `.claude` is a protected
+          // directory whose safety check cli.js runs before any allow rule
+          // (probed on 2.1.346, docs/protocol-cc/02-cli-flags.md `--settings`),
+          // so such a rule could never spare the card (#328).
+          settings: claudeBehaviorSettings(claudeConfig),
           mcpServers: {
             ...(this._mcpAllServers as Record<string, never>),
             'claude-ui': uiMcpServer as never,
