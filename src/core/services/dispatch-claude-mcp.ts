@@ -6,7 +6,7 @@
  * and plugin servers are all gone). So, like the opencode, pi and Antigravity
  * targets (ADR-096), it gets the shared catalog for its own directory, handed
  * over as `--mcp-config` servers (`dynamic` scope) in a private file
- * (`mcpConfigFile`, `src/core/sdk/mcp-config-file.ts`). Read at every spawn,
+ * (`src/core/sdk/mcp-config-file.ts`, as for every spawn). Read at every spawn,
  * new or resumed, and stored nowhere, as the target's rules and sandbox are
  * (ADR-116).
  *

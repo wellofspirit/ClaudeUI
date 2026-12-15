@@ -264,6 +264,7 @@ import {
   makeScratchDir
 } from '../../../test/helpers/fabricated-worktree'
 import { forgetLinkedWorktrees } from '../../services/worktree-root'
+import { claudeAbsoluteRoot } from '../../services/claude-rule-anchor'
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -3611,6 +3612,37 @@ describe('location, leases and re-root (worktree parity S1)', () => {
       session as unknown as { mergedUserPermissions(): { deny: string[] } }
     ).mergedUserPermissions()
     expect(merged.deny).toEqual(['Bash(rm:*)'])
+  })
+
+  // #330: settings-relative rules are anchored at load. The main checkout's deny keeps its written
+  // form and is anchored at the main checkout AND at the worktree it moved into, so it never loses
+  // the reach it had (the compiler resolved the written form against the location).
+  it('a settings-relative deny of the spawn dir still covers that path in the worktree after a move', async () => {
+    h.projectPermissions[repo] = { deny: ['Edit(/migrations/**)'], allow: ['Edit(/src/**)'] }
+    session = sessionAt(repo)
+    await startTurn()
+    h.feed.push(moved(worktree))
+    await flush()
+    const merged = (
+      session as unknown as { mergedUserPermissions(): { deny: string[]; allow: string[] } }
+    ).mergedUserPermissions()
+    expect(merged.deny).toEqual([
+      'Edit(/migrations/**)',
+      `Edit(${claudeAbsoluteRoot(repo)}/migrations/**)`,
+      `Edit(${claudeAbsoluteRoot(worktree)}/migrations/**)`
+    ])
+    // Allows come from the location alone (the worktree lists none here).
+    expect(merged.allow).toEqual([])
+  })
+
+  it('before a move the project allow is anchored at the session directory', async () => {
+    h.projectPermissions[repo] = { allow: ['Edit(/src/**)'] }
+    session = sessionAt(repo)
+    await startTurn()
+    const merged = (
+      session as unknown as { mergedUserPermissions(): { allow: string[] } }
+    ).mergedUserPermissions()
+    expect(merged.allow).toEqual([`Edit(${claudeAbsoluteRoot(repo)}/src/**)`])
   })
 
   it('a reroot guard failure keeps the location, interrupts, disconnects — and a reconnect acquires the location', async () => {

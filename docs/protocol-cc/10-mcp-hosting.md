@@ -63,7 +63,9 @@ These are **never** written to `--mcp-config`. They're hosted by our process and
 
 ## 10.2 `--mcp-config` JSON schema
 
-Written via `--mcp-config <json>` flag when any non-SDK server is configured. Shape:
+Written to a private file whose path rides `--mcp-config <path>` whenever any non-SDK server is configured
+(`src/core/sdk/mcp-config-file.ts`: directory 0700, file 0600, unlinked once cli.js answers `initialize`); never
+inline JSON on argv, where a server's `env` / `headers` secrets would be readable by other local users. Shape:
 
 ```json
 {
@@ -74,7 +76,7 @@ Written via `--mcp-config <json>` flag when any non-SDK server is configured. Sh
 }
 ```
 
-Emitted by `args.ts::buildArgs()` after filtering SDK servers out via `splitMcpServers()`.
+`query()` writes it after filtering SDK servers out via `splitMcpServers()`; `args.ts::buildArgs()` emits the path.
 
 **`--strict-mcp-config`** flag: when set, cli.js will fail fast on any MCP server startup error (stdio spawn failure, HTTP auth error) instead of silently disabling the server. Passed through from `options.strictMcpConfig`.
 

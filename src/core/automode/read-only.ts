@@ -145,7 +145,9 @@ function normalizeWs(s: string): string {
 /**
  * Read deny specifier → patterns for {@link wildcardMatch}. Deliberately
  * over-matching (fail closed): the settings directory and `~` are unknowable
- * here, so `/x` and `~/x` are both treated as "`x` at any depth".
+ * here, so `/x` and `~/x` are both treated as "`x` at any depth". (The rule
+ * loader keeps a settings-relative deny as written beside its anchored
+ * `//<root>/x` forms, `claude-rule-anchor.ts`, so this reading still applies.)
  */
 function readDenyPatterns(specifier: string): string[] {
   let q = specifier.replace(/\\/g, '/')

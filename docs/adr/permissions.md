@@ -58,7 +58,12 @@ The user's configured Claude permissions (`ClaudePermissions`: `allow`/`ask`/`de
 `additionalDirectories`, merged from the user, project and local scopes, edited in the existing permissions dialog) are
 the one rule source for every engine; there is no second store. Claude consumes them natively; pi evaluates them in
 `permission-engine.ts`; opencode gets them compiled (`permission-compiler.ts` parses `Tool(specifier)`,
-`permission-v2.ts` composes the session ruleset). A deny rule is never something an autonomy mode may bypass
+`permission-v2.ts` composes the session ruleset). Every engine other than Claude reads them through one loader,
+`claude-rule-anchor.ts` (via `mergedClaudeRulesFor`, and OpencodeSession's `mergedUserPermissions`), which gives a
+settings-relative path rule (`Read(/x)`) cli.js's meaning: `//<settings root>/x` (project and local: the session
+directory; user: `~/.claude`). An allow gets only that form; a deny or ask also keeps its written form and is anchored
+at the directory it is applied in, so it never loses reach (changed 2026-12-15, #330: the rule was inert on pi and
+Antigravity, and an allow inert on opencode). A deny rule is never something an autonomy mode may bypass
 (pinned by `permissions/__tests__/permission-conformance.test.ts`).
 
 opencode has no mode enum: autonomy is (agent, session ruleset), last match wins, so a user rule placed after the
@@ -163,7 +168,8 @@ card, `source: 'rule'`); §1 ask goes to the human, never the judge; then the en
   target's directories) and the allow rules of its own trusted project (`targetAllowRules`; `dispatch.md`, "A target
   follows the user's allow rules"); pi and opencode apply them in their ladders, and a judged target skips the judge
   for a narrow allow as a session does (§4). Claude targets get `settings.permissions.{deny, ask, allow}` (cli.js
-  honours deny/ask even under `bypassPermissions`), with settings-relative path rules anchored to `//<root>/…`, plus
+  honours deny/ask even under `bypassPermissions`), with settings-relative path rules anchored to `//<root>/…` (a
+  deny/ask also at the target's cwd), plus
   §1 in `awaitClaudeTargetApproval` for every call cli.js still asks about (an allowed Bash call no longer reaches it,
   as in a session). Target CHILD sessions are registered so their asks are forwarded and never park.
 

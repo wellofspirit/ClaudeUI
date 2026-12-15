@@ -86,11 +86,18 @@ routes that prefix to the dispatcher, not to the session, and the answer resolve
     back and retried at the next pull point.
   - Path rules reach a Claude target anchored: cli.js stores inline `--settings` in a temp file and roots a
     settings-relative rule (`Read(/x)`) there, so it never matched (probed: `Read(/secret.txt)` read the file); the
-    rule loader rewrites it to `//<root>/x` against its own settings root for every target (`targetClaudeRulesFor`).
-    Bare, `./` and middle-slash rules were already enforced.
+    rule loader (`mergedClaudeRulesFor` → `claude-rule-anchor.ts`, the one every engine's sessions use too, see
+    `permissions.md` §2) adds `//<root>/x` against the rule's own settings root, and for a deny or ask also against the
+    target's cwd beside the written form, so a parent's deny binds the worktree a target runs in. Bare, `./` and
+    middle-slash rules were already enforced.
   - Residuals: a Claude target's allows are fixed at spawn (a revoked allow holds until it respawns); a `dontAsk`
     target now runs allowed calls instead of denying them; an allowed Bash call never reaches the host's §1 check in
     `awaitClaudeTargetApproval`, exactly as in an interactive Claude session.
+- **A forwarded card carries no permission suggestions** (changed 2026-12-15, #333: a Claude target's card showed
+  cli.js's "always allow" checkboxes, and ticking one did nothing, as the answer decides the one call and never
+  carries `updatedPermissions` to the target; pi, opencode and Antigravity targets never offered any). A lasting rule
+  is added in the Permissions dialog. Exception, unchanged: the "always allow outside the sandbox" box on a
+  `dangerouslyDisableSandbox` call writes the shared `excludedCommands` and acts.
 - A target parked on an unanswered forwarded approval counts as alive for the inactivity limit, and the answer starts a
   fresh window. The absolute limit keeps running while parked, deliberately.
 - A give-up path (timeout, stop, caller abort) dismisses the target's pending approval cards.
@@ -424,7 +431,7 @@ Rejected: a push-based mode notification (a new seam through every session class
 - **`dispatch_agent` takes an optional `workdir`** (all hosts): absolute, `~`-led or relative to the dispatcher's
   working directory. `resolveDispatchWorkdir` (`dispatch-workdir.ts`) realpaths both sides and accepts it only inside
   the dispatcher's working directory or one of the user's additional directories (the settings merge for the
-  dispatcher's directory). **Containment is decided BEFORE existence**, so a refusal never reveals whether an outside
+  dispatcher's directory; an untrusted project's own entries do not count, see the amendment below). **Containment is decided BEFORE existence**, so a refusal never reveals whether an outside
   path exists; then it must be an existing directory. The target starts in the canonical real path (so a link swapped
   in after the check cannot redirect it) and the ledger stores that real path. A continuation cannot change an
   X-Agent's directory: `workdir` together with a resume field is refused.
@@ -452,6 +459,14 @@ at its next spawn or resume.
 
 Consequence, accepted: a broad additional directory widens every target as much as it widens the user's own sessions
 (a workspace root makes every project under it local to every target and reads there skip the judge).
+
+Changed 2026-12-15 (#331): the directories a rule directory's own project and local settings list count only while
+its project is trusted (`hasTrustDialogAccepted`), for every parent engine, in the scope and as `workdir` roots; user
+settings' always count. cli.js drops them for a session in an untrusted workspace, so an untrusted repository cannot
+widen an X-Agent with `additionalDirectories: ["~"]`. Local ones are dropped too, even untracked (stricter than
+cli.js, as for allows). A pi, opencode or Antigravity parent there still reaches them itself (those sessions do not
+trust-gate) while its X-Agent does not; a refused `workdir` says so. An X-Agent already running in such a directory
+resumes there (a continuation is not re-checked).
 
 ## A Claude target runs under the Claude engine's sandbox and at a new session's effort (ADR-116)
 

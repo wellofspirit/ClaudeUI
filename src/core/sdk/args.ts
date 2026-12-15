@@ -148,12 +148,11 @@ export function buildArgs(options: QueryOptions, extra: { mcpConfigPath?: string
   }
 
   // --- MCP servers + settings ---------------------------------------------
-  // `extra.mcpConfigPath`: `query()` wrote the same servers to a private file
-  // (`mcpConfigFile`, `mcp-config-file.ts`), so only its path rides argv.
-  const { cliServers } = splitMcpServers(options.mcpServers)
-  if (Object.keys(cliServers).length > 0) {
-    args.push('--mcp-config', extra.mcpConfigPath ?? JSON.stringify({ mcpServers: cliServers }))
-  }
+  // The non-sdk servers never ride argv as JSON (a server's `env` / `headers`
+  // secrets would be readable by other local users): `query()` writes them to a
+  // private file (`mcp-config-file.ts`) and passes its path here. No path (a
+  // caller cancelled before the spawn, which starts nothing) means no flag.
+  if (extra.mcpConfigPath !== undefined) args.push('--mcp-config', extra.mcpConfigPath)
   // SDK emits setting-sources as a single `--setting-sources=csv` arg.
   if (options.settingSources !== undefined) {
     args.push(`--setting-sources=${options.settingSources.join(',')}`)

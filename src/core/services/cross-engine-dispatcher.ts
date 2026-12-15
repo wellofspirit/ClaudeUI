@@ -57,9 +57,9 @@ import { resolveDispatchMaxConcurrent } from '../../shared/dispatch-concurrency'
 import { type PiChildPrimitives } from '../pi/pi-child-runner'
 
 import { harnessAvailable } from '../harness/resolve'
-import { targetAllowRules, targetClaudeRulesFor } from './dispatch-target-rules'
+import { targetAllowRules } from './dispatch-target-rules'
 import { getWorkspaceTrust } from './claude-workspace-trust'
-import type { MergedClaudeRules } from '../pi/permission-engine'
+import { mergedClaudeRulesFor, type MergedClaudeRules } from '../pi/permission-engine'
 
 import { ENGINE_META } from '../../shared/engine-meta'
 
@@ -496,11 +496,16 @@ function emitDispatchTaskStarted(ctx: RunContext, ledgerId: string): void {
   if (record) ctx.emit('session:task-started', record)
 }
 
+/** Why a directory the workspace's own settings list is not a `workdir` root (#331). */
+const UNTRUSTED_DIRECTORIES_NOTE =
+  'Directories that this workspace’s own Claude settings list do not count while the user has ' +
+  'not trusted the workspace (Permissions dialog).'
+
 export class CrossEngineDispatcher {
   private readonly deps: DispatcherDeps
   private readonly resolveMaxConcurrent: () => number
   private readonly heartbeatMs: number
-  private readonly loadUserRules: (cwd: string) => MergedClaudeRules
+  private readonly loadUserRules: (cwd: string, consumerDir?: string) => MergedClaudeRules
   private readonly loadTargetAllowRules: NonNullable<DispatcherDeps['loadTargetAllowRules']>
   private readonly isWorkspaceTrusted: (dir: string) => boolean
   private readonly recordLedgerEvent: (event: UsageTurnEvent) => void
@@ -580,7 +585,7 @@ export class CrossEngineDispatcher {
     this.deps = deps
     this.resolveMaxConcurrent = deps.resolveMaxConcurrent ?? defaultResolveMaxConcurrent
     this.heartbeatMs = deps.heartbeatMs ?? HEARTBEAT_MS
-    this.loadUserRules = deps.loadUserRules ?? targetClaudeRulesFor
+    this.loadUserRules = deps.loadUserRules ?? mergedClaudeRulesFor
     this.loadTargetAllowRules = deps.loadTargetAllowRules ?? targetAllowRules
     this.isWorkspaceTrusted =
       deps.isWorkspaceTrusted ?? ((dir) => getWorkspaceTrust(dir)?.trusted === true)
@@ -831,6 +836,12 @@ export class CrossEngineDispatcher {
    * directory is resolved against the cwd of the settings that carried it BEFORE the union (a
    * relative entry in the target's project settings is relative to the target), then
    * de-duplicated. Parent's first, order-stable; the caller's restriction last.
+   *
+   * An untrusted project lends the target none of the directories its project or local settings
+   * list (#331, `scopeDirectories`), as cli.js drops them for a session there; user-scope
+   * directories always count. Settings-relative deny/ask rules are anchored at the target's cwd
+   * as well as at each rule directory (`loadUserRules(dir, targetCwd)`), so a deny of the parent's
+   * still binds in a worktree the target runs in.
    */
   private targetRules(
     targetCwd: string,
@@ -839,7 +850,7 @@ export class CrossEngineDispatcher {
     originCwd?: string
   ): MergedClaudeRules {
     const sources = uniqueDirs([parentCwd, ...(originCwd ? [originCwd] : []), targetCwd])
-    const loaded = sources.map((dir) => ({ dir, rules: this.loadUserRules(dir) }))
+    const loaded = sources.map((dir) => ({ dir, rules: this.loadUserRules(dir, targetCwd) }))
     // Provenance for the read block (path containment): any source setting it binds the target,
     // and the directories only PROJECT settings listed do not count for reads. A rule loader
     // without provenance counts every entry.
@@ -850,17 +861,16 @@ export class CrossEngineDispatcher {
       if (t === undefined) trustByDir.set(dir, (t = this.isWorkspaceTrusted(dir)))
       return t
     }
+    const dirs = loaded.map(({ dir, rules }) => ({
+      dir,
+      ...this.scopeDirectories(dir, rules, trusted)
+    }))
     return {
       ...(blockReads ? { blockReadsOutsideWorkingDirectories: true } : {}),
       nonProjectAdditionalDirectories: uniqueDirs(
         [
           parentCwd,
-          ...loaded.flatMap(({ dir, rules }) =>
-            resolveAdditionalDirectories(
-              rules.nonProjectAdditionalDirectories ?? rules.additionalDirectories,
-              dir
-            )
-          )
+          ...dirs.flatMap(({ dir, nonProject }) => resolveAdditionalDirectories(nonProject, dir))
         ],
         targetCwd
       ),
@@ -870,15 +880,39 @@ export class CrossEngineDispatcher {
       // rule directory) is never used. A restricted caller's dispatch follows no allow rule.
       allow: restriction ? [] : this.loadTargetAllowRules(targetCwd, sources, trusted),
       additionalDirectories: uniqueDirs(
-        [
-          parentCwd,
-          ...loaded.flatMap(({ dir, rules }) =>
-            resolveAdditionalDirectories(rules.additionalDirectories, dir)
-          )
-        ],
+        [parentCwd, ...dirs.flatMap(({ dir, all }) => resolveAdditionalDirectories(all, dir))],
         targetCwd
       ),
       defaultMode: undefined
+    }
+  }
+
+  /**
+   * The additional directories one rule directory lends a target's scope (#331): all it lists
+   * while its project is trusted; otherwise only the user-scope ones, as cli.js drops a
+   * project's (and a tracked local file's) `additionalDirectories` while the workspace is
+   * untrusted. The local ones of an untrusted project are dropped too, even when untracked:
+   * stricter, as for allows (`targetAllowRules`). A loader without provenance
+   * (`userAdditionalDirectories`) lends nothing then. Trust is read only when the settings list
+   * a directory that is not the user's (`untrustedDropped`: one was dropped).
+   */
+  private scopeDirectories(
+    dir: string,
+    rules: MergedClaudeRules,
+    trusted: (dir: string) => boolean
+  ): { all: string[]; nonProject: string[]; untrustedDropped: boolean } {
+    const user = rules.userAdditionalDirectories ?? []
+    // By entry, not by count: a session in ~ reads one file as both its user and its project
+    // settings, so every entry appears twice and none is the project's alone.
+    const userSet = new Set(user)
+    const others = rules.additionalDirectories.some((d) => !userSet.has(d))
+    if (others && !trusted(dir)) {
+      return { all: user, nonProject: user, untrustedDropped: true }
+    }
+    return {
+      all: rules.additionalDirectories,
+      nonProject: rules.nonProjectAdditionalDirectories ?? rules.additionalDirectories,
+      untrustedDropped: false
     }
   }
 
@@ -2036,19 +2070,30 @@ export class CrossEngineDispatcher {
   /**
    * `workdir` as a directory the dispatching session may hand a target: inside its own working
    * directory or one of the user's additional directories (the user, project and local Claude
-   * settings, merged for the parent's cwd). Rules that cannot be read grant nothing extra.
+   * settings, merged for the parent's cwd; those of an untrusted project's own settings do not
+   * count, #331). Rules that cannot be read grant nothing extra.
    */
   private resolveWorkdir(workdir: string, parentCwd: string): WorkdirResolution {
     let additional: readonly string[] = []
+    let untrustedDropped = false
     try {
-      additional = this.loadUserRules(parentCwd).additionalDirectories
+      const scope = this.scopeDirectories(parentCwd, this.loadUserRules(parentCwd), (dir) =>
+        this.isWorkspaceTrusted(dir)
+      )
+      additional = scope.all
+      untrustedDropped = scope.untrustedDropped
     } catch (err) {
       logger.warn(
         'CrossEngineDispatcher',
         `could not read the additional directories: ${errText(err)}`
       )
     }
-    return resolveDispatchWorkdir(workdir, parentCwd, additional)
+    return resolveDispatchWorkdir(
+      workdir,
+      parentCwd,
+      additional,
+      untrustedDropped ? UNTRUSTED_DIRECTORIES_NOTE : undefined
+    )
   }
 
   /**
@@ -2256,6 +2301,8 @@ export class CrossEngineDispatcher {
    * Resolve a forwarded approval coming back from the approve IPC. Returns
    * true when the requestId belongs to the dispatcher (the reserved `xeng:`
    * prefix) — the IPC handler then skips the session's own resolveApproval.
+   * `updatedPermissions` is ignored: a forwarded card offers no suggestions (#333), so an
+   * answer only ever decides the one call.
    */
   resolveApproval(
     requestId: string,

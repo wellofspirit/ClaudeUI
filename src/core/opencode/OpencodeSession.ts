@@ -133,7 +133,7 @@ import { claudeSkillSlashCommands, mergeSlashCommandLists } from '../services/cl
 import { expandClaudeSkillInvocation, parseSkillInvocation } from '../services/claude-skill-invoke'
 import { opencodeAuthProvider } from '../auth/OpencodeAuthProvider'
 import { recordUsageEvent } from '../services/usage-recorder'
-import { loadClaudePermissions } from '../services/claude-settings'
+import { loadClaudeRules } from '../services/claude-rule-anchor'
 import {
   opencodeMcpKey,
   persistAllowSuggestions,
@@ -2875,7 +2875,11 @@ export class OpencodeSession extends BaseSession {
    * The user's permissions at `location` (every scope). After a move, deny and ask
    * rules are the union of the spawn cwd's and the location's — a deny that lives
    * only in the main checkout must not vanish because the model moved — while
-   * allow rules (and extra directories) come from the location alone.
+   * allow rules (and extra directories) come from the location alone. Read through
+   * `loadClaudeRules` (`claude-rule-anchor.ts`): a settings-relative path rule
+   * (`Read(/x)`) is anchored at its settings root, and a deny/ask also keeps its
+   * written form and is anchored at `location`, so the spawn cwd's deny still
+   * covers the same path in the worktree the session moved into.
    */
   private mergedUserPermissions(location = this.location): ClaudePermissions {
     const merged: ClaudePermissions = {
@@ -2888,13 +2892,13 @@ export class OpencodeSession extends BaseSession {
     try {
       const scopes: PermissionScope[] = ['user', 'project', 'local']
       for (const scope of scopes) {
-        const p = loadClaudePermissions(scope, location)
+        const p = loadClaudeRules(scope, location)
         merged.allow.push(...p.allow)
         merged.ask.push(...p.ask)
         merged.deny.push(...p.deny)
         merged.additionalDirectories.push(...p.additionalDirectories)
         if (location !== this.cwd && scope !== 'user') {
-          const spawn = loadClaudePermissions(scope, this.cwd)
+          const spawn = loadClaudeRules(scope, this.cwd, { consumer: location })
           merged.ask.push(...spawn.ask)
           merged.deny.push(...spawn.deny)
         }

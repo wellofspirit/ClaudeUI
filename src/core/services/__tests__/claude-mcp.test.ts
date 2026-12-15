@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { buildArgs } from '../../sdk/args'
+import { splitMcpServers } from '../../sdk/args'
 import { loadMcpServers, readDisabledMcpServers, writeDisabledMcpServers } from '../claude-mcp'
 import { loadClaudeUiLegacyMcpServers } from '../claude-mcp-files'
 
@@ -93,10 +93,9 @@ describe('ClaudeUI legacy layer on the spawn (A8)', () => {
       'local_settings',
       'proj_settings'
     ])
-    const args = buildArgs({ mcpServers: servers } as never)
-    const sent = JSON.parse(args[args.indexOf('--mcp-config') + 1])
-    expect(Object.keys(sent.mcpServers)).not.toContain('native_project')
-    expect(Object.keys(sent.mcpServers)).toContain('proj_settings')
+    // All of them reach cli.js through `--mcp-config` (the private file `query()` writes).
+    const { cliServers } = splitMcpServers(servers as never)
+    expect(Object.keys(cliServers).sort()).toEqual(Object.keys(servers).sort())
   })
 
   it('loadMcpServers keeps <cwd>/.mcp.json for the dialog unless asked for the legacy layer', () => {

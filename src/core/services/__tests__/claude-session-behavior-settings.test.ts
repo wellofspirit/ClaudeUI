@@ -129,14 +129,13 @@ async function spawnSettings(): Promise<Record<string, unknown>> {
 }
 
 describe('ClaudeSession — behaviour switches in the spawn `settings`', () => {
-  it('compaction OFF and the privacy check ON by default, beside the UI allow rules', async () => {
+  it('compaction OFF and the privacy check ON by default, and no permission rules (#328)', async () => {
     const settings = await spawnSettings()
     expect(settings.idleCompaction).toBe(false)
     expect(settings.enabledPlugins).toEqual({ 'cc-plugin-privacy@builtin': true })
-    // The existing permissions object is untouched by the merge.
-    expect(settings.permissions).toEqual({
-      allow: ['Edit(/tmp/proj/.claude/ui/**)', 'Write(/tmp/proj/.claude/ui/**)']
-    })
+    // No allow for `<cwd>/.claude/ui/**`: cli.js's `.claude` safety check precedes allow rules,
+    // and in a session started in ~ it would name ClaudeUI's own state (~/.claude/ui).
+    expect(settings).not.toHaveProperty('permissions')
   })
 
   it('flipped values when engines/claude.json says so — read at spawn time', async () => {

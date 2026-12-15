@@ -144,15 +144,14 @@ export function query(input: QueryInput): QueryHandle {
     ? []
     : [callerOptions.pathToClaudeCodeExecutable ?? locateBunClaude()]
 
-  // `mcpConfigFile`: the non-sdk servers go to cli.js as a private file, not as
-  // inline JSON on argv (`mcp-config-file.ts`). Never written for a caller that
-  // is already cancelled (nothing is spawned then, see `preAborted` below), and
-  // removed again if the launch below throws; otherwise the file is unlinked
-  // once cli.js has answered `initialize` and its directory goes with the child
-  // (`disposeMcpConfig` in finalize / the error handler).
-  const { cliServers: fileServers } = callerOptions.mcpConfigFile
-    ? splitMcpServers(callerOptions.mcpServers)
-    : { cliServers: {} }
+  // The non-sdk servers go to cli.js as a private file, never as inline JSON on
+  // argv (`mcp-config-file.ts`). Never written for a caller that is already
+  // cancelled (nothing is spawned then, see `preAborted` below), and removed
+  // again if the launch below throws; otherwise the file is unlinked once
+  // cli.js has answered `initialize` and its directory goes with the child
+  // (`disposeMcpConfig` in finalize / the error handler). A write that fails
+  // throws: there is no inline fallback.
+  const { cliServers: fileServers } = splitMcpServers(callerOptions.mcpServers)
   const mcpConfig =
     Object.keys(fileServers).length > 0 && callerOptions.abortController?.signal.aborted !== true
       ? writeMcpConfigFile(fileServers)

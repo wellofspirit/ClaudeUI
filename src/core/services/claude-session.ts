@@ -946,7 +946,10 @@ export class ClaudeSession extends BaseSession {
       // The SDK deduplicates by name, so there are no duplicate connections.
       // Only the ClaudeUI legacy layer rides --mcp-config: cli.js reads
       // `<cwd>/.mcp.json` itself (walk-up, disabledMcpjsonServers), and injecting
-      // it would bypass both. Same files as the catalog's legacy layer.
+      // it would bypass both. Same files as the catalog's legacy layer. `query()`
+      // passes them as a private file, never as JSON on argv (#329); cli.js keeps
+      // them in memory, so a toggle or reconnect after the file is unlinked works
+      // (probed on 2.1.346).
       this._mcpAllServers = loadClaudeUiLegacyMcpServers(this.cwd)
       this._mcpDisabledServers.clear()
 
@@ -1119,14 +1122,12 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
           settingSources: ['user', 'project', 'local'],
           // `--settings` flag settings: the two cli.js behaviour switches the
           // Claude engine's settings own (read fresh per spawn, so a change
-          // binds the next session start/respawn) beside the paths our own UI
-          // tools write, which stay allowed without a card.
-          settings: {
-            ...claudeBehaviorSettings(claudeConfig),
-            permissions: {
-              allow: [`Edit(${this.cwd}/.claude/ui/**)`, `Write(${this.cwd}/.claude/ui/**)`]
-            }
-          },
+          // binds the next session start/respawn). No allow rule for our own
+          // UI files under `<cwd>/.claude/ui/`: `.claude` is a protected
+          // directory whose safety check cli.js runs before any allow rule
+          // (probed on 2.1.346, docs/protocol-cc/02-cli-flags.md `--settings`),
+          // so such a rule could never spare the card (#328).
+          settings: claudeBehaviorSettings(claudeConfig),
           mcpServers: {
             ...(this._mcpAllServers as Record<string, never>),
             'claude-ui': uiMcpServer as never,

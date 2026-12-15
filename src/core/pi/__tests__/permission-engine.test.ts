@@ -42,6 +42,7 @@ import {
   sessionToolDenyRule
 } from '../permission-engine'
 import { piMcpRuleKey } from '../pi-mcp-bridge'
+import { claudeAbsoluteRoot } from '../../services/claude-rule-anchor'
 import type { PiPathScope } from '../pi-path-scope'
 import { makeVirtualFs, type VirtualNode } from '../../../test/helpers/virtual-path-fs'
 import { SESSION_TOOL_NAMES } from '../../../shared/session-tools-description'
@@ -1206,6 +1207,65 @@ describe('mergedClaudeRulesFor', () => {
     expect(mockLoadClaudePermissions).toHaveBeenCalledWith('user', '/cwd')
     expect(mockLoadClaudePermissions).toHaveBeenCalledWith('project', '/cwd')
     expect(mockLoadClaudePermissions).toHaveBeenCalledWith('local', '/cwd')
+  })
+
+  // #330: `Read(/x)` means `<settings root>/x`; the ladder read it as a cwd-relative glob that
+  // never matched, so a project's `Read(/secret.txt)` deny did not bind pi or Antigravity.
+  describe('settings-relative path rules (#330)', () => {
+    const cwd = path.resolve('/repo')
+    const at = (dir: string, rest: string): string => `${claudeAbsoluteRoot(dir)}${rest}`
+    beforeEach(() => {
+      mockLoadClaudePermissions.mockImplementation((scope: string) => {
+        if (scope === 'user')
+          return { allow: [], deny: ['Read(/.env)'], ask: [], additionalDirectories: ['/u'] }
+        if (scope === 'project')
+          return {
+            allow: ['Edit(/src/**)'],
+            deny: ['Read(/secret.txt)'],
+            ask: [],
+            additionalDirectories: ['/p']
+          }
+        return { allow: [], deny: [], ask: [], additionalDirectories: ['/l'] }
+      })
+    })
+
+    it('anchors an allow at its root, and keeps a deny as written beside its anchors', () => {
+      const merged = mergedClaudeRulesFor(cwd)
+      expect(merged.allow).toEqual([`Edit(${at(cwd, '/src/**')})`])
+      expect(merged.deny).toEqual([
+        'Read(/.env)',
+        `Read(${at(path.join(homedir(), '.claude'), '/.env')})`,
+        `Read(${at(cwd, '/.env')})`,
+        'Read(/secret.txt)',
+        `Read(${at(cwd, '/secret.txt')})`
+      ])
+    })
+
+    it('a consumer directory (a dispatch target elsewhere) adds the deny anchored there', () => {
+      const wt = path.resolve('/repo/.claude/worktrees/w')
+      expect(mergedClaudeRulesFor(cwd, wt).deny).toContain(`Read(${at(wt, '/secret.txt')})`)
+    })
+
+    it('the ladder now denies the read in every mode, by the relative and the absolute path', () => {
+      const merged = mergedClaudeRulesFor(cwd)
+      for (const mode of ['default', 'acceptEdits', 'bypassPermissions']) {
+        const ctx = { mode, cwd, rules: merged, sessionAllows: NO_SESSION_ALLOWS }
+        expect(decide('read', { path: 'secret.txt' }, ctx)).toBe('deny')
+        expect(decide('read', { path: path.join(cwd, 'secret.txt') }, ctx)).toBe('deny')
+        // Root-relative: a nested file of the same name is not the rule's.
+        expect(decide('read', { path: 'sub/secret.txt' }, ctx)).not.toBe('deny')
+      }
+      // The project allow is live too (default asks for an edit otherwise).
+      const ctx = { mode: 'default', cwd, rules: merged, sessionAllows: NO_SESSION_ALLOWS }
+      expect(decide('edit', { path: 'src/a.ts' }, ctx)).toBe('allow')
+      expect(decide('edit', { path: 'lib/a.ts' }, ctx)).toBe('ask')
+    })
+
+    it('records the user-scope directories (what an untrusted project still lends a target, #331)', () => {
+      const merged = mergedClaudeRulesFor(cwd)
+      expect(merged.userAdditionalDirectories).toEqual(['/u'])
+      expect(merged.nonProjectAdditionalDirectories).toEqual(['/u', '/l'])
+    })
   })
 
   it('is best-effort — a throwing loader yields empty rules rather than throwing', () => {

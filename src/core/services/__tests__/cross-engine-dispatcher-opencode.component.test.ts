@@ -537,6 +537,9 @@ function makeHarness(overrides: Partial<DispatcherDeps> = {}, fake = makeFakeOpe
     heartbeatMs: 50,
     resolveMaxConcurrent: () => DEFAULT_MAX_CONCURRENT_DISPATCHES,
     loadUserRules: () => userRules(),
+    // Hermetic and trusted: the test home trusts nothing, and an untrusted project lends a target
+    // none of its listed directories (#331). Trust tests override.
+    isWorkspaceTrusted: () => true,
     recordUsageEvent: (event) => recorded.push(event),
     ledger,
     // The fake cwds are not on disk: a resumed target's directory "exists" unless a test says otherwise.

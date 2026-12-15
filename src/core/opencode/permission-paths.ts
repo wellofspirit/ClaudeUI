@@ -28,14 +28,16 @@
  * - a settings-relative rule (`/x` — relative to the settings file's project
  *   in Claude Code): the verbatim form plus `x` resolved against each project
  *   root it may mean (the session directory and the git worktree root), both
- *   then expanded as an absolute rule. The merged rule set no longer records
- *   which settings file a rule came from, so every candidate root is covered.
+ *   then expanded as an absolute rule. The session's and targets' loaders
+ *   (`claude-rule-anchor.ts`) keep a deny/ask's written form beside its
+ *   anchored `//<root>/x` forms, so this conservative reading still applies.
  *
  * ## Allow rules: precise, never widened
  *
  * An allow keeps its own spelling: the absolute form plus its relative form
  * only when it lies literally under the session directory; a relative rule as
- * written; a settings-relative `/x` verbatim (inert, as in 1.x). An allow that
+ * written; a settings-relative `/x` verbatim (inert, as in 1.x; ClaudeUI's
+ * loaders hand an allow over already anchored as `//<root>/x`). An allow that
  * misses only costs an ask.
  */
 import { homedir } from 'node:os'
