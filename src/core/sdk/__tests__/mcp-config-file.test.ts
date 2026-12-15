@@ -30,7 +30,10 @@ const servers = { github: { type: 'stdio', command: 'gh-mcp', env: { TOKEN: 'sec
 describe('writeMcpConfigFile', () => {
   it('writes { mcpServers } to a fresh directory of its own', () => {
     const f = writeMcpConfigFile(servers, tmp)
-    expect(path.basename(path.dirname(f.path)).startsWith(MCP_CONFIG_DIR_PREFIX)).toBe(true)
+    // Named by the writing process's pid, which the sweep reads.
+    expect(
+      path.basename(path.dirname(f.path)).startsWith(`${MCP_CONFIG_DIR_PREFIX}${process.pid}-`)
+    ).toBe(true)
     expect(path.dirname(path.dirname(f.path))).toBe(tmp)
     expect(JSON.parse(fs.readFileSync(f.path, 'utf8'))).toEqual({ mcpServers: servers })
     f.dispose()
@@ -85,6 +88,25 @@ describe('sweepStaleMcpConfigDirs', () => {
     expect(fs.existsSync(stale)).toBe(false)
     expect(fs.existsSync(fresh)).toBe(true)
     expect(fs.existsSync(other)).toBe(true)
+  })
+
+  // A session runs for days (#329): its directory outlives the day rule while its process lives.
+  it('keeps a day-old directory whose writing process is alive; sweeps it once that is gone', () => {
+    const live = fs.mkdtempSync(path.join(tmp, `${MCP_CONFIG_DIR_PREFIX}111-`))
+    const dead = fs.mkdtempSync(path.join(tmp, `${MCP_CONFIG_DIR_PREFIX}222-`))
+    age(live, MCP_CONFIG_STALE_MS + 60_000)
+    age(dead, MCP_CONFIG_STALE_MS + 60_000)
+    const isAlive = (pid: number): boolean => pid === 111
+    sweepStaleMcpConfigDirs(tmp, Date.now(), isAlive)
+    expect(fs.existsSync(live)).toBe(true)
+    expect(fs.existsSync(dead)).toBe(false)
+  })
+
+  it('the default liveness check sees this process', () => {
+    const mine = fs.mkdtempSync(path.join(tmp, `${MCP_CONFIG_DIR_PREFIX}${process.pid}-`))
+    age(mine, MCP_CONFIG_STALE_MS + 60_000)
+    sweepStaleMcpConfigDirs(tmp)
+    expect(fs.existsSync(mine)).toBe(true)
   })
 
   it.runIf(posix)('never follows a link that carries the prefix', () => {

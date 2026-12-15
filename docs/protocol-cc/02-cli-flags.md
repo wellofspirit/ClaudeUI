@@ -557,13 +557,16 @@ The command sandbox is Claude Code's own setting: the `sandbox` block of the use
 - **Default:** `[]`
 - **Effect:** Loads MCP servers from files/inline JSON. Errors aggregate into `"Invalid MCP configuration: …"`. Enterprise-blocked entries produce warnings.
 - **Anchors:** parseOpt `12949750`, applied `12959290`.
-- **File form (probed 2026-12-14 on 2.1.346):** a path is read once at startup into the dynamic config: deleting the
-  file after `initialize` leaves its servers connected through the `reload_plugins` that follows, and `${VAR}` in an
-  entry is expanded (`${HOME}` in `args`). cli.js keeps the path in `flagMcpConfigFilePaths`, which feeds the
-  sandbox write-deny list (2.1.334 char ~8033055), so ClaudeUI unlinks its file once cli.js answers `initialize` and removes
-  the empty private directory only when the process is gone (`src/core/sdk/mcp-config-file.ts`,
-  `QueryOptions.mcpConfigFile`). Not probed: a sandboxed Bash under Linux bwrap after the file is gone. Inline JSON puts every `env` / `headers` secret
-  on argv; a Claude dispatch target passes the user's catalog as a file for that reason. A per-entry schema error is a
+- **File form (probed 2026-12-14 and 2026-12-15 on 2.1.346):** a path is read once at startup into the dynamic config:
+  deleting the file after `initialize` leaves its servers connected through the `reload_plugins` that follows, and
+  through `mcp_toggle` off and back on and `mcp_reconnect` (the session's McpDialog controls); `${VAR}` in an entry is
+  expanded (`${HOME}` in `args`). cli.js keeps the path in `flagMcpConfigFilePaths`, which feeds the sandbox
+  write-deny list (2.1.334 char ~8033055), so ClaudeUI unlinks its file once cli.js answers `initialize` and removes
+  the empty private directory only when the process is gone (`src/core/sdk/mcp-config-file.ts`; the directory is
+  named by the host pid, and a day-old one is swept only once that process is gone). Not probed: a sandboxed Bash
+  under Linux bwrap after the file is gone. Inline JSON puts every `env` / `headers` secret on argv, so `query()`
+  passes every spawn's non-sdk servers (a session's legacy layer, a dispatch target's catalog) as a file and never
+  inline (#329). A per-entry schema error is a
   warning (`cNt`, 2.1.334 char ~16207489); only an unreadable or invalid-JSON file stops startup (~22643179). A managed
   `disableSideloadFlags: true` refuses to start with any non-sdk `--mcp-config` server (`sideload_flags_disabled`,
   ~22643910). For a `dynamic` remote server cli.js can turn `tools[].permission_policy: "always_allow"` into allow

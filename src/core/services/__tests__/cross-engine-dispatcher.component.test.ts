@@ -8260,12 +8260,12 @@ describe('CrossEngineDispatcher — the user’s MCP servers: Claude target', ()
     return { target, catalog, run }
   }
 
-  it('hands the catalog for the target’s directory to the process, as a private file', async () => {
+  it('hands the catalog for the target’s directory to the process', async () => {
     const { target, catalog, run } = harness()
     await run({ engine: 'claude', prompt: 'use mcp' })
     expect(catalog).toHaveBeenCalledWith('/tmp/xeng-project')
+    // `query()` passes them to cli.js as a private file (`query-mcp-config-file.test.ts`).
     expect(target.spawnCalls[0].mcpServers).toEqual({ github })
-    expect(target.spawnCalls[0].mcpConfigFile).toBe(true)
     // The user's servers are asked about like any tool: nothing is pre-allowed for them.
     expect(target.spawnCalls[0]).not.toHaveProperty('allowedTools')
   })
@@ -8296,11 +8296,10 @@ describe('CrossEngineDispatcher — the user’s MCP servers: Claude target', ()
     expect(Object.keys(target.spawnCalls[1].mcpServers!).sort()).toEqual(['docs', 'github'])
   })
 
-  it('an empty catalog and no own servers: no servers and no file, as before', async () => {
+  it('an empty catalog and no own servers: no servers, as before', async () => {
     const { target, run } = harness({ claudeTargetMcpServers: () => ({}) })
     await run({ engine: 'claude', prompt: 'x' })
     expect(target.spawnCalls[0]).not.toHaveProperty('mcpServers')
-    expect(target.spawnCalls[0]).not.toHaveProperty('mcpConfigFile')
   })
 })
 

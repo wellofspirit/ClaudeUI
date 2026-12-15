@@ -1,8 +1,8 @@
 /**
  * @vitest-environment node
  *
- * `mcpConfigFile`: `query()` hands the non-sdk MCP servers to cli.js as a private file, so the
- * secrets a server config carries (`env`, `headers`) never ride argv. The file exists while the
+ * `query()` always hands the non-sdk MCP servers to cli.js as a private file, so the secrets a
+ * server config carries (`env`, `headers`) never ride argv (no option, no inline fallback). The file exists while the
  * process does and is gone once it closes or fails to start; a cancelled caller writes none.
  * Captured through the `spawnClaudeCodeProcess` hook, so nothing is executed.
  */
@@ -99,9 +99,9 @@ const configArg = (args: string[]): string | undefined => {
   return at < 0 ? undefined : args[at + 1]
 }
 
-describe('query() with mcpConfigFile', () => {
+describe('query() and the private --mcp-config file', () => {
   it('passes a path, not the servers: no secret on argv', () => {
-    const { args } = start({ mcpConfigFile: true, mcpServers: { github: stdio } })
+    const { args } = start({ mcpServers: { github: stdio } })
     const file = configArg(args)!
     expect(args.join(' ')).not.toContain(SECRET)
     expect(file.startsWith('{')).toBe(false)
@@ -109,7 +109,7 @@ describe('query() with mcpConfigFile', () => {
   })
 
   it('unlinks the file once cli.js has answered initialize; the private directory stays until close', async () => {
-    const { args, child } = start({ mcpConfigFile: true, mcpServers: { github: stdio } })
+    const { args, child } = start({ mcpServers: { github: stdio } })
     const file = configArg(args)!
     await answerInitialize(child)
     expect(fs.existsSync(file)).toBe(false)
@@ -121,7 +121,7 @@ describe('query() with mcpConfigFile', () => {
   })
 
   it('removes the file once the process closes', async () => {
-    const { args, child } = start({ mcpConfigFile: true, mcpServers: { github: stdio } })
+    const { args, child } = start({ mcpServers: { github: stdio } })
     const file = configArg(args)!
     expect(fs.existsSync(file)).toBe(true)
     child.emit('exit', 0, null)
@@ -131,7 +131,7 @@ describe('query() with mcpConfigFile', () => {
   })
 
   it('removes the file when the process fails to start', async () => {
-    const { args, child } = start({ mcpConfigFile: true, mcpServers: { github: stdio } })
+    const { args, child } = start({ mcpServers: { github: stdio } })
     const file = configArg(args)!
     child.emit('error', new Error('spawn ENOENT'))
     await new Promise((r) => setImmediate(r))
@@ -140,14 +140,14 @@ describe('query() with mcpConfigFile', () => {
 
   it('keeps sdk servers off the file (they ride the control channel)', () => {
     const sdk = createSdkMcpServer({ name: 'own', tools: [] }) as McpServerConfig
-    const { args } = start({ mcpConfigFile: true, mcpServers: { own: sdk, github: stdio } })
+    const { args } = start({ mcpServers: { own: sdk, github: stdio } })
     const written = JSON.parse(fs.readFileSync(configArg(args)!, 'utf8'))
     expect(Object.keys(written.mcpServers)).toEqual(['github'])
   })
 
   it('with only sdk servers there is no file and no flag', () => {
     const sdk = createSdkMcpServer({ name: 'own', tools: [] }) as McpServerConfig
-    const { args } = start({ mcpConfigFile: true, mcpServers: { own: sdk } })
+    const { args } = start({ mcpServers: { own: sdk } })
     expect(configArg(args)).toBeUndefined()
   })
 
@@ -160,7 +160,6 @@ describe('query() with mcpConfigFile', () => {
       query({
         prompt: '',
         options: {
-          mcpConfigFile: true,
           mcpServers: { github: stdio },
           abortController,
           spawnClaudeCodeProcess: spawned
@@ -172,8 +171,10 @@ describe('query() with mcpConfigFile', () => {
     expect(spawned).not.toHaveBeenCalled()
   })
 
-  it('without the option the servers stay inline, as before', () => {
+  it('never puts the servers inline: the one --mcp-config value is the file path', () => {
     const { args } = start({ mcpServers: { github: stdio } })
-    expect(JSON.parse(configArg(args)!)).toEqual({ mcpServers: { github: stdio } })
+    expect(args.filter((a) => a === '--mcp-config')).toHaveLength(1)
+    expect(path.basename(configArg(args)!)).toBe('mcp.json')
+    expect(args.some((a) => a.includes('"mcpServers"'))).toBe(false)
   })
 })

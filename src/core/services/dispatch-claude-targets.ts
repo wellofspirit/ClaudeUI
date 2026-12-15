@@ -281,7 +281,6 @@ async function defaultSpawnClaudeQuery(opts: ClaudeQuerySpawnOpts): Promise<Quer
         ? { additionalDirectories: opts.additionalDirectories }
         : {}),
       ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
-      ...(opts.mcpConfigFile ? { mcpConfigFile: true } : {}),
       ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
       ...(opts.onInboundFrame ? { onInboundFrame: opts.onInboundFrame } : {}),
       ...(opts.thinking ? { thinking: opts.thinking } : {}),
@@ -1180,9 +1179,9 @@ export class ClaudeTargets {
       },
       // The target's scope as `--add-dir` (ADR-108 as amended): cli.js loads no settings here.
       ...(addDirs.length > 0 ? { additionalDirectories: addDirs } : {}),
-      // The catalog's entries carry the user's secrets (`env`, `headers`): a private file, never
-      // argv (`mcp-config-file.ts`).
-      ...(Object.keys(mcpServers).length > 0 ? { mcpServers, mcpConfigFile: true } : {}),
+      // The catalog's entries carry the user's secrets (`env`, `headers`): `query()` hands them to
+      // cli.js as a private file, never argv (`mcp-config-file.ts`).
+      ...(Object.keys(mcpServers).length > 0 ? { mcpServers } : {}),
       ...((entry.handBack || entry.canMessage) && claudeOwnToolsPreAllowed(mode.permissionMode)
         ? {
             allowedTools: [

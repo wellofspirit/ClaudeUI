@@ -946,7 +946,10 @@ export class ClaudeSession extends BaseSession {
       // The SDK deduplicates by name, so there are no duplicate connections.
       // Only the ClaudeUI legacy layer rides --mcp-config: cli.js reads
       // `<cwd>/.mcp.json` itself (walk-up, disabledMcpjsonServers), and injecting
-      // it would bypass both. Same files as the catalog's legacy layer.
+      // it would bypass both. Same files as the catalog's legacy layer. `query()`
+      // passes them as a private file, never as JSON on argv (#329); cli.js keeps
+      // them in memory, so a toggle or reconnect after the file is unlinked works
+      // (probed on 2.1.346).
       this._mcpAllServers = loadClaudeUiLegacyMcpServers(this.cwd)
       this._mcpDisabledServers.clear()
 

@@ -17,9 +17,14 @@
  * and the agent could find its path in its parent's argv. The empty directory
  * stays until the process is gone, because cli.js keeps the path in its
  * sandbox write-deny list, and a placeholder for the missing path then lands
- * inside a directory only this user can open. A directory of this user's left
- * behind by a crash is swept by the next write once it is a day old (a target
- * still running by then has long read its file; only the empty directory goes).
+ * inside a directory only this user can open. Its name carries the writing
+ * process's pid (`claudeui-mcp-<pid>-XXXXXX`): a directory of this user's left
+ * behind by a crash, or by an app quit (the host exits before its children's
+ * close handlers run; seen live), is swept by the next write once it is a day
+ * old and its pid is no longer alive, so an interactive session that runs for
+ * days keeps its directory (a reused pid only skips a sweep). An app quit
+ * leaves it empty (the file went when cli.js answered `initialize`); only a
+ * host that dies before that leaves the file too.
  */
 
 import * as fs from 'node:fs'
@@ -50,7 +55,7 @@ export function writeMcpConfigFile(
 ): McpConfigFile {
   sweepStaleMcpConfigDirs(tmpRoot, now)
   // mkdtemp creates the directory 0700 on POSIX.
-  const dir = fs.mkdtempSync(path.join(tmpRoot, MCP_CONFIG_DIR_PREFIX))
+  const dir = fs.mkdtempSync(path.join(tmpRoot, `${MCP_CONFIG_DIR_PREFIX}${process.pid}-`))
   const file = path.join(dir, 'mcp.json')
   let disposed = false
   const dispose = (): void => {
@@ -78,10 +83,30 @@ export function writeMcpConfigFile(
   return { path: file, unlinkFile, dispose }
 }
 
-/** Remove `claudeui-mcp-*` directories older than a day. Best effort; never throws. */
+/** Is the process that wrote this directory still running? Old names (no pid) say no. */
+function ownerAlive(name: string, isAlive: (pid: number) => boolean): boolean {
+  const pid = /^(\d+)-/.exec(name.slice(MCP_CONFIG_DIR_PREFIX.length))?.[1]
+  return pid !== undefined && isAlive(Number(pid))
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    // EPERM: it exists, under another user.
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Remove `claudeui-mcp-*` directories older than a day whose writing process is gone. Best
+ * effort; never throws.
+ */
 export function sweepStaleMcpConfigDirs(
   tmpRoot: string = os.tmpdir(),
-  now: number = Date.now()
+  now: number = Date.now(),
+  isAlive: (pid: number) => boolean = pidAlive
 ): void {
   let names: string[]
   try {
@@ -95,6 +120,7 @@ export function sweepStaleMcpConfigDirs(
     try {
       const st = fs.lstatSync(dir)
       if (!st.isDirectory() || now - st.mtimeMs < MCP_CONFIG_STALE_MS) continue
+      if (ownerAlive(name, isAlive)) continue
       // Never another user's (a shared Linux /tmp): one they planted is not ours to walk.
       if (typeof process.getuid === 'function' && st.uid !== process.getuid()) continue
       fs.rmSync(dir, { recursive: true, force: true })

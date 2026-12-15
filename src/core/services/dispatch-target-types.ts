@@ -263,11 +263,6 @@ export interface ClaudeQuerySpawnOpts {
    * `session_message` (§4) servers, which win a name clash.
    */
   mcpServers?: Record<string, McpServerConfig>
-  /**
-   * Hand the non-sdk servers to cli.js as a private file, never as inline JSON on argv
-   * (`QueryOptions.mcpConfigFile`): catalog entries carry the user's secrets.
-   */
-  mcpConfigFile?: boolean
   /** Tools the process may call without asking (`--allowedTools`): `hand_back` and `session_message`, only in `dontAsk`/`bypassPermissions`. */
   allowedTools?: string[]
   /** Every stream-json frame as it is read off the wire, before the dispatcher's own loop (who made a tool call). */
