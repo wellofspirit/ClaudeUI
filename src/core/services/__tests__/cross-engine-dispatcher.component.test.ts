@@ -260,6 +260,9 @@ function makeHarness(overrides: Partial<DispatcherDeps> = {}): {
     // Hermetic: the production default (`mergedClaudeRulesFor`) reads the
     // USER's settings files. Tests about the user's rules override it.
     loadUserRules: () => userRules(),
+    // Hermetic and trusted: the test home trusts nothing, and an untrusted project lends a target
+    // none of its listed directories (#331). Trust tests override.
+    isWorkspaceTrusted: () => true,
     // Hermetic: the production ledger is the operational DB; a Claude transcript is
     // "on disk" unless a test says otherwise.
     ledger,
@@ -12287,6 +12290,113 @@ describe('CrossEngineDispatcher — the X-Agent working directory (workdir)', ()
     })
   })
 
+  // #331: cli.js drops the `additionalDirectories` an untrusted workspace's project (and tracked
+  // local) settings list; a target's scope and the workdir roots do the same, whatever the
+  // parent's engine. User-scope directories always count.
+  describe('an untrusted project lends a target none of its listed directories (#331)', () => {
+    const listing = (user: string[], project: string[]) => (): MergedClaudeRules =>
+      userRules({
+        additionalDirectories: [...user, ...project],
+        userAdditionalDirectories: user
+      })
+
+    it('untrusted: only the user’s directory reaches --add-dir; trusted: both', async () => {
+      const u = mkdir(base, 'u331-claude')
+      const p = mkdir(base, 'p331-claude')
+      const untrusted = claude({
+        loadUserRules: listing([u], [p]),
+        isWorkspaceTrusted: () => false
+      })
+      await untrusted.run({ engine: 'claude', prompt: 'x' })
+      expect(untrusted.target.spawnCalls[0].additionalDirectories).toEqual([u])
+
+      const trusted = claude({ loadUserRules: listing([u], [p]), isWorkspaceTrusted: () => true })
+      await trusted.run({ engine: 'claude', prompt: 'x' })
+      expect(trusted.target.spawnCalls[0].additionalDirectories).toEqual([u, p])
+    })
+
+    it('untrusted: a workdir inside the project’s listed directory is refused; inside the user’s it runs', async () => {
+      const u = mkdir(base, 'u331-wd')
+      const p = mkdir(base, 'p331-wd')
+      const inProject = mkdir(p, 'repo')
+      const inUser = mkdir(u, 'repo')
+      const isWorkspaceTrusted = vi.fn((_dir: string) => false)
+      const { target, dispatcher, run } = claude({
+        loadUserRules: listing([u], [p]),
+        isWorkspaceTrusted
+      })
+      const refused = await dispatcher.dispatch(
+        { engine: 'claude', prompt: 'x', workdir: inProject },
+        ctxIn()
+      )
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toContain('is not inside your working directory')
+      // The model is told why, so it can relay it (the user can trust the workspace).
+      expect(refused.text).toContain('do not count while the user has not trusted the workspace')
+      expect(isWorkspaceTrusted).toHaveBeenCalledWith(parent)
+      expect(target.spawnCalls).toHaveLength(0)
+
+      await run({ engine: 'claude', prompt: 'x', workdir: inUser })
+      expect(target.spawnCalls[0].cwd).toBe(real(inUser))
+    })
+
+    it('each rule directory answers for its own project: a trusted parent still lends, an untrusted target dir does not', async () => {
+      const wt = mkdir(parent, '.claude', 'worktrees', 'trust331')
+      const fromParent = mkdir(base, 'pp331')
+      const fromTarget = mkdir(base, 'tp331')
+      const { target, run } = claude({
+        loadUserRules: (cwd: string) =>
+          userRules({
+            additionalDirectories: [cwd === parent ? fromParent : fromTarget],
+            userAdditionalDirectories: []
+          }),
+        isWorkspaceTrusted: (dir: string) => dir === parent
+      })
+      await run({ engine: 'claude', prompt: 'x', workdir: wt })
+      expect(target.spawnCalls[0].additionalDirectories).toEqual([parent, fromParent])
+    })
+
+    it('a loader without provenance lends nothing from an untrusted project (fail closed)', async () => {
+      const p = mkdir(base, 'p331-noprov')
+      const { target, run } = claude({
+        loadUserRules: () => userRules({ additionalDirectories: [p] }),
+        isWorkspaceTrusted: () => false
+      })
+      await run({ engine: 'claude', prompt: 'x' })
+      expect(target.spawnCalls[0]).not.toHaveProperty('additionalDirectories')
+    })
+
+    // A session in ~ reads one file as its user AND its project settings: every entry appears twice
+    // and is the user's; nothing is dropped and a refusal must not tell the model to trust ~.
+    it('a session in ~: the doubled user entries count, trust is not read, and a refusal has no trust note', async () => {
+      const u = mkdir(base, 'u331-home')
+      const isWorkspaceTrusted = vi.fn((_dir: string) => false)
+      const { target, dispatcher, run } = claude({
+        loadUserRules: () =>
+          userRules({ additionalDirectories: [u, u], userAdditionalDirectories: [u] }),
+        isWorkspaceTrusted
+      })
+      await run({ engine: 'claude', prompt: 'x' })
+      expect(target.spawnCalls[0].additionalDirectories).toEqual([u])
+      const refused = await dispatcher.dispatch(
+        { engine: 'claude', prompt: 'x', workdir: outside },
+        ctxIn()
+      )
+      expect(refused.text).toContain('is not inside your working directory')
+      expect(refused.text).not.toContain('trusted')
+      expect(isWorkspaceTrusted).not.toHaveBeenCalled()
+    })
+
+    it('trust is not read when every listed directory is the user’s', async () => {
+      const u = mkdir(base, 'u331-only')
+      const isWorkspaceTrusted = vi.fn((_dir: string) => false)
+      const { target, run } = claude({ loadUserRules: listing([u], []), isWorkspaceTrusted })
+      await run({ engine: 'claude', prompt: 'x' })
+      expect(target.spawnCalls[0].additionalDirectories).toEqual([u])
+      expect(isWorkspaceTrusted).not.toHaveBeenCalled()
+    })
+  })
+
   // The rules a target in ANOTHER directory (a sibling git worktree) is bound by are the union of
   // the parent's and its own; its scope is the parent's directory plus the user's additional
   // directories (ADR-108 as amended) — real scope on every engine, never the user's allow rules.
@@ -12734,6 +12844,7 @@ describe('CrossEngineDispatcher — pi target path containment (H1)', () => {
     mode: string
     judged?: boolean
     rules?: (cwd: string) => MergedClaudeRules
+    trusted?: boolean
   }) {
     const target = makeFakePiTarget()
     const judge = makeScriptedJudge()
@@ -12741,7 +12852,8 @@ describe('CrossEngineDispatcher — pi target path containment (H1)', () => {
       loadEngineConfig: opts.judged ? judgedCfg : piCfg,
       spawnPiTarget: target.spawnPiTarget,
       makeJudgeTransport: judge.make,
-      loadUserRules: opts.rules ?? (() => userRules())
+      loadUserRules: opts.rules ?? (() => userRules()),
+      ...(opts.trusted === false ? { isWorkspaceTrusted: () => false } : {})
     })
     const ctx = makeCtx({
       fromEngine: 'claude',
@@ -12880,6 +12992,25 @@ describe('CrossEngineDispatcher — pi target path containment (H1)', () => {
       await t2.finish()
     })
 
+    // #331: an untrusted project's LOCAL entry is not a read root under the block either (its
+    // `nonProjectAdditionalDirectories` provenance is dropped with it).
+    it('an untrusted project’s local-listed directory does not count for reads under the block; trusted, it does', async () => {
+      const viaLocal = blocked({
+        additionalDirectories: [outside],
+        nonProjectAdditionalDirectories: [outside],
+        userAdditionalDirectories: []
+      })
+      const t1 = await start({ mode: 'default', rules: () => viaLocal, trusted: false })
+      expect((await t1.gate('r1', 'read', { path: join(outside, 'f.txt') })).behavior).toBe('deny')
+      await t1.finish()
+
+      const t2 = await start({ mode: 'default', rules: () => viaLocal })
+      expect(await t2.gate('r1', 'read', { path: join(outside, 'f.txt') })).toEqual(
+        pinnedAllow(join(outside, 'f.txt'))
+      )
+      await t2.finish()
+    })
+
     it('with no provenance (a loader that does not report it) every additional directory counts', async () => {
       const t = await start({
         mode: 'default',
@@ -12901,6 +13032,31 @@ describe('CrossEngineDispatcher — pi target path containment (H1)', () => {
     expect(await t.gate('w1', 'write', { path: file })).toEqual(pinnedAllow(file))
     expect(approvals(t.ctx)).toHaveLength(0)
     await t.finish()
+  })
+
+  // #331: an untrusted project's own settings lend the target no directory (cli.js drops them for
+  // a session there); one the user's settings list still counts.
+  it('an untrusted project’s listed directory is outside the scope: acceptEdits asks for an edit there', async () => {
+    const t = await start({
+      mode: 'acceptEdits',
+      trusted: false,
+      rules: () => userRules({ additionalDirectories: [outside], userAdditionalDirectories: [] })
+    })
+    void t.gate('w1', 'write', { path: join(outside, 'edit.txt') })
+    await settle()
+    expect(approvals(t.ctx)).toHaveLength(1)
+    await t.finish()
+
+    const user = await start({
+      mode: 'acceptEdits',
+      trusted: false,
+      rules: () =>
+        userRules({ additionalDirectories: [outside], userAdditionalDirectories: [outside] })
+    })
+    const file = join(outside, 'edit.txt')
+    expect(await user.gate('w2', 'write', { path: file })).toEqual(pinnedAllow(file))
+    expect(approvals(user.ctx)).toHaveLength(0)
+    await user.finish()
   })
 
   describe('links', () => {

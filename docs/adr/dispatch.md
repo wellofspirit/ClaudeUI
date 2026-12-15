@@ -431,7 +431,7 @@ Rejected: a push-based mode notification (a new seam through every session class
 - **`dispatch_agent` takes an optional `workdir`** (all hosts): absolute, `~`-led or relative to the dispatcher's
   working directory. `resolveDispatchWorkdir` (`dispatch-workdir.ts`) realpaths both sides and accepts it only inside
   the dispatcher's working directory or one of the user's additional directories (the settings merge for the
-  dispatcher's directory). **Containment is decided BEFORE existence**, so a refusal never reveals whether an outside
+  dispatcher's directory; an untrusted project's own entries do not count, see the amendment below). **Containment is decided BEFORE existence**, so a refusal never reveals whether an outside
   path exists; then it must be an existing directory. The target starts in the canonical real path (so a link swapped
   in after the check cannot redirect it) and the ledger stores that real path. A continuation cannot change an
   X-Agent's directory: `workdir` together with a resume field is refused.
@@ -459,6 +459,14 @@ at its next spawn or resume.
 
 Consequence, accepted: a broad additional directory widens every target as much as it widens the user's own sessions
 (a workspace root makes every project under it local to every target and reads there skip the judge).
+
+Changed 2026-12-15 (#331): the directories a rule directory's own project and local settings list count only while
+its project is trusted (`hasTrustDialogAccepted`), for every parent engine, in the scope and as `workdir` roots; user
+settings' always count. cli.js drops them for a session in an untrusted workspace, so an untrusted repository cannot
+widen an X-Agent with `additionalDirectories: ["~"]`. Local ones are dropped too, even untracked (stricter than
+cli.js, as for allows). A pi, opencode or Antigravity parent there still reaches them itself (those sessions do not
+trust-gate) while its X-Agent does not; a refused `workdir` says so. An X-Agent already running in such a directory
+resumes there (a continuation is not re-checked).
 
 ## A Claude target runs under the Claude engine's sandbox and at a new session's effort (ADR-116)
 

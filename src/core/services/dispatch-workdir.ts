@@ -2,7 +2,9 @@
  * Where an X-Agent may be told to run (`dispatch_agent`'s `workdir`, ADR-033 / ADR-105): a
  * directory the dispatching session itself may work in, so naming it hands the target nothing the
  * parent did not have. That is the parent's own working directory, or one of the user's
- * `additionalDirectories` (the merge of the user, project and local Claude settings).
+ * `additionalDirectories` (the merge of the user, project and local Claude settings; those an
+ * untrusted workspace's own settings list do not count, #331, so the dispatcher passes them only
+ * while it is trusted).
  *
  * One function, called from `CrossEngineDispatcher.launchRun` before anything spawns. The
  * containment test is `session-tools`' (`withinOrEqual`, the one `session_start` applies to its
@@ -35,7 +37,9 @@ export type WorkdirResolution =
 export function resolveDispatchWorkdir(
   workdir: string,
   parentCwd: string,
-  additionalDirectories: readonly string[] = []
+  additionalDirectories: readonly string[] = [],
+  /** A sentence appended to a containment refusal (why a listed directory does not count). */
+  refusalNote?: string
 ): WorkdirResolution {
   const resolved = path.resolve(parentCwd, expandHome(workdir))
   const shown = workdir === resolved ? resolved : `${workdir} (${resolved})`
@@ -47,7 +51,8 @@ export function resolveDispatchWorkdir(
       ok: false,
       text:
         `dispatch_agent "workdir" ${shown} is not inside your working directory or the user's ` +
-        `additional directories (${roots.join(', ')}). Use a directory inside one of them.`
+        `additional directories (${roots.join(', ')}). Use a directory inside one of them.` +
+        (refusalNote ? ` ${refusalNote}` : '')
     }
   }
   let real: string
