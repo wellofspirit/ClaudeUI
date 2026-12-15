@@ -8,8 +8,9 @@
  * siblings live in a temp folder laid out for the host's platform.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import * as fs from 'node:fs'
+import { createRequire } from 'node:module'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -49,6 +50,51 @@ beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'rebuild-')))
 })
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+it.runIf(HOST === 'win32')(
+  'stages app.asar intact under Electron without overwriting files',
+  () => {
+    const electron: string = createRequire(__filename)('electron')
+    const from = path.join(root, 'win-unpacked')
+    const to = path.join(root, 'app')
+    const conflict = path.join(root, 'existing')
+    const archive = path.join('resources', 'app.asar')
+    const unpacked = path.join(`${archive}.unpacked`, 'native.node')
+    fs.mkdirSync(path.dirname(path.join(from, unpacked)), { recursive: true })
+    fs.copyFileSync(
+      path.join(path.dirname(electron), 'resources', 'default_app.asar'),
+      path.join(from, archive)
+    )
+    fs.writeFileSync(path.join(from, unpacked), 'native')
+    fs.mkdirSync(path.join(conflict, 'resources'), { recursive: true })
+    fs.writeFileSync(path.join(conflict, archive), 'keep')
+
+    // Plain Node doesn't virtualize ASARs. Run the real copy in Electron's Node mode.
+    execFileSync(
+      electron,
+      [
+        '-e',
+        `const assert = require('node:assert/strict')
+     const [modulePath, from, to, conflict] = process.argv.slice(1)
+     const { copyWindowsApp } = require(modulePath)
+     assert(require('node:fs').statSync(from + '/resources/app.asar').isDirectory())
+     copyWindowsApp(from, to).then(() => assert.rejects(copyWindowsApp(from, conflict), { code: 'ERR_FS_CP_EEXIST' }))`,
+        path.resolve(__dirname, '../copy-windows-app.ts'),
+        from,
+        to,
+        conflict
+      ],
+      { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true, timeout: 10_000 }
+    )
+
+    expect(fs.statSync(path.join(to, archive)).isFile()).toBe(true)
+    expect(
+      fs.readFileSync(path.join(to, archive)).equals(fs.readFileSync(path.join(from, archive)))
+    ).toBe(true)
+    expect(fs.readFileSync(path.join(to, unpacked), 'utf8')).toBe('native')
+    expect(fs.readFileSync(path.join(conflict, archive), 'utf8')).toBe('keep')
+  }
+)
 
 // ── Pre-checks ────────────────────────────────────────────────────────────────
 
