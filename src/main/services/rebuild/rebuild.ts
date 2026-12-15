@@ -60,6 +60,7 @@ import {
 } from '../app-update/extract-container'
 import { removeOwnedDir } from '../relaunch/delete-gate'
 import { newToken, type RelaunchPlatform } from '../relaunch/paths'
+import { copyWindowsApp } from './copy-windows-app'
 import { removeDownloadsEntry } from './downloads-gate'
 import { BuildProgress, expectedStageLabels } from './progress'
 import { publicTree, type SourceTree } from './trees'
@@ -339,12 +340,7 @@ export function createRebuilder(deps: RebuilderDeps): Rebuilder {
         if (r.code !== 0)
           throw new Error(`The build could not be copied beside ClaudeUI (ditto exit ${r.code})`)
       } else {
-        await fs.promises.cp(from, to, {
-          recursive: true,
-          errorOnExist: true,
-          force: false,
-          verbatimSymlinks: true
-        })
+        await copyWindowsApp(from, to)
       }
     })
   const newT8 = deps.newT8 ?? (() => randomBytes(4).toString('hex'))
