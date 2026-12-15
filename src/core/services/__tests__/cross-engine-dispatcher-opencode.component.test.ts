@@ -4289,3 +4289,51 @@ describe('opencode target — workdir', () => {
     })
   })
 })
+
+// ---------------------------------------------------------------------------
+// The user's allow rules: an X-Agent follows them, as a native subagent does (2026-12-14)
+// ---------------------------------------------------------------------------
+
+describe('opencode target — the allow rules it follows', () => {
+  it('compiles them into its ruleset, and the target-only denies still win as the last match', async () => {
+    const { dispatcher, client } = makeHarness({
+      loadTargetAllowRules: () => ['Bash(make:*)', 'Edit']
+    })
+    await dispatcher.dispatch({ engine: 'opencode', prompt: 'x' }, makeCtx())
+    const rules = createdRules(client)
+    expect(evaluateV2Call(rules, 'shell', ['make build'], 'linux')).toBe('allow')
+    expect(evaluateV2Call(rules, 'shell', ['rm -rf build'], 'linux')).toBe('ask')
+    expect(evaluateV2Call(rules, 'edit', ['src/a.ts'], 'linux')).toBe('allow')
+    expect(evaluateV2Call(rules, 'claudeui_dispatch_agent', ['*'], 'linux')).toBe('deny')
+    expect(evaluateV2Call(rules, 'claudeui_session_message', ['*'], 'linux')).toBe('deny')
+    expect(evaluateV2Call(rules, 'question', ['*'], 'linux')).toBe('deny')
+  })
+
+  it('a deny rule outranks an allow the target follows', async () => {
+    const { dispatcher, client } = makeHarness({
+      loadTargetAllowRules: () => ['Bash(make:*)'],
+      loadUserRules: () => ({
+        allow: [],
+        deny: ['Bash(make deploy:*)'],
+        ask: [],
+        additionalDirectories: [],
+        defaultMode: undefined
+      })
+    })
+    await dispatcher.dispatch({ engine: 'opencode', prompt: 'x' }, makeCtx())
+    const rules = createdRules(client)
+    expect(evaluateV2Call(rules, 'shell', ['make deploy prod'], 'linux')).toBe('deny')
+    expect(evaluateV2Call(rules, 'shell', ['make build'], 'linux')).toBe('allow')
+  })
+
+  it('a restricted caller’s dispatch compiles no allow rule', async () => {
+    const loadTargetAllowRules = vi.fn(() => ['Bash(make:*)'])
+    const { dispatcher, client } = makeHarness({ loadTargetAllowRules })
+    await dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'x' },
+      makeCtx({ callerRestriction: { agents: ['explore'], deny: [], ask: [] } })
+    )
+    expect(evaluateV2Call(createdRules(client), 'shell', ['make build'], 'linux')).toBe('ask')
+    expect(loadTargetAllowRules).not.toHaveBeenCalled()
+  })
+})

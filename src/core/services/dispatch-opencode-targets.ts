@@ -43,6 +43,8 @@ import { type CallerRestriction } from '../opencode/caller-restriction'
 import { OpencodeSessionAllows } from '../opencode/session-allows'
 import { opencodeAuthHooks } from '../opencode/opencode-auth-hooks'
 import { collectClaudeMcpForOpencode } from '../opencode/claude-mcp-bridge'
+import { opencodeAllowRuleAction } from '../opencode/allow-rule-action'
+import { sanitizeMcpName } from '../opencode/permission-compiler'
 import { parseModelString, peekOpencodeModels } from '../opencode/model-discovery'
 import { editClearsAgentControl } from '../opencode/agent-control-gate'
 import { DispatchTargetJudge } from './dispatch-target-judge'
@@ -1020,9 +1022,9 @@ export class OpencodeTargets {
 
   /**
    * The target's ruleset for `mode`: the interactive session's
-   * `buildSessionRuleset` over the user's deny/ask rules and the target's scope
-   * (`targetRules`: its additional directories compile to `external_directory`
-   * allows; ADR-085 §3, ADR-033: never their allow rules), then
+   * `buildSessionRuleset` over the user's rules and the target's scope
+   * (`targetRules`: deny/ask, the allow rules the target follows, and its
+   * additional directories compiled to `external_directory` allows; ADR-085 §3), then
    * the target-only rules (`TARGET_DISPATCH_DENY`, `targetSessionToolRules`, `TARGET_QUESTION_DENY`) — no dispatch back (ADR-033 §4) and no questions
    * (nobody to answer them). Whole-category denies go last (hidden tools).
    */
@@ -1556,7 +1558,8 @@ export class OpencodeTargets {
         return
       case 'session-allow':
       case 'allow-rule':
-        // Unreachable for a target (no allows, no session allows); answered as the verdict says.
+        // A target has no session allows; an allow rule it follows answers here in plan mode (a
+        // plan-read-only command), as in a session. Answered as the verdict says.
         reply({ decision: 'once' })
         return
       case 'continue':
@@ -1569,7 +1572,7 @@ export class OpencodeTargets {
     this.forwardOpencodeTargetAsk(entry, approval, route)
   }
 
-  /** The host pre-check over a target: the user's deny/ask tiers and the target's scope, no allows. */
+  /** The host pre-check over a target: the user's deny/ask tiers, the allows it follows, its scope. */
   private targetPrecheckContext(entry: OpencodeTargetEntry): HostPrecheckContext {
     const rules = this.host.targetRules(
       entry.cwd,
@@ -1579,7 +1582,7 @@ export class OpencodeTargets {
     )
     return {
       mode: liveMode(entry.ctx),
-      rules: { deny: rules.deny, ask: rules.ask, allow: [] },
+      rules: { deny: rules.deny, ask: rules.ask, allow: rules.allow },
       userRules: entry.hostRules,
       sessionAllows: NO_SESSION_ALLOWS,
       cwd: entry.cwd,
@@ -1722,7 +1725,13 @@ export class OpencodeTargets {
               entry.ctx.cwd,
               entry.ctx.callerRestriction,
               entry.ctx.originCwd
-            )
+            ),
+          // ADR-085 §4: a narrow allow rule the target follows skips the judge, as in an opencode
+          // session (the MCP names are the ones its ruleset was built with). Never for the X-Agent's
+          // own message: ADR-105 §4 has the judge review it.
+          allowRuleAction: () =>
+            isMessage ? undefined : opencodeAllowRuleAction(approval, entry.mcpServers)?.action,
+          mcpToolKey: sanitizeMcpName
         }
       )
     } finally {

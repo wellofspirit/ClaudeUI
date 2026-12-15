@@ -23,6 +23,7 @@ import type {
 import { nativeLaunch, withLaunch, type HarnessLaunch } from '../harness/launch'
 import { locateBunClaude, locateClaudeLaunch } from './locate'
 import { buildArgs, buildSpawnEnv, splitMcpServers } from './args'
+import { writeMcpConfigFile } from './mcp-config-file'
 import { getHostTokenSource, type HostTokenSession } from './host-token'
 import { NdjsonReader, NdjsonWriter } from './protocol'
 import { ControlChannel } from './control'
@@ -143,18 +144,44 @@ export function query(input: QueryInput): QueryHandle {
     ? []
     : [callerOptions.pathToClaudeCodeExecutable ?? locateBunClaude()]
 
+  // `mcpConfigFile`: the non-sdk servers go to cli.js as a private file, not as
+  // inline JSON on argv (`mcp-config-file.ts`). Never written for a caller that
+  // is already cancelled (nothing is spawned then, see `preAborted` below), and
+  // removed again if the launch below throws; otherwise the file is unlinked
+  // once cli.js has answered `initialize` and its directory goes with the child
+  // (`disposeMcpConfig` in finalize / the error handler).
+  const { cliServers: fileServers } = callerOptions.mcpConfigFile
+    ? splitMcpServers(callerOptions.mcpServers)
+    : { cliServers: {} }
+  const mcpConfig =
+    Object.keys(fileServers).length > 0 && callerOptions.abortController?.signal.aborted !== true
+      ? writeMcpConfigFile(fileServers)
+      : null
+  const disposeMcpConfig = (): void => mcpConfig?.dispose()
+
   // Env overlay for the CLI child ONLY — keeps any temporary env changes from
   // poisoning Electron's GPU/renderer children. The launch's own env (a
   // Node-script harness's) lies over the caller's. Throws before anything is
   // spawned when multi-account is on and the active account has no token.
-  const launch = withLaunch(
-    claudeLaunch(callerOptions),
-    [...scriptArg, ...buildArgs(callerOptions)],
-    { ...process.env, ...(callerOptions.env ?? {}) }
-  )
+  let launch: ReturnType<typeof withLaunch>
+  let spawnEnv: ReturnType<typeof buildSpawnEnv>
+  try {
+    launch = withLaunch(
+      claudeLaunch(callerOptions),
+      [
+        ...scriptArg,
+        ...buildArgs(callerOptions, mcpConfig ? { mcpConfigPath: mcpConfig.path } : {})
+      ],
+      { ...process.env, ...(callerOptions.env ?? {}) }
+    )
+    spawnEnv = buildSpawnEnv(launch.env ?? {})
+  } catch (err) {
+    disposeMcpConfig()
+    throw err
+  }
   const executable = launch.command
   const args = launch.args
-  const { env, hostToken } = buildSpawnEnv(launch.env ?? {})
+  const { env, hostToken } = spawnEnv
 
   // A host-token spawn (multi-account): this process runs on the active
   // account's token, which the app keeps fresh. Its record — the dir it was
@@ -188,24 +215,31 @@ export function query(input: QueryInput): QueryHandle {
   //
   // Custom spawn hook override — SDK parity. Lets embedders swap the default
   // child_process.spawn (e.g. for containerized launches).
-  const child: ChildProcess = preAborted
-    ? inertChild()
-    : options.spawnClaudeCodeProcess
-      ? options.spawnClaudeCodeProcess({
-          command: executable,
-          args,
-          cwd: options.cwd,
-          env,
-          signal: options.abortController?.signal
-        })
-      : spawn(executable, args, {
-          cwd: options.cwd,
-          env,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true
-        })
+  let child: ChildProcess
+  try {
+    child = preAborted
+      ? inertChild()
+      : options.spawnClaudeCodeProcess
+        ? options.spawnClaudeCodeProcess({
+            command: executable,
+            args,
+            cwd: options.cwd,
+            env,
+            signal: options.abortController?.signal
+          })
+        : spawn(executable, args, {
+            cwd: options.cwd,
+            env,
+            stdio: ['pipe', 'pipe', 'pipe'],
+            windowsHide: true
+          })
+  } catch (err) {
+    disposeMcpConfig()
+    throw err
+  }
 
   if (!child.stdin || !child.stdout || !child.stderr) {
+    disposeMcpConfig()
     throw new Error('Failed to attach stdio to cli.js subprocess')
   }
 
@@ -394,6 +428,11 @@ export function query(input: QueryInput): QueryHandle {
     .then((r) => {
       stamp('initialize response')
       initialized = true
+      // cli.js read `--mcp-config` before it could answer: the secrets leave the
+      // disk now; the private directory goes with the process
+      // (`mcp-config-file.ts`). A wait that gave up leaves the file for the
+      // process's end, as a very slow start may still read it.
+      mcpConfig?.unlinkFile()
       return (r ?? {}) as Record<string, unknown>
     })
     .catch((err: Error) => {
@@ -520,6 +559,7 @@ export function query(input: QueryInput): QueryHandle {
     }
     options.abortController?.signal.removeEventListener('abort', onAbort)
     detachHostToken()
+    disposeMcpConfig()
     control.rejectAll('cli.js exited')
     writer.end()
     const code = exitInfo?.code ?? null
@@ -557,6 +597,7 @@ export function query(input: QueryInput): QueryHandle {
     finalized = true
     options.abortController?.signal.removeEventListener('abort', onAbort)
     detachHostToken()
+    disposeMcpConfig()
     control.rejectAll(err.message)
     queue.finish(err)
   })

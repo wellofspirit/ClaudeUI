@@ -57,7 +57,8 @@ import { resolveDispatchMaxConcurrent } from '../../shared/dispatch-concurrency'
 import { type PiChildPrimitives } from '../pi/pi-child-runner'
 
 import { harnessAvailable } from '../harness/resolve'
-import { mergedClaudeRulesFor } from '../pi/permission-engine'
+import { targetAllowRules, targetClaudeRulesFor } from './dispatch-target-rules'
+import { getWorkspaceTrust } from './claude-workspace-trust'
 import type { MergedClaudeRules } from '../pi/permission-engine'
 
 import { ENGINE_META } from '../../shared/engine-meta'
@@ -500,6 +501,8 @@ export class CrossEngineDispatcher {
   private readonly resolveMaxConcurrent: () => number
   private readonly heartbeatMs: number
   private readonly loadUserRules: (cwd: string) => MergedClaudeRules
+  private readonly loadTargetAllowRules: NonNullable<DispatcherDeps['loadTargetAllowRules']>
+  private readonly isWorkspaceTrusted: (dir: string) => boolean
   private readonly recordLedgerEvent: (event: UsageTurnEvent) => void
   /** The X-Agent ledger (ADR-105). */
   private readonly ledger: DispatchLedgerStore
@@ -577,7 +580,10 @@ export class CrossEngineDispatcher {
     this.deps = deps
     this.resolveMaxConcurrent = deps.resolveMaxConcurrent ?? defaultResolveMaxConcurrent
     this.heartbeatMs = deps.heartbeatMs ?? HEARTBEAT_MS
-    this.loadUserRules = deps.loadUserRules ?? mergedClaudeRulesFor
+    this.loadUserRules = deps.loadUserRules ?? targetClaudeRulesFor
+    this.loadTargetAllowRules = deps.loadTargetAllowRules ?? targetAllowRules
+    this.isWorkspaceTrusted =
+      deps.isWorkspaceTrusted ?? ((dir) => getWorkspaceTrust(dir)?.trusted === true)
     this.now = deps.now ?? Date.now
     this.recordLedgerEvent = deps.recordUsageEvent ?? recordUsageEvent
     this.ledger = deps.ledger ?? dispatchLedger
@@ -803,14 +809,14 @@ export class CrossEngineDispatcher {
   }
 
   /**
-   * The rules and scope a target runs under: the user's deny and ask rules with an EMPTY allow
-   * tier (ADR-085 §3: deny/ask rules hold in every mode, dispatch targets included), and the
-   * target's scope as `additionalDirectories`. A target is governed by its autonomy mode, not by
-   * what the user pre-approved for their own chats, so it never gets the user's allow rules
-   * (ADR-033); what it does get is a workspace (ADR-108 as amended): the user's additional
-   * directories, plus the dispatching session's own directory when the target runs elsewhere (a
-   * `workdir`, say a sibling git worktree, that cannot otherwise see the repo it came from). Read
-   * fresh per call, like the interactive sessions' gates.
+   * The rules and scope a target runs under: the user's deny and ask rules (ADR-085 §3: they hold
+   * in every mode, dispatch targets included), the user's allow rules for the target's project
+   * (`targetAllowRules`: an X-Agent follows them as a native subagent does; none under a caller
+   * restriction), and the target's scope as `additionalDirectories`, a workspace (ADR-108 as
+   * amended): the user's additional directories, plus the dispatching session's own directory
+   * when the target runs elsewhere (a `workdir`, say a sibling git worktree, that cannot otherwise
+   * see the repo it came from). Read fresh per call, like the interactive sessions' gates; trust
+   * (for the allows) is read at most once per directory per call, and only when it could admit one.
    *
    * `parentCwd` is the dispatching session's WORKING directory (a worktree it entered); `originCwd`
    * is its identity directory when that differs. The identity directory's settings join the union
@@ -838,6 +844,12 @@ export class CrossEngineDispatcher {
     // and the directories only PROJECT settings listed do not count for reads. A rule loader
     // without provenance counts every entry.
     const blockReads = loaded.some((r) => r.rules.blockReadsOutsideWorkingDirectories === true)
+    const trustByDir = new Map<string, boolean>()
+    const trusted = (dir: string): boolean => {
+      let t = trustByDir.get(dir)
+      if (t === undefined) trustByDir.set(dir, (t = this.isWorkspaceTrusted(dir)))
+      return t
+    }
     return {
       ...(blockReads ? { blockReadsOutsideWorkingDirectories: true } : {}),
       nonProjectAdditionalDirectories: uniqueDirs(
@@ -854,7 +866,9 @@ export class CrossEngineDispatcher {
       ),
       deny: [...new Set([...loaded.flatMap((r) => r.rules.deny), ...(restriction?.deny ?? [])])],
       ask: [...new Set([...loaded.flatMap((r) => r.rules.ask), ...(restriction?.ask ?? [])])],
-      allow: [],
+      // Only the gated reader feeds the allow tier: a loader's own `allow` (every scope of every
+      // rule directory) is never used. A restricted caller's dispatch follows no allow rule.
+      allow: restriction ? [] : this.loadTargetAllowRules(targetCwd, sources, trusted),
       additionalDirectories: uniqueDirs(
         [
           parentCwd,

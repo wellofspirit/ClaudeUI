@@ -149,7 +149,7 @@ import {
   THROWAWAY_RULESET,
   type V2Rule
 } from './permission-v2'
-import { isV2BuiltinAction } from './permission-keys'
+import { opencodeAllowRuleAction } from './allow-rule-action'
 import { ChildRulesetKeeper } from './child-rulesets'
 import { resolveOpencodeOwnDirAllows } from './own-dirs'
 import { locationWorktree, stopOpencodeSessions } from './session-support'
@@ -3112,40 +3112,7 @@ export class OpencodeSession extends BaseSession {
   private allowRuleAction(
     approval: PendingApproval
   ): { action: AllowSkipAction; mcpToolKey?: (ruleTool: string) => string } | undefined {
-    const category = approval.toolName
-    const patterns = approval.patterns ?? []
-    const input = (approval.input ?? {}) as Record<string, unknown>
-    const str = (v: unknown): string | undefined =>
-      typeof v === 'string' && v !== '' ? v : undefined
-    if (isShellToolName(category)) {
-      const command = input.command
-      if (typeof command !== 'string') return undefined
-      const workdir = input.workdir
-      if (workdir !== undefined && workdir !== null && typeof workdir !== 'string') return undefined
-      const dir = str(workdir)
-      return { action: { kind: 'shell', command, ...(dir ? { workdir: dir } : {}) } }
-    }
-    switch (category) {
-      case 'webfetch': {
-        const url = str(input.url) ?? str(patterns[0])
-        return url ? { action: { kind: 'webfetch', url } } : undefined
-      }
-      case 'websearch':
-        return { action: { kind: 'websearch' } }
-      case 'skill': {
-        const name = str(patterns[0])
-        return name ? { action: { kind: 'skill', name } } : undefined
-      }
-    }
-    // An MCP tool asks under `<server>_<tool>` (2.x `tool/mcp.ts`).
-    if (isV2BuiltinAction((key) => key === category) || !this.knownMcpServers) return undefined
-    const servers = this.knownMcpServers.filter((s) =>
-      category.startsWith(opencodeMcpKey(s).slice(0, -1))
-    )
-    if (servers.length !== 1) return undefined
-    const server = servers[0]
-    const tool = category.slice(opencodeMcpKey(server).length - 1)
-    return tool ? { action: { kind: 'mcp', server, tool }, mcpToolKey: sanitizeMcpName } : undefined
+    return opencodeAllowRuleAction(approval, this.knownMcpServers)
   }
 
   /** A CONFIGURED judge model opencode no longer offers: fail closed to the human. */

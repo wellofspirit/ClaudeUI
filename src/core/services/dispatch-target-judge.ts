@@ -58,6 +58,7 @@ import { refreshChatgptAccounts } from '../automode/judge-accounts'
 import type { SessionJudgeOptions } from '../automode/session-judge'
 import { inTimeOrder } from '../automode/trajectory'
 import { blockGrantKey, type BlockedCallLedger } from '../automode/blocked-calls'
+import type { AllowSkipAction } from '../automode/allow-rule-skip'
 import { RESULT_REPORT_MAX } from './dispatch-result-text'
 
 // The trajectory helper moved to a leaf (`automode/trajectory.ts`, ADR-089) so
@@ -121,12 +122,23 @@ export interface DispatchTargetJudgeCall {
   /** The caller cannot vouch for the shell command's working directory → no read-only gate. */
   skipReadOnlyGate?: boolean
   /**
-   * The target's rules (`targetRules`): the user's deny/ask tiers, allow empty, and the target's
-   * scope as `additionalDirectories` (the user's, plus the dispatcher's own directory when the
-   * target runs elsewhere). The read-only gate, the redirect measurement and the Environment text
-   * all take their in-scope roots from it.
+   * The target's rules (`targetRules`): the user's deny/ask tiers, the allow rules the target
+   * follows, and the target's scope as `additionalDirectories` (the user's, plus the dispatcher's
+   * own directory when the target runs elsewhere). The read-only gate, the allow-rule gate, the
+   * redirect measurement and the Environment text all take their in-scope roots from it.
    */
   permissions: () => Pick<ClaudePermissions, 'allow' | 'ask' | 'deny' | 'additionalDirectories'>
+  /**
+   * What ADR-085 §4's allow-rule skip checks for this call, in the engine's own reading (pi:
+   * `allowRuleActionFor`; opencode: `opencodeAllowRuleAction`), as the engine's session passes it.
+   * Omitted, or `undefined` for a call (the X-Agent's own report or message), the judge decides.
+   */
+  allowRuleAction?: (
+    toolName: string,
+    input: Record<string, unknown>
+  ) => AllowSkipAction | undefined
+  /** How a rule's MCP tool name compares to the action's (pi: `piMcpName`; opencode: its sanitiser). */
+  mcpToolKey?: (ruleTool: string) => string
 }
 
 /** What {@link DispatchTargetJudge.reviewHandBack} needs of its caller. */
@@ -228,8 +240,8 @@ export class DispatchTargetJudge {
 
   /**
    * Judge one target call. G9 (a user ask rule → the human) is the CALLER's,
-   * run before this; there are no allow rules on a target, so the allow-rule
-   * gate never runs (no `allowRuleAction` hook).
+   * run before this. A narrow allow rule the target follows skips the judge
+   * when the caller passes `allowRuleAction` (ADR-085 §4, as in a session).
    */
   judge(action: JudgePipelineAction, call: DispatchTargetJudgeCall): Promise<JudgePipelineOutcome> {
     return runJudgePipeline(
@@ -335,6 +347,8 @@ export class DispatchTargetJudge {
       permissions: call.permissions,
       honoursWorkdir: call.honoursWorkdir,
       ...(call.skipReadOnlyGate ? { skipReadOnlyGate: true } : {}),
+      ...(call.allowRuleAction ? { allowRuleAction: call.allowRuleAction } : {}),
+      ...(call.mcpToolKey ? { mcpToolKey: call.mcpToolKey } : {}),
       ...(subagent ? { subagent } : {}),
       judgeAvailable: () =>
         // A fallback on the primary's own model is only a fallback on ANOTHER ChatGPT account:

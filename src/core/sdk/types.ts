@@ -676,6 +676,14 @@ export interface QueryOptions {
   persistSession?: boolean
   abortController?: AbortController
   mcpServers?: Record<string, McpServerConfig>
+  /**
+   * Pass the non-sdk `mcpServers` to cli.js as a private file
+   * (`--mcp-config <path>`, `mcp-config-file.ts`) instead of inline JSON on
+   * argv, where a server's `env` / `headers` secrets would be readable by other
+   * local users. The file is unlinked once cli.js answers `initialize`; its private directory
+   * goes with the process.
+   */
+  mcpConfigFile?: boolean
   canUseTool?: CanUseTool
   /**
    * Called synchronously with every stream frame the child writes (assistant,

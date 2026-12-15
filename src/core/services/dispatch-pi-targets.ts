@@ -24,7 +24,13 @@ import {
   type PiChildSpawnOpts,
   type PiTurnOutcome
 } from '../pi/pi-child-runner'
-import { collectClaudeMcpForPi, piMcpRuleKey } from '../pi/pi-mcp-bridge'
+import {
+  collectClaudeMcpForPi,
+  piMcpName,
+  piMcpRuleKey,
+  readPiNativeMcpServerNames
+} from '../pi/pi-mcp-bridge'
+import { allowRuleActionFor } from '../pi/allow-rule-action'
 import { buildPiSkillDescriptors } from '../pi/pi-skill-bridge'
 import { resolveClaudeSkillCatalog } from './claude-skill-catalog'
 import { decideWithSource, sessionToolDenyRule } from '../pi/permission-engine'
@@ -832,6 +838,7 @@ export class PiTargets {
       cwd,
       // The ledger row id is stable across resumes (and what ending the X-Agent removes it by).
       scratchpad: this.piScratchpad(cwd, dispatchScratchpadKey(row.id)),
+      knownMcpServers: [],
       // Populated below, once the runner has started — the gate handler and
       // stream closures capture `entry` BY REFERENCE (mirrors
       // createClaudeTargetShell), so it's safe to construct before this field
@@ -881,6 +888,12 @@ export class PiTargets {
     // `forwardClaudeTargetMessage`'s / `handleOpencodeTargetStream`'s payload
     // shapes, and accumulates the turn's tokens even with no tool_use to
     // stream to (see `PiChildRunner`'s output handler).
+    // The shared MCP catalog (ADR-096), read for this spawn; the names pi knows its MCP tools by
+    // (with pi's own `mcp.json`) for the allow-rule skip, as `PiSession.loadMcpCatalog` keeps them.
+    const mcpCatalog = collectClaudeMcpForPi(cwd)
+    entry.knownMcpServers = [
+      ...new Set([...Object.keys(mcpCatalog.servers), ...readPiNativeMcpServerNames(cwd)])
+    ]
     try {
       entry.runner = await PiChildRunner.start({
         cwd,
@@ -915,7 +928,7 @@ export class PiTargets {
                 }
               }
             : {}),
-          mcpServers: collectClaudeMcpForPi(cwd).servers,
+          mcpServers: mcpCatalog.servers,
           skills: buildPiSkillDescriptors(resolveClaudeSkillCatalog(cwd)),
           ...piTargetSpawnFlags(
             dispatchPiSessionDir(row.id),
@@ -962,9 +975,9 @@ export class PiTargets {
    * ROLE (forward an 'ask' to the dispatching session, resolve a local
    * Promise) with an extra stage IN FRONT of it: `permission-engine.decideWithSource()`
    * runs FIRST against the parent's LIVE mode (`entry.ctx.getAutonomyMode()`,
-   * ADR-088 ruling 3) with the user's DENY and ASK rules only (ADR-085 §3 —
-   * never their allow rules or "allow for this session" clicks: a dispatched
-   * target does not inherit what the user pre-approved for their own chats)
+   * ADR-088 ruling 3) with the target's rules (`targetRules`: the user's DENY
+   * and ASK rules, ADR-085 §3, and the allow rules an X-Agent follows, but never
+   * the user's "allow for this session" clicks, which belong to their own chats)
    * + an empty sessionAllows set — so 'allow' resolves immediately (no
    * round-trip). The ask-rule rung precedes the mode base, so a user ask rule
    * still asks and a user deny rule refuses with the rule in every mode.
@@ -1001,10 +1014,9 @@ export class PiTargets {
    * private `buildApprovalSuggestions` here or exporting/refactoring it out
    * of PiSession.ts, which the kickoff spec says not to revisit for M4c. The
    * approval still fully functions via Allow/Deny — only the persistent
-   * "always allow" convenience is missing, and it would write an ALLOW rule to
-   * the shared Claude permission files, whose allow tier a dispatch target's
-   * gate deliberately does NOT consult, so its practical value would be
-   * limited to a future INTERACTIVE pi session, not this or a future dispatch.
+   * "always allow" convenience is missing. It would write an ALLOW rule to the
+   * shared Claude permission files, which a later target follows only when the
+   * rule is user-scope or in its own trusted project (`targetAllowRules`).
    */
   private gatePiTargetToolCall(
     entry: PiTargetEntry,
@@ -1089,8 +1101,8 @@ export class PiTargets {
     }
     // The ladder gets the parent's live mode and whether the target's judge is on, and derives
     // the base from the pair: judged auto -> `acceptEdits` (its asks go to the judge below);
-    // judge off -> the `default` base over the target's own rules (`allow: []` stays: a
-    // target never inherits what the user pre-approved), so a bash call is a forwarded ask
+    // judge off -> the `default` base over the target's own rules (the allow rules it follows
+    // included; no session allows), so a bash call no allow covers is a forwarded ask
     // and not the old allow-everything base (H2).
     const verdict = decideWithSource(payload.toolName, payload.input, {
       mode,
@@ -1153,7 +1165,13 @@ export class PiTargets {
           entry.sessionId !== null &&
           this.host.targets.get(entry.sessionId) === entry,
         honoursWorkdir: false,
-        permissions: () => this.piTargetJudgeRules(entry)
+        permissions: () => this.piTargetJudgeRules(entry),
+        // ADR-085 §4: a narrow allow rule the target follows skips the judge, as in a pi session.
+        // Never for the X-Agent's own message (the report never reaches the judge here): it stays
+        // the agent-authored action ADR-105 §4 has the judge review.
+        allowRuleAction: (name, input) =>
+          isMessage ? undefined : allowRuleActionFor(name, input, entry.knownMcpServers),
+        mcpToolKey: piMcpName
       }
     )
     // Stopped while the judge ran: never forward a drained ask.

@@ -1646,8 +1646,8 @@ export function withoutAllowRules(rules: MergedClaudeRules): MergedClaudeRules {
 /**
  * An empty rule set. Exported (ADR-033 M4c) for the dispatcher's pi
  * target gates, which used it as their rules until ADR-085 §3 gave every
- * dispatch target the user's deny/ask rules (never the allow tier — see
- * cross-engine-dispatcher.ts's `targetRules`); kept for any caller that needs
+ * dispatch target the user's deny/ask rules (and, since 2026-12-14, the allow rules it follows —
+ * see cross-engine-dispatcher.ts's `targetRules`); kept for any caller that needs
  * a rule-less ladder.
  *
  * Frozen — object AND every array property — since this is a SHARED singleton

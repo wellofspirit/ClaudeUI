@@ -41,7 +41,7 @@ export function splitMcpServers(servers?: Record<string, McpServerConfig>): {
  * arg-builder at sdk.mjs ~char 222824 — some options only take effect if
  * emitted in exactly the shape cli.js expects.
  */
-export function buildArgs(options: QueryOptions): string[] {
+export function buildArgs(options: QueryOptions, extra: { mcpConfigPath?: string } = {}): string[] {
   const args: string[] = [
     '--output-format',
     'stream-json',
@@ -148,9 +148,11 @@ export function buildArgs(options: QueryOptions): string[] {
   }
 
   // --- MCP servers + settings ---------------------------------------------
+  // `extra.mcpConfigPath`: `query()` wrote the same servers to a private file
+  // (`mcpConfigFile`, `mcp-config-file.ts`), so only its path rides argv.
   const { cliServers } = splitMcpServers(options.mcpServers)
   if (Object.keys(cliServers).length > 0) {
-    args.push('--mcp-config', JSON.stringify({ mcpServers: cliServers }))
+    args.push('--mcp-config', extra.mcpConfigPath ?? JSON.stringify({ mcpServers: cliServers }))
   }
   // SDK emits setting-sources as a single `--setting-sources=csv` arg.
   if (options.settingSources !== undefined) {
