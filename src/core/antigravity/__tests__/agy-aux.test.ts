@@ -573,6 +573,8 @@ const channelPayloads = (channel: string): any[] =>
 describe('AgyAuxHost — the spawn (§1.4, §7)', () => {
   it('runs agy acp with --gemini-dir under the override, in the neutral cwd, detached; withLaunch keeps the managed env; the gate env rides along; ANTIGRAVITY_* never', async () => {
     const tree = gateTree()
+    // Hermetic: an agent shell exports it (#332); off Windows the launch must not add it.
+    vi.stubEnv(AGY_NO_CWD_IN_PATH_ENV, undefined)
     vi.stubEnv('ANTIGRAVITY_GEMINI_DIR', '/somewhere/else')
     vi.stubEnv('ANTIGRAVITY_APP_DATA_DIR', 'other')
     const { host, spawned } = makeHost({
@@ -1213,6 +1215,8 @@ describe('Evict (M4) and the claim before resume (M1)', () => {
   })
 
   it('the live spawn inherits no ANTIGRAVITY_* variable (m4)', async () => {
+    // Hermetic: an agent shell exports it (#332); off Windows the launch must not add it.
+    vi.stubEnv(AGY_NO_CWD_IN_PATH_ENV, undefined)
     vi.stubEnv('ANTIGRAVITY_GEMINI_DIR', '/somewhere/else')
     const live = makeLive({})
     void live.session.run('hello')
