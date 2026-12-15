@@ -57,9 +57,9 @@ import { resolveDispatchMaxConcurrent } from '../../shared/dispatch-concurrency'
 import { type PiChildPrimitives } from '../pi/pi-child-runner'
 
 import { harnessAvailable } from '../harness/resolve'
-import { targetAllowRules, targetClaudeRulesFor } from './dispatch-target-rules'
+import { targetAllowRules } from './dispatch-target-rules'
 import { getWorkspaceTrust } from './claude-workspace-trust'
-import type { MergedClaudeRules } from '../pi/permission-engine'
+import { mergedClaudeRulesFor, type MergedClaudeRules } from '../pi/permission-engine'
 
 import { ENGINE_META } from '../../shared/engine-meta'
 
@@ -500,7 +500,7 @@ export class CrossEngineDispatcher {
   private readonly deps: DispatcherDeps
   private readonly resolveMaxConcurrent: () => number
   private readonly heartbeatMs: number
-  private readonly loadUserRules: (cwd: string) => MergedClaudeRules
+  private readonly loadUserRules: (cwd: string, consumerDir?: string) => MergedClaudeRules
   private readonly loadTargetAllowRules: NonNullable<DispatcherDeps['loadTargetAllowRules']>
   private readonly isWorkspaceTrusted: (dir: string) => boolean
   private readonly recordLedgerEvent: (event: UsageTurnEvent) => void
@@ -580,7 +580,7 @@ export class CrossEngineDispatcher {
     this.deps = deps
     this.resolveMaxConcurrent = deps.resolveMaxConcurrent ?? defaultResolveMaxConcurrent
     this.heartbeatMs = deps.heartbeatMs ?? HEARTBEAT_MS
-    this.loadUserRules = deps.loadUserRules ?? targetClaudeRulesFor
+    this.loadUserRules = deps.loadUserRules ?? mergedClaudeRulesFor
     this.loadTargetAllowRules = deps.loadTargetAllowRules ?? targetAllowRules
     this.isWorkspaceTrusted =
       deps.isWorkspaceTrusted ?? ((dir) => getWorkspaceTrust(dir)?.trusted === true)
@@ -839,7 +839,7 @@ export class CrossEngineDispatcher {
     originCwd?: string
   ): MergedClaudeRules {
     const sources = uniqueDirs([parentCwd, ...(originCwd ? [originCwd] : []), targetCwd])
-    const loaded = sources.map((dir) => ({ dir, rules: this.loadUserRules(dir) }))
+    const loaded = sources.map((dir) => ({ dir, rules: this.loadUserRules(dir, targetCwd) }))
     // Provenance for the read block (path containment): any source setting it binds the target,
     // and the directories only PROJECT settings listed do not count for reads. A rule loader
     // without provenance counts every entry.

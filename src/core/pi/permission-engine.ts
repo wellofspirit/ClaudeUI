@@ -24,7 +24,7 @@ import {
   type SessionToolName
 } from '../../shared/session-tools-description'
 import type { ClaudePermissions, PermissionScope } from '../../shared/types'
-import { loadClaudePermissions } from '../services/claude-settings'
+import { loadClaudeRules } from '../services/claude-rule-anchor'
 import { parseClaudeRule } from '../opencode/permission-compiler'
 import { isAgentControlTarget } from '../automode/agent-control-paths'
 import { allowCovers, denyAskHit, type DenyAskHit } from '../permissions/shell-rules'
@@ -104,6 +104,12 @@ export interface PermissionVerdict {
 export interface MergedClaudeRules extends ClaudePermissions {
   /** The entries of `additionalDirectories` that did NOT come from project settings (the read block does not honour project-sourced ones). Absent = no provenance: all count. */
   nonProjectAdditionalDirectories?: string[]
+  /**
+   * The entries of `additionalDirectories` from USER settings: what an untrusted workspace still
+   * lends a dispatch target (#331, `cross-engine-dispatcher.ts` `scopeDirectories`). Absent = no
+   * provenance: none do.
+   */
+  userAdditionalDirectories?: string[]
 }
 
 export interface PermissionEngineContext {
@@ -508,9 +514,11 @@ function windowsDriveRule(specifier: string): string | null {
  * no prompt at all, in every mode, silently. Recognised forms:
  *
  *  - `//abs/path/**` — Claude rule syntax marks an absolute path with a
- *    DOUBLED leading slash (a single `/` means "relative to the settings file"
- *    and is left alone here). Strip one slash. On a Windows session (`windows`)
- *    `//c/rest` (and `//C:/rest`) is the drive form `C:/rest`.
+ *    DOUBLED leading slash. Strip one slash. On a Windows session (`windows`)
+ *    `//c/rest` (and `//C:/rest`) is the drive form `C:/rest`. A single `/`
+ *    means "relative to the settings file": the loader (`mergedClaudeRulesFor`
+ *    → `claude-rule-anchor.ts`) has already added it in this `//` form, so the
+ *    single-slash spelling it keeps on a deny/ask is left alone here.
  *  - `~` / `~/…` — the user's home directory.
  *  - `X:\…` / `X:/…` / `\\server\share\…` — Windows absolute + UNC.
  *
@@ -1669,11 +1677,19 @@ export const EMPTY_RULES: MergedClaudeRules = Object.freeze({
 
 /**
  * Merge the user/project/local Claude permission scopes for `cwd` (mirrors
- * OpencodeSession.compiledUserRules' identical 3-scope merge — ADR-022
- * parity: "one config applies to all harnesses"). Best-effort: any failure
- * yields empty rules rather than breaking gating.
+ * OpencodeSession.mergedUserPermissions' identical 3-scope merge — ADR-022
+ * parity: "one config applies to all harnesses"). Each scope is read through
+ * `loadClaudeRules` (`claude-rule-anchor.ts`): settings-relative path rules
+ * (`Read(/x)`) anchored, deny/ask also at `consumerDir` (the directory the
+ * rules are applied in: the session's cwd, or a dispatch target's), non-string
+ * entries dropped. Best-effort: any failure yields empty rules rather than
+ * breaking gating.
  */
-export function mergedClaudeRulesFor(cwd: string): MergedClaudeRules {
+export function mergedClaudeRulesFor(
+  cwd: string,
+  consumerDir: string = cwd,
+  load?: (scope: PermissionScope, dir: string) => ClaudePermissions
+): MergedClaudeRules {
   try {
     const merged: MergedClaudeRules = {
       allow: [],
@@ -1682,22 +1698,26 @@ export function mergedClaudeRulesFor(cwd: string): MergedClaudeRules {
       additionalDirectories: [],
       defaultMode: undefined
     }
-    // Provenance the containment rung needs (a plain concatenation loses it): which directories
-    // PROJECT settings did not list, and whether any scope sets the read block.
+    // Provenance the containment rung and the dispatcher need (a plain concatenation loses it):
+    // which directories PROJECT settings did not list, which USER settings did, and whether any
+    // scope sets the read block.
     const nonProject: string[] = []
+    const user: string[] = []
     const scopes: PermissionScope[] = ['user', 'project', 'local']
     for (const scope of scopes) {
-      const p = loadClaudePermissions(scope, cwd)
+      const p = loadClaudeRules(scope, cwd, { consumer: consumerDir, ...(load ? { load } : {}) })
       merged.allow.push(...p.allow)
       merged.deny.push(...p.deny)
       merged.ask.push(...p.ask)
       merged.additionalDirectories.push(...p.additionalDirectories)
       if (scope !== 'project') nonProject.push(...p.additionalDirectories)
+      if (scope === 'user') user.push(...p.additionalDirectories)
       if (p.blockReadsOutsideWorkingDirectories === true) {
         merged.blockReadsOutsideWorkingDirectories = true
       }
     }
     merged.nonProjectAdditionalDirectories = nonProject
+    merged.userAdditionalDirectories = user
     return merged
   } catch (err) {
     logger.warn(

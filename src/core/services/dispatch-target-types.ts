@@ -343,11 +343,13 @@ export interface DispatcherDeps {
   /**
    * The user's merged Claude permission rules for a cwd (ADR-085 §3): every target gets the
    * deny/ask tiers of each rule directory; the `allow` this returns is never used (the allow tier
-   * is `loadTargetAllowRules`'). Defaults to `targetClaudeRulesFor` (`dispatch-target-rules.ts`:
-   * `mergedClaudeRulesFor` with settings-relative path rules anchored), which reads the user's
-   * settings files; tests inject a stub to stay hermetic.
+   * is `loadTargetAllowRules`'). `consumerDir` is the target's cwd: a settings-relative deny/ask
+   * (`Read(/x)`) is anchored there as well as at its settings root (`claude-rule-anchor.ts`). Its
+   * `userAdditionalDirectories` provenance is what an untrusted project still lends the target's
+   * scope (#331). Defaults to `mergedClaudeRulesFor`, which reads the user's settings files; tests
+   * inject a stub to stay hermetic.
    */
-  loadUserRules?: (cwd: string) => MergedClaudeRules
+  loadUserRules?: (cwd: string, consumerDir?: string) => MergedClaudeRules
   /**
    * The allow rules a target in `targetCwd` follows (an X-Agent follows the user's allow rules as a
    * native subagent does): user scope, plus the project/local allows of the rule directories in

@@ -121,7 +121,8 @@ tools as `<server>_<tool>`. Dead 1.x keys are dropped.
   every form the resolver can produce (`permission-paths.ts`: absolute, `../` forms against the dir and each ancestor
   whose subtree the literal prefix lies in, the glob part alone, `**/` also as zero directories, settings-relative `/x`
   against the session dir and the worktree root). Allows stay precise (an allow that misses costs an ask, never a
-  grant). Contract: a session in `<repo>/pkg` with `deny Edit(//<repo>/secrets/**)` cannot edit `../secrets/x`.
+  grant). The session's rules reach the compiler through the shared loader (`permissions.md`, ADR-022), so a
+  settings-relative allow arrives anchored as `//<settings root>/x` and a deny or ask also in its anchored forms. Contract: a session in `<repo>/pkg` with `deny Edit(//<repo>/secrets/**)` cannot edit `../secrets/x`.
 - **Windows absolute rules.** `//c/rest`, `//c` and `//C:/rest` compile to the drive form `C:/rest` on win32 (keeping
   `/c/rest` matched nothing 2.x asks with, so the deny was inert); POSIX `//c/x` stays `/c/x`. A caller restriction names
   a Windows path by its bare drive form `D:/x`, never `/D:/x`.

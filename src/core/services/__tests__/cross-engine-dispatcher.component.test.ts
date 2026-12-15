@@ -149,7 +149,9 @@ import {
   scratchpadProjectKey,
   scratchpadPrompt
 } from '../../pi/pi-scratchpad'
-import type { MergedClaudeRules } from '../../pi/permission-engine'
+import { mergedClaudeRulesFor, type MergedClaudeRules } from '../../pi/permission-engine'
+import { claudeAbsoluteRoot } from '../claude-rule-anchor'
+import type { ClaudePermissions, PermissionScope } from '../../../shared/types'
 import { callerRestrictionFromAgent } from '../../opencode/caller-restriction'
 import {
   makeFakeDispatchLedger,
@@ -6533,7 +6535,8 @@ describe('X-Agent ledger — resume review fixes (ADR-105)', () => {
       toolUseId: 'toolu_x'
     } as never)
     await tick()
-    expect(loadUserRules).toHaveBeenCalledWith('/proj/original')
+    // Read for the row's directory and anchored there (the target's cwd is the consumer).
+    expect(loadUserRules).toHaveBeenCalledWith('/proj/original', '/proj/original')
     target.push({ type: 'system', subtype: 'init', session_id: 'claude-sess-1' } as SDKMessage)
     target.push(resultMsg({ session_id: 'claude-sess-1' }))
     await resumed
@@ -12313,6 +12316,30 @@ describe('CrossEngineDispatcher — the X-Agent working directory (workdir)', ()
         ...CLAUDE_BEHAVIOR_SETTINGS,
         permissions: { deny: [PARENT_DENY, BOTH_DENY], ask: [TARGET_ASK] }
       })
+    })
+
+    // #330 (design review M1b): a settings-relative deny of the parent's (`Edit(/migrations/**)`,
+    // its gitignored local settings) keeps its written form and is anchored at the parent AND at
+    // the worktree the target runs in, so it binds the worktree's copy of that path.
+    it('Claude: a settings-relative deny of the parent binds in the worktree the target runs in', async () => {
+      const wt = mkdir(parent, '.claude', 'worktrees', 'anchor-claude')
+      const load = (scope: PermissionScope, dir: string): ClaudePermissions => ({
+        allow: [],
+        deny: scope === 'local' && dir === parent ? ['Edit(/migrations/**)'] : [],
+        ask: [],
+        additionalDirectories: [],
+        defaultMode: undefined
+      })
+      const { target, run } = claude({
+        loadUserRules: (dir: string, consumer?: string) => mergedClaudeRulesFor(dir, consumer, load)
+      })
+      await run({ engine: 'claude', prompt: 'x', workdir: wt })
+      const settings = target.spawnCalls[0].settings as { permissions: { deny: string[] } }
+      expect(settings.permissions.deny).toEqual([
+        'Edit(/migrations/**)',
+        `Edit(${claudeAbsoluteRoot(parent)}/migrations/**)`,
+        `Edit(${claudeAbsoluteRoot(real(wt))}/migrations/**)`
+      ])
     })
 
     it('Claude: with no workdir it is the one directory’s rules, read once', async () => {

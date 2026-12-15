@@ -5,7 +5,8 @@ Flat directory of the Electron-free service layer; `src/core/boot/core-services.
 ## What lives here
 
 - `src/core/services/claude-*.ts`: the Claude engine besides `src/core/sdk/` (`claude-session.ts`, settings, MCP, plugins, skills, model catalog, usage API, host-token keeper).
-- `src/core/services/dispatch-*.ts`, `cross-engine-dispatcher.ts`, `collab-tool.ts`: X-Agent dispatch; `dispatch-target-ledger.ts` is the `dispatch_target` facade over `db.ts`; `dispatch-target-rules.ts` is the rules every target takes (settings-relative path rules anchored, the allow rules it follows), `dispatch-claude-mcp.ts` the Claude target's MCP catalog.
+- `src/core/services/dispatch-*.ts`, `cross-engine-dispatcher.ts`, `collab-tool.ts`: X-Agent dispatch; `dispatch-target-ledger.ts` is the `dispatch_target` facade over `db.ts`; `dispatch-target-rules.ts` is the allow rules every target follows, `dispatch-claude-mcp.ts` the Claude target's MCP catalog.
+- `src/core/services/claude-rule-anchor.ts`: the user's Claude rules as every non-Claude matcher reads them (settings-relative path rules `Read(/x)` anchored as `//<root>/x`; a deny/ask also kept as written and anchored where it applies). Read rules through `loadClaudeRules` (or `mergedClaudeRulesFor`), never `loadClaudePermissions`, which is the raw reader for the settings editor and rule writes.
 - `src/core/services/session-*.ts`: manager, delete, links, notes, proposals, inbox delivery, hosted session tools (`session-tools*.ts`), the reasoning level recorded for a reopen (`session-effort.ts`, `session_meta.effort`).
 - `src/core/services/usage-*.ts`, `src/core/services/usage-hub/`: metering ledger, windows, dashboard, hub client; `usage-fetcher.ts` polls Claude limits.
 - `src/core/services/worktree*.ts`, `git-service.ts`: worktree and git operations. `sync-*.ts`: host side of the sync core.

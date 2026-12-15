@@ -86,8 +86,10 @@ routes that prefix to the dispatcher, not to the session, and the answer resolve
     back and retried at the next pull point.
   - Path rules reach a Claude target anchored: cli.js stores inline `--settings` in a temp file and roots a
     settings-relative rule (`Read(/x)`) there, so it never matched (probed: `Read(/secret.txt)` read the file); the
-    rule loader rewrites it to `//<root>/x` against its own settings root for every target (`targetClaudeRulesFor`).
-    Bare, `./` and middle-slash rules were already enforced.
+    rule loader (`mergedClaudeRulesFor` → `claude-rule-anchor.ts`, the one every engine's sessions use too, see
+    `permissions.md` §2) adds `//<root>/x` against the rule's own settings root, and for a deny or ask also against the
+    target's cwd beside the written form, so a parent's deny binds the worktree a target runs in. Bare, `./` and
+    middle-slash rules were already enforced.
   - Residuals: a Claude target's allows are fixed at spawn (a revoked allow holds until it respawns); a `dontAsk`
     target now runs allowed calls instead of denying them; an allowed Bash call never reaches the host's §1 check in
     `awaitClaudeTargetApproval`, exactly as in an interactive Claude session.

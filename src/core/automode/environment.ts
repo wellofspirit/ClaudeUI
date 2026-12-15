@@ -72,7 +72,9 @@ const GUIDANCE_RULES: ListRules = {
  * characters, then the list's own {@link ListRules}. Dedupe keeps the FIRST
  * occurrence (merged scopes arrive user → project → local, and the first scope
  * to state a rule is where the user will look for it). Surviving entries keep
- * their order and are never rewritten.
+ * their order and are never rewritten here (the rule loader has already
+ * anchored a settings-relative path rule, `claude-rule-anchor.ts`: a deny/ask
+ * arrives as written and in its `//<root>/…` forms, an allow in its anchored form).
  *
  * Defence in depth, not validation: the settings UI and the IPC perimeter never
  * produce a bad entry, but `settings.json` and `automode.json` are hand-editable

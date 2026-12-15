@@ -21,6 +21,8 @@
  *  5. Under auto mode a user ALLOW rule reaches the classifier (rather than
  *     bypassing it) identically on both engines — a user allow used to be a
  *     hole straight through the security monitor.
+ *  6. A settings-relative path rule (`Read(/x)`) binds both engines once read
+ *     through the shared loader — its deny used to be inert on pi.
  *
  * Everything here is pure-function level: no processes, no fs, no network.
  */
@@ -41,6 +43,7 @@ import { buildSessionRuleset } from '../../opencode/permission-v2'
 import { decide, withoutAllowRules } from '../../pi/permission-engine'
 import type { MergedClaudeRules } from '../../pi/permission-engine'
 import type { ClaudePermissions } from '../../../shared/types'
+import { loadClaudeRules } from '../../services/claude-rule-anchor'
 
 // ---------------------------------------------------------------------------
 // A local mirror of opencode's REAL server-side permission evaluator.
@@ -547,4 +550,49 @@ describe('conformance: acceptEdits/auto asks for agent-control edits on both eng
       expect(pi(subject, false)).toBe(expected)
     }
   )
+})
+
+describe('conformance: a settings-relative path rule binds pi and opencode alike (#330)', () => {
+  // `Read(/x)` means `<settings root>/x`. Read through the loader every engine's merge uses
+  // (`claude-rule-anchor.ts`); before it, the rule was inert on pi and an opencode allow was too.
+  const cwd = '/repo'
+  const loaded = loadClaudeRules('project', cwd, {
+    load: () => perms({ deny: ['Read(/secret.txt)'], allow: ['Edit(/src/**)'] })
+  })
+  const opencode = (category: string, subject: string): Action =>
+    evaluate(category, subject, [
+      ...AGENT_BASE,
+      ...buildSessionRuleset({
+        mode: 'default',
+        autoMode: false,
+        permissions: loaded,
+        mcpServers: [],
+        cwd
+      }).rules
+    ])
+  const pi = (tool: string, subject: string): Action =>
+    decide(
+      tool,
+      { path: subject },
+      {
+        mode: 'default',
+        rules: loaded as MergedClaudeRules,
+        sessionAllows: NO_SESSION_ALLOWS,
+        cwd
+      }
+    ) as Action
+
+  it('the deny holds on both, for the file at the settings root and only that file', () => {
+    expect(pi('read', 'secret.txt')).toBe('deny')
+    expect(pi('read', '/repo/secret.txt')).toBe('deny')
+    expect(opencode('read', 'secret.txt')).toBe('deny')
+    expect(pi('read', 'sub/secret.txt')).toBe('allow')
+  })
+
+  it('the allow holds on both, inside its root and nowhere else', () => {
+    expect(pi('edit', 'src/a.ts')).toBe('allow')
+    expect(opencode('edit', 'src/a.ts')).toBe('allow')
+    expect(pi('edit', 'lib/a.ts')).toBe('ask')
+    expect(opencode('edit', 'lib/a.ts')).toBe('ask')
+  })
 })

@@ -1,21 +1,13 @@
 /**
  * @vitest-environment node
  *
- * The rules a dispatch target takes: settings-relative path rules anchored to their settings
- * file's root (a Claude target receives them as `--settings`, which cli.js roots in a temp
- * directory), and the allow rules it follows: user scope always, project/local only from its own
- * trusted project, never ClaudeUI's own servers. Loaders are injected, so nothing is read.
+ * The allow rules a dispatch target follows: user scope always, project/local only from its own
+ * trusted project, never ClaudeUI's own servers; settings-relative ones anchored at their root
+ * (`claude-rule-anchor.test.ts` covers the anchoring). Loaders are injected, so nothing is read.
  */
 import { describe, expect, it, vi } from 'vitest'
-import * as os from 'node:os'
-import * as path from 'node:path'
 import type { ClaudePermissions, PermissionScope } from '../../../shared/types'
-import {
-  anchorRootRelativeRule,
-  claudeAbsoluteRoot,
-  targetAllowRules,
-  targetClaudeRulesFor
-} from '../dispatch-target-rules'
+import { targetAllowRules } from '../dispatch-target-rules'
 
 const perms = (over: Partial<ClaudePermissions> = {}): ClaudePermissions => ({
   allow: [],
@@ -32,90 +24,6 @@ function loader(
 ): (scope: PermissionScope, dir: string) => ClaudePermissions {
   return (scope, dir) => perms((scope === 'user' ? table.user?.['*'] : table[scope]?.[dir]) ?? {})
 }
-
-describe('claudeAbsoluteRoot', () => {
-  it.each([
-    ['/repo', '//repo'],
-    ['/repo/', '//repo'],
-    ['C:\\Users\\me\\.claude', '//c/Users/me/.claude'],
-    ['D:/', '//d']
-  ])('%s is %s', (root, want) => {
-    expect(claudeAbsoluteRoot(root)).toBe(want)
-  })
-})
-
-describe('anchorRootRelativeRule', () => {
-  it.each([
-    ['Read(/secrets/**)', '/repo', 'Read(//repo/secrets/**)'],
-    ['Edit(/src/a.ts)', '/repo/', 'Edit(//repo/src/a.ts)'],
-    ['Read(/x)', 'C:\\work\\repo', 'Read(//c/work/repo/x)'],
-    ['Edit(/x/**)', 'D:/', 'Edit(//d/x/**)']
-  ])('%s under %s is %s', (rule, root, want) => {
-    expect(anchorRootRelativeRule(rule, root)).toBe(want)
-  })
-
-  it.each([
-    'Read(//etc/shadow)', // already absolute
-    'Read(~/.ssh/**)', // home
-    'Read(.env)', // bare: matches at any depth
-    'Read(src/**)', // middle slash: enforced as written (probed)
-    'Read(./a)',
-    'Bash(/usr/bin/rm:*)', // a command, not a path
-    'WebFetch(domain:example.com)',
-    'mcp__github__get_issue',
-    'Read'
-  ])('%s is left as written', (rule) => {
-    expect(anchorRootRelativeRule(rule, '/repo')).toBe(rule)
-  })
-
-  it('a non-string entry is dropped', () => {
-    expect(anchorRootRelativeRule(42, '/repo')).toBeNull()
-    expect(anchorRootRelativeRule({ rule: 'Read' }, '/repo')).toBeNull()
-  })
-})
-
-describe('targetClaudeRulesFor', () => {
-  it('anchors each scope at its own root: the directory, or ~/.claude for the user', () => {
-    const rules = targetClaudeRulesFor(
-      '/repo',
-      loader({
-        user: { '*': { deny: ['Read(/u.txt)'] } },
-        project: { '/repo': { deny: ['Read(/.env)'], ask: ['Edit(/infra/**)'] } },
-        local: { '/repo': { allow: ['Edit(/scratch/**)'] } }
-      })
-    )
-    // The user's root in Claude's absolute form, on any platform (`//c/Users/…` on Windows).
-    const home = claudeAbsoluteRoot(path.join(os.homedir(), '.claude'))
-    expect(rules.deny).toEqual([`Read(${home}/u.txt)`, 'Read(//repo/.env)'])
-    expect(rules.ask).toEqual(['Edit(//repo/infra/**)'])
-    expect(rules.allow).toEqual(['Edit(//repo/scratch/**)'])
-  })
-
-  it('drops non-string entries instead of throwing, and keeps provenance of added directories', () => {
-    const rules = targetClaudeRulesFor(
-      '/repo',
-      loader({
-        user: { '*': { additionalDirectories: ['/u'] } },
-        project: {
-          '/repo': {
-            deny: [7, 'Bash(rm:*)'] as unknown as string[],
-            additionalDirectories: ['/p', 3] as unknown as string[]
-          }
-        }
-      })
-    )
-    expect(rules.deny).toEqual(['Bash(rm:*)'])
-    expect(rules.additionalDirectories).toEqual(['/u', '/p'])
-    expect(rules.nonProjectAdditionalDirectories).toEqual(['/u'])
-  })
-
-  it('a throwing loader is no rules, not a throw', () => {
-    const rules = targetClaudeRulesFor('/repo', () => {
-      throw new Error('EACCES')
-    })
-    expect(rules).toMatchObject({ allow: [], deny: [], ask: [] })
-  })
-})
 
 describe('targetAllowRules', () => {
   const key = (dir: string): string => (dir.startsWith('/other') ? '/other' : '/repo')
