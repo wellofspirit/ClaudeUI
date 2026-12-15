@@ -2256,6 +2256,8 @@ export class CrossEngineDispatcher {
    * Resolve a forwarded approval coming back from the approve IPC. Returns
    * true when the requestId belongs to the dispatcher (the reserved `xeng:`
    * prefix) — the IPC handler then skips the session's own resolveApproval.
+   * `updatedPermissions` is ignored: a forwarded card offers no suggestions (#333), so an
+   * answer only ever decides the one call.
    */
   resolveApproval(
     requestId: string,

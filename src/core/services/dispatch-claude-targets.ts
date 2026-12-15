@@ -1523,7 +1523,9 @@ export class ClaudeTargets {
         toolName,
         input,
         toolUseId: opts.toolUseId,
-        suggestions: opts.suggestions as PendingApproval['suggestions'],
+        // No `suggestions` (#333): cli.js's "always allow" checkboxes would be ignored, since the
+        // answer resolves this one call and never carries `updatedPermissions` to the target. pi,
+        // opencode and Antigravity targets offer none either.
         decisionReason: opts.decisionReason,
         blockedPath: opts.blockedPath
       }

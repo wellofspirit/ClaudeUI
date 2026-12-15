@@ -91,6 +91,11 @@ routes that prefix to the dispatcher, not to the session, and the answer resolve
   - Residuals: a Claude target's allows are fixed at spawn (a revoked allow holds until it respawns); a `dontAsk`
     target now runs allowed calls instead of denying them; an allowed Bash call never reaches the host's §1 check in
     `awaitClaudeTargetApproval`, exactly as in an interactive Claude session.
+- **A forwarded card carries no permission suggestions** (changed 2026-12-15, #333: a Claude target's card showed
+  cli.js's "always allow" checkboxes, and ticking one did nothing, as the answer decides the one call and never
+  carries `updatedPermissions` to the target; pi, opencode and Antigravity targets never offered any). A lasting rule
+  is added in the Permissions dialog. Exception, unchanged: the "always allow outside the sandbox" box on a
+  `dangerouslyDisableSandbox` call writes the shared `excludedCommands` and acts.
 - A target parked on an unanswered forwarded approval counts as alive for the inactivity limit, and the answer starts a
   fresh window. The absolute limit keeps running while parked, deliberately.
 - A give-up path (timeout, stop, caller abort) dismisses the target's pending approval cards.

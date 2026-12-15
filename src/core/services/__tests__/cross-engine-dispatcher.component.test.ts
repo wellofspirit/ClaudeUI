@@ -1221,6 +1221,38 @@ describe('CrossEngineDispatcher — Claude direction (ADR-033 M2)', () => {
       await pending
     })
 
+    it('the forwarded card carries no permission suggestions, and a ticked one changes nothing (#333)', async () => {
+      const { dispatcher, target, ctx, pending, canUseTool } = await makeApprovingTarget()
+      const suggestion = {
+        type: 'addRules',
+        rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }],
+        behavior: 'allow',
+        destination: 'localSettings'
+      }
+      const toolPromise = canUseTool(
+        'Bash',
+        { command: 'rm -rf x' },
+        {
+          signal: new AbortController().signal,
+          toolUseId: 'toolu_1',
+          suggestions: [suggestion] as never
+        }
+      )
+      await tick()
+      const approval = ctx.emit.mock.calls.find((c) => c[0] === 'session:approval-request')![1] as {
+        requestId: string
+      }
+      expect(approval).not.toHaveProperty('suggestions')
+      // A stale client that still sends one: the call is allowed once, nothing is persisted.
+      dispatcher.resolveApproval(approval.requestId, 'allow', undefined, [suggestion] as never)
+      expect(await toolPromise).toEqual({
+        behavior: 'allow',
+        updatedInput: { command: 'rm -rf x' }
+      })
+      target.push(resultMsg())
+      await pending
+    })
+
     it('resolveApproval(allow) resolves canUseTool with allow + the original input', async () => {
       const { dispatcher, ctx, pending, canUseTool, target } = await makeApprovingTarget()
       const toolPromise = canUseTool(
