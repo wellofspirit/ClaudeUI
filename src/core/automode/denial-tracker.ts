@@ -7,7 +7,7 @@
  * 1. {@link AutoModeDenialTracker} — the caps that decide when auto mode stops
  *    answering for the user and hands the decision back.
  * 2. {@link formatAutoModeDenyReason} — the model-visible deny text, which
- *    names the matched rule so the agent can tell WHICH bar it hit.
+ *    says in plain words why, or names the matched rule when the judge gave only that.
  * 3. {@link autoModeReviewBlock} — the USER-visible verdict, rendered on the
  *    card of the call it judged (F18).
  *
@@ -31,7 +31,11 @@
  */
 import type { ToolReviewBlock } from '../../shared/types'
 import { reviewRationale } from '../shared/tool-review'
+import type { ClassifyResult } from './classifier'
 import { ruleNameForCategory } from './rules/corpus'
+
+/** What a verdict says about a block: the judge's plain account, its reason, its rule. */
+type BlockWords = Pick<ClassifyResult, 'reason' | 'category' | 'why'>
 
 /** Blocks on the SAME corpus rule in a row before the human takes over. */
 export const SAME_CATEGORY_DENIAL_CAP = 2
@@ -58,11 +62,14 @@ export class AutoModeDenialTracker {
    *
    * @param category validated corpus slug from `ClassifyResult.category`, if the
    *   judge produced one.
+   * @param why the judge's plain-words account of this block, quoted on the card.
    * @returns `null` to deny the action as normal, or a human-readable sentence
    *   explaining the handoff — pass it as `PendingApproval.decisionReason` so
    *   the approval card says why auto mode stopped deciding.
    */
-  recordBlock(category?: string): string | null {
+  recordBlock(category?: string, why?: string): string | null {
+    const shown = reviewRationale(why)
+    const last = shown ? ` The last one: ${shown}` : ''
     this.total++
     this.consecutive++
     if (category && category === this.lastCategory) this.sameCategory++
@@ -74,12 +81,14 @@ export class AutoModeDenialTracker {
     if (category && this.sameCategory >= SAME_CATEGORY_DENIAL_CAP) {
       const rule = ruleNameForCategory(category) ?? category
       return this.cap(
-        `Auto mode blocked this ${this.sameCategory} times in a row (rule: ${rule}) — asking you instead.`
+        shown
+          ? `Auto mode blocked this ${this.sameCategory} times in a row — asking you instead.${last}`
+          : `Auto mode blocked this ${this.sameCategory} times in a row (rule: ${rule}) — asking you instead.`
       )
     }
     if (this.consecutive >= CONSECUTIVE_DENIAL_CAP) {
       return this.cap(
-        `Auto mode blocked ${this.consecutive} actions in a row — asking you instead.`
+        `Auto mode blocked ${this.consecutive} actions in a row — asking you instead.${last}`
       )
     }
     // NOT reset by `cap()`: past the session total, every further block hands
@@ -87,7 +96,7 @@ export class AutoModeDenialTracker {
     // for this task (existing behaviour, kept).
     if (this.total >= TOTAL_DENIAL_CAP) {
       return this.cap(
-        `Auto mode has blocked ${this.total} actions this session — asking you instead.`
+        `Auto mode has blocked ${this.total} actions this session — asking you instead.${last}`
       )
     }
     return null
@@ -112,6 +121,9 @@ export class AutoModeDenialTracker {
 /**
  * The deny text sent back to the model when auto mode blocks.
  *
+ * Stage 2's `<why>` is the text when it gave one: plain words, no rule name, since neither
+ * reader has seen the rules. What follows is the fallback on `<reason>`.
+ *
  * Stage 2 is asked for `<reason>[Exact Rule Name] one short sentence</reason>`,
  * so the rule name is usually already there — but `fast` mode never asks for
  * one, and a model that drops the prefix leaves the agent guessing which bar it
@@ -120,12 +132,14 @@ export class AutoModeDenialTracker {
  * Matching is case-insensitive substring: the point is to avoid saying
  * "[Git Destructive] [Git Destructive] …", not to police wording.
  */
-export function formatAutoModeDenyReason(result: { reason?: string; category?: string }): string {
+export function formatAutoModeDenyReason(result: BlockWords): string {
   return `Auto mode blocked: ${autoModeBlockReason(result)}`
 }
 
-/** The judge's reason for a block with its rule named — {@link formatAutoModeDenyReason} without the lead. */
-export function autoModeBlockReason(result: { reason?: string; category?: string }): string {
+/** The judge's account of a block, or its reason with the rule named — {@link formatAutoModeDenyReason} without the lead. */
+export function autoModeBlockReason(result: BlockWords): string {
+  const why = reviewRationale(result.why)
+  if (why) return why
   const base = result.reason?.trim() || 'flagged as potentially unsafe'
   const rule = result.category ? ruleNameForCategory(result.category) : undefined
   return rule && !base.toLowerCase().includes(rule.toLowerCase()) ? `[${rule}] ${base}` : base
@@ -147,10 +161,12 @@ export function autoModeBlockReason(result: { reason?: string; category?: string
 export function autoModeReviewBlock(
   toolUseId: string,
   reviewId: string,
-  result: { block: boolean; reason?: string; category?: string }
+  result: { block: boolean } & BlockWords
 ): ToolReviewBlock {
-  const rule = result.category ? ruleNameForCategory(result.category) : undefined
-  const rationale = reviewRationale(result.reason)
+  // The rule's name would contradict a plain account of a limit the user set: no badge beside one.
+  const why = result.block ? reviewRationale(result.why) : undefined
+  const rule = !why && result.category ? ruleNameForCategory(result.category) : undefined
+  const rationale = why ?? reviewRationale(result.reason)
   return {
     type: 'tool_review',
     toolUseId,

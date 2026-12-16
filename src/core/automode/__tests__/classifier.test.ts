@@ -1444,6 +1444,23 @@ describe('classify (orchestrator)', () => {
     expect(s1.user).not.toContain('<category>')
     expect(s2.user).toContain('<category>Exact Rule Name</category>')
     expect(s2.user).toContain('<reason>[Exact Rule Name] one short sentence</reason>')
+    // The account people read comes last, apart from the decision text.
+    expect(s2.user.trimEnd()).toMatch(/no other way to do the same thing\.$/)
+    expect(s1.user).not.toContain('<why>')
+  })
+
+  it('a kept block carries the first sample’s plain account; an allow never does', async () => {
+    const yes = (why: string): string =>
+      `<thinking><why>not this</why></thinking><block>yes</block><category>Git Destructive</category><reason>[Git Destructive] x</reason><why>${why}</why>`
+    const kept = vi.fn().mockResolvedValueOnce(yes('first')).mockResolvedValueOnce(yes('second'))
+    expect(await classify({ ...base, twoStageMode: 'thinking' }, kept)).toMatchObject({
+      block: true,
+      category: 'git_destructive',
+      reason: '[Git Destructive] x',
+      why: 'first'
+    })
+    const allowed = vi.fn().mockResolvedValue('<block>no</block><why>noise</why>')
+    expect(await classify({ ...base, twoStageMode: 'thinking' }, allowed)).not.toHaveProperty('why')
   })
 
   it('the system prompt is the rendered policy document with the environment injected', async () => {

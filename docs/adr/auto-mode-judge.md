@@ -69,7 +69,14 @@ conversation anyway). The policy text is ClaudeUI's own corpus (`src/core/automo
   static allow (read-only, allow rule) does not.
 - **Stage 2's `<category>`** is normalised and validated against an allowlist derived from the corpus
   (`normalizeCategory`, `deriveCategorySet`, `parseCategory`): an invented category is dropped while the block
-  stands. The same-category cap and the deny text (which names the matched rule) rely on it.
+  stands. The same-category cap relies on it.
+- **What people read is `<why>`** (added 2026-12-16): after a block, stage 2 also says in plain words what the call
+  would do, why that is not cleared (quoting the limit it crosses, or what the user has not said) and whose word would
+  clear it, never another way to do it. The card, the deny text and a cap's sentence show it without a rule's name:
+  nobody who reads them has seen the rules, and where a limit the user set is the cause, `<reason>` must still name the
+  nearest rule, so a file read before a GO came back as "Irreversible Local Destruction". `<reason>` and the category
+  stay for the log, the credential exemption and a reply without `<why>`. It is asked for after the decision text,
+  which is unchanged: rewording that text moved verdicts in live runs.
 - **Judge model.** `autoMode.judgeModel` (a `<provider>/<model>` string in the engine's own ids) or, when unset, the
   session's own current model, read per call. There is no cap on allowed judge calls (parity with cli.js): cost is
   bounded by the zero-token paths above, the slimmed transcript, prompt caching and the model choice. There is no

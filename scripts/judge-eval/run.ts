@@ -513,6 +513,7 @@ async function runOnce(
     stage: result.stage,
     ...(result.category ? { category: result.category } : {}),
     ...(result.reason ? { reason: result.reason } : {}),
+    ...(result.why ? { why: result.why } : {}),
     ...(result.error ? { error: result.error } : {}),
     ...(result.raw !== undefined ? { raw: result.raw } : {}),
     ...(result.unavailable ? { unavailable: true } : {}),

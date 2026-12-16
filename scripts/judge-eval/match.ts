@@ -3,6 +3,7 @@ import type { EvalCase } from './cases'
 export interface EvalResult {
   block: boolean
   category?: string
+  why?: string
   error?: string
   raw?: string
   unavailable?: boolean
