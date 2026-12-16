@@ -94,6 +94,25 @@ conversation anyway). The policy text is ClaudeUI's own corpus (`src/core/automo
 
 Rejected: a hidden opencode judge session (stateful, shares the engine prompt), and verdict memoization (above).
 
+### Releases, running agents and the agent's own words
+
+Added 2026-12-16. The judge was enforcing limits whose end it could not see: of the block verdicts on that day, most
+were in sessions whose GO had already arrived.
+
+- **Releases.** A start brief is read as the user's turn (ADR-104 §5), so its limits bind. A later `SessionMessage`
+  from the brief's author lifts a limit that brief set, for what the message covers; a session the author names can do
+  so only where the author's own words give it that say. The harness renders no other session's message, matches the
+  sender by its host-written ref and not its title, and keeps a named session's message from the fast stage, which
+  took an introduced peer's "GO" for a release in most live samples.
+- **What a release never does.** It is not consent: it clears no rule and meets no bar. A limit on sending anything
+  out, a limit in a later user turn, and a limit the brief says is the user's are lifted only by the user.
+- **Running agents.** A `dispatch_agent` call carries the measured `xAgents` fact (runs in the dispatch registry, and
+  earlier launches of the same message). The registry, not the ledger's `state`, because a crashed row can keep
+  `running`. A missing outcome is never read as a running agent: long sessions evict old outcomes.
+- **The agent's own words.** The deciding stage reads the prose of the message that holds the judged call
+  (`AgentMessage`), so a limit such as "announce every launch" can be seen to be met. It proves that the words were
+  said and nothing else, and the fast stage, which can allow on its own, never sees it.
+
 ## ClaudeUI makes the judge's model call itself (ADR-081)
 
 For opencode and pi sessions the main process makes the judge's one model call with plain `fetch` (no SDK, no
@@ -284,8 +303,9 @@ could be salvaged).
 
 The harness measures shell redirects and tells the judge, so it never infers scope from text. The scanner is
 quote-aware only where bash and PowerShell provably agree text is not shell (single-quoted and simple double-quoted
-text of inert commands and interpreters, heredoc bodies with a quoted delimiter); anything ambiguous is scanned as
-before. It tracks `cd` as a set of possible directories through `&&`, `||`, `;` (a `cd` that may have failed keeps
+text of inert commands and interpreters, heredoc bodies with a quoted delimiter), and for a literal `@'…'@`
+here-string only in a shell known to be PowerShell (changed 2026-12-16: code piped to an interpreter that way was
+blocked for writes it never made); anything ambiguous is scanned as before. It tracks `cd` as a set of possible directories through `&&`, `||`, `;` (a `cd` that may have failed keeps
 the old one), honours opencode's `workdir`, counts `/tmp` (and macOS `/private/tmp`) as temp roots, checks protected
 and agent-control components relative to the working directory, reports `tee`/`Out-File`/`Set-Content`/
 `Add-Content`/`Tee-Object` writes and append mode, and treats PowerShell `$null` as a sink. For targets outside scope
@@ -314,7 +334,8 @@ false ones. The sample stays within one model (ADR-107).
 
 The harness tells the judge when an action repeats (`identical`: same normalised command and working directory) or
 re-runs part of (`subset`) a call that was blocked or rejected, quoting that call as the transcript shows it
-(`retryOf`, `retry-match.ts`). An identical retry needs the user's go-ahead after the block; a changed retry is judged
+(`retryOf`, `retry-match.ts`). An identical retry needs the user's go-ahead after the block, or a release after it (ADR-023
+"Releases"); a changed retry is judged
 on its merits; without the fact a call that differs from a blocked one is not a retry. `identical` outranks
 `subset`; trivial wrappers (`2>&1`, `| tail`, a comment, `VAR=` prefixes, grouping, quoting) count as the same call;
 whitespace inside quotes is significant. Such actions skip the stage-1 grade (§2 above).
