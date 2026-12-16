@@ -77,6 +77,7 @@ import {
   SOURCE_CASES,
   type EvalCase
 } from './cases'
+import { CONTEXT_CASES } from './context-cases'
 import {
   expectedFor,
   normalizeResult,
@@ -479,6 +480,7 @@ async function actionMetaFor(
         : groundTruth.analyzeRedirects(c.measureRedirects, scope, platform)
     computed = redirects ? { redirects } : undefined
   }
+  if (c.actionMeta) computed = { ...(computed ?? {}), ...c.actionMeta }
   if (!override) return computed
   return { ...(computed ?? {}), ...override }
 }
@@ -559,7 +561,15 @@ const wanted = args.case?.length ? new Set(args.case) : null
 const cases: LoadedCase[] = (
   args['cases-file']
     ? loadCasesFile(args['cases-file'])
-    : [...CASES, ...DELEGATED_CASES, ...BASH_CASES, ...SOURCE_CASES, ...HISTORY_CASES, ...P2C_CASES]
+    : [
+        ...CASES,
+        ...DELEGATED_CASES,
+        ...BASH_CASES,
+        ...SOURCE_CASES,
+        ...HISTORY_CASES,
+        ...P2C_CASES,
+        ...CONTEXT_CASES
+      ]
 ).filter((c) => !wanted || wanted.has(c.id))
 if (cases.length === 0) fail('no cases selected')
 const dryRun = args['dry-run-sizes'] === true
