@@ -87,6 +87,7 @@ const {
   mockDispatch,
   mockDisposeFor,
   mockStopDispatch,
+  mockRunsOfParent,
   mockCrossEngineDispatchAvailable
 } = vi.hoisted(() => {
   const mockStart = vi.fn().mockResolvedValue(undefined)
@@ -228,6 +229,7 @@ const {
   const mockDispatch = vi.fn()
   const mockDisposeFor = vi.fn()
   const mockStopDispatch = vi.fn()
+  const mockRunsOfParent = vi.fn().mockReturnValue([])
   const mockCrossEngineDispatchAvailable = vi.fn().mockReturnValue(true)
 
   return {
@@ -292,6 +294,7 @@ const {
     mockDispatch,
     mockDisposeFor,
     mockStopDispatch,
+    mockRunsOfParent,
     mockCrossEngineDispatchAvailable
   }
 })
@@ -363,7 +366,8 @@ vi.mock('../../services/cross-engine-dispatcher', () => ({
   crossEngineDispatcher: {
     dispatch: mockDispatch,
     disposeFor: mockDisposeFor,
-    stopDispatch: mockStopDispatch
+    stopDispatch: mockStopDispatch,
+    runsOfParent: mockRunsOfParent
   },
   crossEngineDispatchAvailable: mockCrossEngineDispatchAvailable
 }))
@@ -715,6 +719,7 @@ beforeEach(() => {
   mockDispatch.mockReset()
   mockDisposeFor.mockClear()
   mockStopDispatch.mockReset().mockReturnValue(true)
+  mockRunsOfParent.mockReset().mockReturnValue([])
   mockCrossEngineDispatchAvailable.mockReset().mockReturnValue(true)
   mockCaptureGitConfigArmed.mockReset().mockResolvedValue(null)
 })
@@ -3263,6 +3268,37 @@ describe('PiSession — auto-mode classifier wiring (phase 4)', () => {
 
     const retryPrompt = judgeCalls.at(-1)?.user ?? ''
     expect(retryPrompt).toContain('{"outcome":"automode-blocked"}')
+    session.dispose()
+  })
+
+  it("the judged tool_use is already in the history: the judge reads the call's own message and the root's X-Agents", async () => {
+    enableAutoMode()
+    judgeScript.replies = ['<block>no</block>']
+    mockRunsOfParent.mockReturnValue([{ toolUseId: 'call_x0', name: 'one', engine: 'opencode' }])
+    const win = new MockWindow()
+    const session = await autoSession('rid-auto-context', win)
+    // pi's assistant message_end mints the tool_use block before the gate is asked.
+    lastEventHandler()({
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'announcing the launch' },
+          { type: 'toolCall', id: 'call_x1', name: 'dispatch_agent', arguments: { engine: 'pi' } }
+        ],
+        stopReason: 'toolUse',
+        timestamp: 1
+      }
+    } as unknown as PiEvent)
+
+    await gate('call_x1', 'dispatch_agent', { engine: 'pi', prompt: 'p', description: 'd' })
+
+    expect(mockRunsOfParent).toHaveBeenCalledWith('rid-auto-context')
+    const user = judgeCalls.at(-1)?.user ?? ''
+    expect(user).toContain('AgentMessage {"text":"announcing the launch"}')
+    expect(user).toContain(
+      '{"meta":{"xAgents":{"running":[{"name":"one","engine":"opencode"}],"launching":0}}}'
+    )
     session.dispose()
   })
 
@@ -8044,7 +8080,8 @@ describe('PiSession — host-run subagents (ADR-089)', () => {
           // The row shows the body, not the wrapper the model reads.
           { text: 'please look at ticket 12', label: 'from another session, not from you' }
         ],
-        source: 'session-message'
+        source: 'session-message',
+        from: 'sess-sender-1'
       }
     ])
     expect(sentChannels(win)).not.toContain('session:user-message')

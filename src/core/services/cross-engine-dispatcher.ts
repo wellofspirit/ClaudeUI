@@ -90,6 +90,7 @@ import {
 import { stricterMode } from '../../shared/mode-class'
 import { removeHarnessState } from './dispatch-target-end'
 import { DispatchRun, DispatchRunRegistry } from './dispatch-runs'
+import type { XAgentRunView } from '../automode/call-context'
 import { type HandBackAnswer } from './dispatch-hand-back-server'
 import {
   dispatchReports,
@@ -806,6 +807,29 @@ export class CrossEngineDispatcher {
   /** For tests: current in-flight dispatch count (runs registered). */
   get inFlightCount(): number {
     return this.runs.size
+  }
+
+  /**
+   * Every run `parentId` has in the registry, for the auto-mode judge's `xAgents` meta (B2): the
+   * registry, not the ledger's `state` (a crashed row can keep `running`). `model` is the ledger
+   * row's, absent when the run has none (not bound yet) or the read fails.
+   */
+  runsOfParent(parentId: string): XAgentRunView[] {
+    return this.runs.ofParent(parentId).map((run) => {
+      let row: DispatchTargetRow | undefined
+      try {
+        row = run.ledgerId ? this.ledger.get(run.ledgerId) : undefined
+      } catch (err) {
+        logger.warn('CrossEngineDispatcher', `dispatch ledger lookup failed: ${errText(err)}`)
+      }
+      const name = run.init.name ?? row?.name
+      return {
+        ...(run.init.toolUseId ? { toolUseId: run.init.toolUseId } : {}),
+        ...(name ? { name } : {}),
+        engine: run.init.engine,
+        ...(row?.model ? { model: row.model } : {})
+      }
+    })
   }
 
   /**

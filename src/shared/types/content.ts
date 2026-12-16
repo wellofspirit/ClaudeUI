@@ -260,6 +260,10 @@ export type ContentBlock =
    * context) is never hidden. `alert` pins the row visible whatever the toggles
    * say: a security warning, or a delivery Claude Code held. Both are optional,
    * so a block written before them stays valid and simply always shows.
+   *
+   * `from` is the sender's key (a session ref) on a message another ClaudeUI session
+   * sent: the auto-mode judge reads it to tell the brief author's messages from others'.
+   * Absent on every other note (an X-Agent's report, a media job, a native Claude peer).
    */
   | {
       type: 'context_note'
@@ -267,6 +271,7 @@ export type ContentBlock =
       fragments: { text: string; label?: string }[]
       source?: 'task' | 'session-message'
       alert?: true
+      from?: string
     }
   /**
    * What a dispatched agent's engine reported about the run that no message of the agent

@@ -629,9 +629,8 @@ describe('rule 1/2 — quotes, heredocs and here-strings', () => {
     })
   })
 
-  it('does NOT read a PowerShell here-string as a body: it falls back to quote-blind (ruling 1)', () => {
-    // `@"` / `@'` are not modelled, so their presence makes the whole command
-    // quote-blind: a write inside the text is REPORTED, never hidden.
+  it('does NOT read a here-string as a body in an unknown shell: quote-blind (ruling 1)', () => {
+    // A write inside the text is REPORTED, never hidden.
     expect(
       win(['$out = @"', 'x > C:/Windows/p', '"@', 'Write-Host ok'].join('\n'))?.outOfScope
     ).toEqual([{ path: 'c:/Windows/p' }])
@@ -664,6 +663,92 @@ describe('rule 1/2 — quotes, heredocs and here-strings', () => {
 
   it('still reports a real redirect after an interpreter call', () => {
     expect(posix(`python -c "print(1)" > ../../x.txt`)?.outOfScope).toEqual([{ path: '/x.txt' }])
+  })
+})
+
+describe('literal here-strings in a known PowerShell', () => {
+  const at = (command: string, shell?: 'posix' | 'powershell') =>
+    analyzeRedirects(command, { cwd: WIN_CWD, ...(shell ? { shell } : {}) }, 'win32')
+  const ps = (command: string) => at(command, 'powershell')
+  const piped = (body: string, nl = '\n') => `@'${nl}${body}${nl}'@ | uv run --no-project python -`
+  const WRITE = 'make > C:/Windows/p'
+  const WRITTEN = [{ path: 'c:/Windows/p' }]
+
+  // Bodies the judge blocked as "Irreversible Local Destruction" (2026-12-12 to 16).
+  const REAL = [
+    'import numpy as np\nprint(np.unique(y)[np.diff(np.unique(y),append=1088)>1])',
+    "for f in o:\n outs=[f'{a:x}->{b:x} {c}' for a,b,c,_ in f.get('edges',[]) if a==site]",
+    "f=1;print([(hex(a),s) for a,s in zip(f['sites'],f['assembly'])if a>=0x220741c])",
+    "tag=re.search(rb'<([a-zA-Z0-9_]+)[\\s>]',raw[:400]); t=tag.group(1)"
+  ]
+
+  it('reads code piped to an interpreter as text', () => {
+    for (const body of REAL) {
+      for (const nl of ['\n', '\r\n']) {
+        const r = ps(piped(body, nl))
+        expect(r?.targets ?? []).toEqual([])
+        expect(r?.outOfScope ?? []).toEqual([])
+        expect(r?.unresolvable ?? []).toEqual([])
+      }
+    }
+    expect(ps(piped(REAL[2]))).toBeNull()
+  })
+
+  it('reads a body that looks like an assignment or holds a backtick as text', () => {
+    expect(ps(piped('x=[a for a in s if a>=0x10]'))).toBeNull()
+    expect(ps(piped('# `note`\nprint(a>1)'))).toBeNull()
+    // A script name counts as doubt only outside the body.
+    expect(ps(piped("p='scripts/gates.sh'\nprint([a for a in s if a>=0x10])"))).toBeNull()
+  })
+
+  it('still names an out-of-scope path a `>` in the body points at', () => {
+    const r = ps(piped(WRITE))
+    expect(r?.targets).toEqual([])
+    expect(r?.quotedTargets).toEqual(['C:/Windows/p'])
+    expect(r?.allInScope).toBe(false)
+  })
+
+  it('reports a real write after the terminator', () => {
+    expect(ps(`${piped('print(1)')} > C:/Windows/p`)?.outOfScope).toEqual(WRITTEN)
+    expect(ps(`${piped('print(1)')}\n${WRITE}`)?.outOfScope).toEqual(WRITTEN)
+    expect(ps(`${piped('print(1)')}; Set-Content C:/Windows/p 1`)?.outOfScope).toEqual(WRITTEN)
+  })
+
+  it("ends an empty body at the header's own line break", () => {
+    for (const nl of ['\n', '\r\n', '\r']) {
+      expect(ps(`@'${nl}'@${nl}Set-Content C:/Windows/p 1${nl}'@ '`)?.outOfScope).toEqual(WRITTEN)
+    }
+  })
+
+  it('stays quote-blind wherever the body may not be text', () => {
+    const doubtful: Array<[string, string]> = [
+      ['no terminator', `@'\n${WRITE}\n`],
+      ['indented terminator', `@'\n${WRITE}\n  '@ | python -`],
+      ['text after the header', `@' x\n${WRITE}\n'@ | python -`],
+      ['expandable', `@"\n${WRITE}\n"@ | python -`],
+      ['a smart quote ends the body', `@'\nx\n\u2019@\n${WRITE}\n'@ | python -`],
+      ['a smart quote ends an empty body', `@'\n\u2019@\n${WRITE}\n'@ | python -`],
+      ['a smart quote outside', `Write-Output \u2018a; @'\n${WRITE}\n'@ | python -`],
+      ['stop-parsing', `cmd.exe --% x; @'\n${WRITE}\n'@ | python -`],
+      ['a script block', `& ([scriptblock]::Create(@'\n${WRITE}\n'@))`],
+      ['AddScript', `$p.AddScript(@'\n${WRITE}\n'@)`],
+      ['a script it writes and runs', `@'\n${WRITE}\n'@ | Set-Content x.ps1; ./x.ps1`],
+      ['a backslash before a quote', `echo \\' @'\n${WRITE}\n'@ #'`],
+      ['iex', `@'\n${WRITE}\n'@ | iex`],
+      ['bash', `@'\n${WRITE}\n'@ | bash`],
+      ['pwsh', `@'\n${WRITE}\n'@ | pwsh -Command -`],
+      ['a program in a variable', `@'\n${WRITE}\n'@ | & $sh`],
+      ['a here-string names the program', `'x > C:/Windows/p' | & @'\nbash\n'@`],
+      ['not at a word start', `tool --data=@'\n${WRITE}\n'@`]
+    ]
+    for (const [name, command] of doubtful) {
+      expect(ps(command)?.outOfScope, name).toEqual(WRITTEN)
+    }
+  })
+
+  it('keeps the quote-blind scan in a POSIX or unknown shell', () => {
+    expect(at(piped(WRITE), 'posix')?.outOfScope).toEqual(WRITTEN)
+    expect(at(piped(WRITE))?.outOfScope).toEqual(WRITTEN)
   })
 })
 

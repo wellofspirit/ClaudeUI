@@ -56,6 +56,7 @@ import { readOnlyGate } from './read-only-gate'
 import { allowRuleGate } from './allow-rule-gate'
 import type { AllowSkipAction } from './allow-rule-skip'
 import type { ToolOutcome } from './ground-truth'
+import { isDispatchAgentTool, xAgentsFact, type XAgentRunView } from './call-context'
 import { judgeFailureSummary } from './judge-http/transport'
 
 /** The one tool call being judged. */
@@ -130,6 +131,11 @@ export interface JudgePipelineHooks {
   ) => Promise<Record<string, unknown> | undefined>
   /** How prior calls ended, or `undefined` when none are recorded. */
   outcomes: () => Record<string, ToolOutcome> | undefined
+  /**
+   * The X-Agent runs the ROOT session has in flight, for a `dispatch_agent` call's `xAgents` meta.
+   * Omitted (a dispatch target, which cannot dispatch) or a throw: the meta carries no `xAgents`.
+   */
+  xAgentRuns?: () => readonly XAgentRunView[]
   /**
    * The denial caps. The pipeline counts a block (`recordBlock`) and an
    * allow (`recordAllow`); a held block's caller calls `recordAllow()` when the
@@ -268,6 +274,33 @@ function whyUnavailable(result: ClassifyResult): string {
 }
 
 /**
+ * The `xAgents` meta of a `dispatch_agent` call (B2), or nothing: another tool, no `xAgentRuns` hook,
+ * or a registry read that threw (a fact that cannot be read contributes nothing).
+ */
+function xAgentsMeta(
+  action: JudgePipelineAction,
+  messages: ChatMessage[],
+  outcomes: Record<string, ToolOutcome> | undefined,
+  hooks: JudgePipelineHooks
+): ReturnType<typeof xAgentsFact> | undefined {
+  if (!hooks.xAgentRuns || !isDispatchAgentTool(action.toolName)) return undefined
+  try {
+    return xAgentsFact({
+      toolUseId: action.toolUseId,
+      messages,
+      ...(outcomes ? { outcomes } : {}),
+      runs: hooks.xAgentRuns()
+    })
+  } catch (err) {
+    logger.warn(
+      hooks.logSource,
+      `auto-mode: running X-Agents not read: ${err instanceof Error ? err.message : String(err)}`
+    )
+    return undefined
+  }
+}
+
+/**
  * Judge one would-be-`ask` tool call. Every uncertain path (judge unavailable,
  * denial cap, mode changed, thrown error) funnels into `human`. Never throws.
  */
@@ -400,17 +433,21 @@ async function runPipeline(
     const outcomes = hooks.outcomes()
     // A sync transcript costs no extra tick; a cold one (a disconnected dispatching parent) is awaited.
     const transcript = hooks.messages()
+    const messages = transcript instanceof Promise ? await transcript : transcript
+    const xAgents = xAgentsMeta(action, messages, outcomes, hooks)
+    const meta = xAgents ? { ...(actionMeta ?? {}), xAgents } : actionMeta
     const classifyInput: ClassifyInput = {
-      messages: transcript instanceof Promise ? await transcript : transcript,
+      messages,
       action: {
         toolName,
         input: judgeInput,
+        ...(toolUseId ? { toolUseId } : {}),
         ...(hooks.subagent ? { subagent: hooks.subagent } : {}),
         ...(action.handBack ? { handBack: true } : {}),
         ...(action.agentMessage ? { agentMessage: true } : {})
       },
       environment,
-      ...(actionMeta ? { actionMeta } : {}),
+      ...(meta ? { actionMeta: meta } : {}),
       ...(outcomes ? { outcomes } : {}),
       twoStageMode: hooks.twoStageMode()
     }

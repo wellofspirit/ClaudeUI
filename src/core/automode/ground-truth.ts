@@ -734,6 +734,8 @@ interface LexWord {
   fullyQuoted: boolean
   /** True when this word is the TARGET of a redirect operator (never an argument). */
   redirected?: boolean
+  /** True when the word holds a literal PowerShell here-string. */
+  hereString?: boolean
 }
 
 /** One redirect operator and the word it points at (`word` absent when unreadable). */
@@ -778,7 +780,8 @@ interface LexedCommand {
   redirects: LexRedirect[]
   bodies: LexBody[]
   /** False for an unbalanced quote, an unterminated heredoc, a PowerShell
-   *  here-string or an unquoted `#` at a word start → quote-blind scan. */
+   *  here-string {@link readLiteralHereString} does not read, or an unquoted `#`
+   *  at a word start → quote-blind scan. */
   balanced: boolean
   /** Absolute range this command was lexed from (a nested slice, or the whole). */
   start: number
@@ -817,7 +820,12 @@ function isAssignmentWord(text: string): boolean {
  * other construct degrades to a quote-blind scan of that text, which reports
  * more, never less (ruling 1).
  */
-function lexCommand(command: string, offset = 0, nested = false): LexedCommand {
+function lexCommand(
+  command: string,
+  offset = 0,
+  nested = false,
+  shell?: RedirectShell
+): LexedCommand {
   const segments: LexSegment[] = []
   const redirects: LexRedirect[] = []
   const bodies: LexBody[] = []
@@ -838,6 +846,7 @@ function lexCommand(command: string, offset = 0, nested = false): LexedCommand {
   const gateStack: SegmentOp[] = []
   let pendingRedirect: { pos: number; append: boolean; output: boolean } | null = null
   let paramBraces = 0
+  const hereStrings: Array<[number, number]> = []
   // A `#` comment is only modelled where both dialects agree it starts one
   // (after whitespace or a separator) and PowerShell's `<# … #>` block comment,
   // which spans lines, is absent; anywhere else `#` keeps the quote-blind fallback.
@@ -962,13 +971,25 @@ function lexCommand(command: string, offset = 0, nested = false): LexedCommand {
       // where the quote ends, so the whole command is scanned quote-blind.
       balanced = false
     }
-    // PowerShell here-strings (`@"` / `@'` at the end of a line) are NOT
-    // modelled (ruling 1): their presence makes the whole command quote-blind.
+    // A PowerShell here-string (`@"` / `@'` at the end of a line). Only the
+    // literal form in a KNOWN PowerShell is read, as one single-quoted word; any
+    // other makes the whole command quote-blind (ruling 1).
     if (
       ch === '@' &&
       (command[i + 1] === '"' || command[i + 1] === "'") &&
       (i === 0 || /[\s=;|&({[]/.test(command[i - 1]))
     ) {
+      const body =
+        shell === 'powershell' && atWordStart() ? readLiteralHereString(command, i) : null
+      if (body) {
+        const w = cur(i)
+        w.text += command.slice(body.start, body.end)
+        w.spans.push({ start: offset + body.start, end: offset + body.end, quote: "'" })
+        w.hereString = true
+        hereStrings.push([body.start, body.end])
+        i = body.next - 1
+        continue
+      }
       balanced = false
     }
     // Heredoc operator. `<<<` is bash's here-string, not a heredoc (N6).
@@ -1102,6 +1123,7 @@ function lexCommand(command: string, offset = 0, nested = false): LexedCommand {
 
   if (state !== 'out') balanced = false // unbalanced quote — read nothing as inert
   if (pending.length > 0) balanced = false // unterminated heredoc
+  if (hereStrings.length > 0 && !hereStringsAreText(command, hereStrings)) balanced = false
   endSegment(command.length, null)
   return {
     segments,
@@ -1112,6 +1134,53 @@ function lexCommand(command: string, offset = 0, nested = false): LexedCommand {
     end: offset + command.length,
     nested
   }
+}
+
+/**
+ * The literal PowerShell here-string whose `@'` is at `at`: its body range and the
+ * index after its `'@`. The header may carry spaces or tabs before its line break;
+ * the body ends at the first line break directly followed by `'@`, the header's own
+ * included (an empty body). A line break is LF, CRLF or a lone CR, as PowerShell
+ * reads one.
+ *
+ * `null` (the caller stays quote-blind) when there is no such header or terminator,
+ * or when a smart single quote followed by `@` starts a line before it: PowerShell
+ * takes that for the terminator, so what follows it is live code.
+ */
+function readLiteralHereString(
+  command: string,
+  at: number
+): { start: number; end: number; next: number } | null {
+  const header = /@'[ \t]*(?:\r\n|\r|\n)/y
+  header.lastIndex = at
+  if (!header.test(command)) return null
+  const start = header.lastIndex
+  // From the header's line break on, so that one can also be the terminator's.
+  const terminator = /[\r\n](['\u2018\u2019\u201a\u201b])@/g
+  terminator.lastIndex = start - 1
+  const end = terminator.exec(command)
+  if (!end || end[1] !== "'") return null
+  return { start, end: Math.max(start, end.index), next: terminator.lastIndex }
+}
+
+/** Text that turns a string into code, or switches PowerShell's own quoting off. */
+const HERE_STRING_DOUBT = /--%|scriptblock|addscript|invokescript/i
+/** Outside the bodies: a smart quote, a quote the lexer takes as escaped by a `\` (PowerShell
+ *  does not), or a script file the body may be written to and run from. */
+const DOUBT_OUTSIDE = /[\u2018-\u201e]|\\['"]|\.(?:ps1|psm1|cmd|bat|sh)\b/gi
+
+/**
+ * Whether the here-string bodies at `bodies` really are text. Not when the command
+ * can run a string as PowerShell by a route {@link SHELL_REREADERS} does not name, when
+ * it names a script file outside them, or when a quote outside them may have opened or
+ * closed a string we did not see.
+ */
+function hereStringsAreText(command: string, bodies: ReadonlyArray<[number, number]>): boolean {
+  if (HERE_STRING_DOUBT.test(command)) return false
+  for (const doubt of command.matchAll(DOUBT_OUTSIDE)) {
+    if (!covers(bodies, doubt.index)) return false
+  }
+  return true
 }
 
 /**
@@ -1319,8 +1388,24 @@ function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
   return merged
 }
 
+/**
+ * A statement that starts with a literal here-string and holds nothing else
+ * (`@'…'@ | python -`): an expression, whatever its text looks like (`x=1` is no
+ * assignment in it, a backtick no substitution). Not after `&`, `|` or `(`, where
+ * the string could name the program to run.
+ */
+function isHereStringExpression(seg: LexSegment): boolean {
+  return (
+    seg.words.length === 1 &&
+    seg.words[0].hereString === true &&
+    seg.words[0].fullyQuoted &&
+    (seg.after === null || seg.after === '\n' || seg.after === ';')
+  )
+}
+
 /** Which segment heads read every quoted argument as literal text. */
 function segmentIsText(seg: LexSegment, command: string): boolean {
+  if (isHereStringExpression(seg)) return true
   const at = commandWordAt(seg)
   if (at === -1) return false
   const head = executableName(seg.words[at].text)
@@ -1339,6 +1424,7 @@ function segmentIsText(seg: LexSegment, command: string): boolean {
 /** True when any command word in the command re-reads text as shell (ruling 2). */
 function hasReReader(lexed: LexedCommand): boolean {
   for (const seg of lexed.segments) {
+    if (isHereStringExpression(seg)) continue
     const at = commandWordAt(seg)
     if (at === -1) continue
     const word = seg.words[at]
@@ -1562,8 +1648,8 @@ function collectTargets(full: string, lexed: LexedCommand): Collected {
 
 /**
  * Quote-blind target extraction for a range, used exactly when the lexer cannot
- * trust its own quote structure (unbalanced quote, unterminated heredoc,
- * PowerShell here-string, `#` comment). Handles `>`, `>>`, `>|`, `N>`, `N>>`,
+ * trust its own quote structure (unbalanced quote, unterminated heredoc, a
+ * PowerShell here-string it does not read, `#` comment). Handles `>`, `>>`, `>|`, `N>`, `N>>`,
  * `*>`, `&>`, `&>>`, `>&file`, `>>&file`; fd duplications are dropped.
  */
 function charTargets(command: string, from: number, to: number): RawTarget[] {
@@ -4232,7 +4318,7 @@ export function redirectTargetDetails(
   platform: NodeJS.Platform = process.platform
 ): RedirectTargetDetail[] | null {
   if (command.length > MAX_ANALYZE_COMMAND_LENGTH) return null
-  const lexed = lexCommand(command)
+  const lexed = lexCommand(command, 0, false, scope.shell)
   const collected = collectTargets(command, lexed)
   const found = collected.targets.slice()
   for (const seg of collected.segments) {

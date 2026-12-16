@@ -944,3 +944,87 @@ describe('runJudgePipeline — fallback judge', () => {
     )
   })
 })
+
+describe('what the judge is told about the call (B2, B3)', () => {
+  const dispatch = {
+    toolUseId: 'd3',
+    toolName: 'claudeui_dispatch_agent',
+    input: { engine: 'pi', prompt: 'x' }
+  }
+  const call = (toolUseId: string, toolName = 'claudeui_dispatch_agent') => ({
+    type: 'tool_use' as const,
+    toolUseId,
+    toolName,
+    toolInput: {}
+  })
+  const history: ChatMessage[] = [
+    ...messages,
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'launching two games' }, call('d1'), call('d2'), call('d3')],
+      timestamp: 0
+    }
+  ]
+  const metaLine = (user: string): string | undefined =>
+    user.split('\n').find((l) => l.startsWith('{"meta"'))
+
+  it('a dispatch call carries the root runs and the launching count, next to other meta', async () => {
+    const { hooks, judge } = setup({
+      messages: () => history,
+      captureActionMeta: async () => ({ gitStatus: 'clean' }),
+      xAgentRuns: () => [
+        { toolUseId: 'd1', name: 'one', engine: 'opencode', model: 'm' },
+        { toolUseId: 'd3', engine: 'pi' }
+      ]
+    })
+    await runJudgePipeline(dispatch, hooks)
+    const user = judge.mock.calls[0][0].user
+    expect(metaLine(user)).toBe(
+      '{"meta":{"gitStatus":"clean","xAgents":{"running":[{"name":"one","engine":"opencode","model":"m"}],"launching":1}}}'
+    )
+    expect(user).toContain('AgentMessage {"text":"launching two games"}')
+  })
+
+  it('an empty list is rendered', async () => {
+    const { hooks, judge } = setup({ messages: () => history, xAgentRuns: () => [] })
+    await runJudgePipeline(dispatch, hooks)
+    expect(metaLine(judge.mock.calls[0][0].user)).toBe(
+      '{"meta":{"xAgents":{"running":[],"launching":2}}}'
+    )
+  })
+
+  it('a registry read that throws contributes nothing, and the judge still runs', async () => {
+    const { hooks, judge } = setup({
+      messages: () => history,
+      xAgentRuns: () => {
+        throw new Error('registry gone')
+      }
+    })
+    expect(await runJudgePipeline(dispatch, hooks)).toEqual({ kind: 'allow' })
+    expect(metaLine(judge.mock.calls[0][0].user)).toBeUndefined()
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'TestSource',
+      expect.stringContaining('registry gone')
+    )
+  })
+
+  it('only a dispatch call, and only with the hook, gets the meta', async () => {
+    const runs = vi.fn(() => [])
+    const other = setup({ xAgentRuns: runs })
+    await runJudgePipeline(bash, other.hooks)
+    expect(runs).not.toHaveBeenCalled()
+    expect(metaLine(other.judge.mock.calls[0][0].user)).toBeUndefined()
+    const none = setup({ messages: () => history })
+    await runJudgePipeline(dispatch, none.hooks)
+    expect(metaLine(none.judge.mock.calls[0][0].user)).toBeUndefined()
+  })
+
+  it('a call missing from the history has no launching count', async () => {
+    const { hooks, judge } = setup({ xAgentRuns: () => [{ engine: 'pi' }] })
+    await runJudgePipeline(dispatch, hooks)
+    const user = judge.mock.calls[0][0].user
+    expect(metaLine(user)).toBe('{"meta":{"xAgents":{"running":[{"engine":"pi"}]}}}')
+    expect(user).not.toContain('AgentMessage')
+  })
+})

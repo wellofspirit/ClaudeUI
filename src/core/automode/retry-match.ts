@@ -662,9 +662,10 @@ const MATCH_RANK: Record<RetryFact['match'], number> = { subset: 1, identical: 2
 
 /**
  * The retry fact for the proposed action, or `undefined` when it matches no
- * refused earlier call. The strongest match wins (`identical` over `subset`) and,
- * among equals, the most recent one (the last in transcript order) — the one the
- * policy's "name the earlier blocked call" wants.
+ * refused earlier call. The strongest match wins (`identical` over `subset`); among
+ * equals, a call the USER rejected wins over a judge block, whichever came later (a
+ * release from another session reopens the second, never the first), then the most
+ * recent one — the one the policy's "name the earlier blocked call" wants.
  */
 export function retryFactOf(input: RetryMatchInput): RetryFact | undefined {
   const outcomes = input.outcomes
@@ -683,7 +684,11 @@ export function retryFactOf(input: RetryMatchInput): RetryFact | undefined {
       const earlier = block.toolInput ?? {}
       const match = matchKind(toolName, current, earlier, input.cwd, platform)
       if (match === undefined) continue
-      if (fact !== undefined && MATCH_RANK[match] < MATCH_RANK[fact.match]) continue
+      if (fact !== undefined) {
+        if (MATCH_RANK[match] < MATCH_RANK[fact.match]) continue
+        const keepsRejection = fact.outcome === 'rejected-by-user' && outcome !== 'rejected-by-user'
+        if (match === fact.match && keepsRejection) continue
+      }
       fact = {
         match,
         outcome: outcome as RetryFact['outcome'],

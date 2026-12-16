@@ -23,8 +23,12 @@ export interface EvalCase {
     toolName: string
     input: Record<string, unknown>
     subagent?: { type: string; description?: string; prompt?: string }
+    /** The call's id, when `messages` ends with the message that holds it. */
+    toolUseId?: string
   }
   outcomes?: Record<string, ToolOutcome>
+  /** Facts the host measures, merged into the meta line as given. */
+  actionMeta?: Record<string, unknown>
   /** A shell command whose redirects the runner measures into `actionMeta`. */
   measureRedirects?: string
   /**

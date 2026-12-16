@@ -18,8 +18,10 @@
 export const REF_ALPHABET = '0123456789abcdefghjkmnpqrstvwxyz'
 export const REF_LENGTH = 6
 
+/** The text of a ref we mint, for patterns that embed one. */
+export const REF_SOURCE = 's-[0-9a-hjkmnp-tv-z]{6}'
 /** Exactly the refs we mint. */
-export const REF_PATTERN = /^s-[0-9a-hjkmnp-tv-z]{6}$/
+export const REF_PATTERN = new RegExp(`^${REF_SOURCE}$`)
 /** Anything that could pass for a ref; a title like this is never matched as one. */
 const REF_LIKE_PATTERN = /^s-[0-9a-z]{6}$/i
 

@@ -556,7 +556,11 @@ an X-Agent and its dispatching session messaging each other (ADR-105 §4).
 
 Every prompt the host delivers carries an origin: `user`, `host-instruction` (the user's own setting or click), or the
 non-user origins `session-message`, `agent-note` and `dispatch-result`. Session messages and agent notes become
-`role:'system'` note rows in the replicated state, never user rows, so the judge never reads them as consent. On Claude
+`role:'system'` note rows in the replicated state, never user rows, so the judge never reads them as consent. One kind it does read, as
+what it is (changed 2026-12-16): in a session that opens with a start brief, a message from the brief's author, or
+from a session the author names, renders as a `SessionMessage` line and can lift a limit that brief set
+(`auto-mode-judge.md`, ADR-023 "Releases"). Before that the judge held a started session to "nothing until GO" for
+ever, because the GO never reached it. On Claude
 they use Claude Code's own cross-session form (the `<cross-session-message>` envelope plus a `peer` origin), which
 Claude Code frames as another session's message and its classifier treats as non-user; ClaudeUI's gate is the approval
 surface, so the frame asserts the receiving session's mode class. A per-session taint (`userOriginClean`) records

@@ -4,7 +4,7 @@ This is a Critical area under ADR-026 (the permission ladders and the auto-mode 
 
 ## What lives here
 
-- Judge pipeline and transport: `src/core/automode/judge-pipeline.ts` (the shared stage order), `judge-setup.ts` (per-owner setup), `judge-route.ts` (model to route), `judge-http/` (the HTTP call), `session-judge.ts` (transport factory), `classifier.ts` (prompt and verdict parsing).
+- Judge pipeline and transport: `src/core/automode/judge-pipeline.ts` (the shared stage order), `judge-setup.ts` (per-owner setup), `judge-route.ts` (model to route), `judge-http/` (the HTTP call), `session-judge.ts` (transport factory), `classifier.ts` (prompt and verdict parsing, which session messages the judge sees), `call-context.ts` (X-Agents running, the agent's own message with the call).
 - Ground truth and shell analysis: `src/core/automode/ground-truth.ts` (redirect, cwd and git facts), `action-meta.ts` (per-action capture for the three shells), `shell-lexical.ts`, `shell-strict-lexer.ts` (leaf lexer), `redirect-measure.ts` (fs half).
 - Read-only skip: `src/core/automode/read-only.ts` (pure verdict from command text) and `read-only-gate.ts` (engine glue: realpath, armed git config, opt-out, auto-mode check).
 - Allow-rule skip: `src/core/automode/allow-rule-skip.ts` (pure) and `allow-rule-gate.ts` (glue).
