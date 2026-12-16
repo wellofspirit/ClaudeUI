@@ -313,7 +313,8 @@ describe('ClaudeSession.deliverNonUser — the transcript', () => {
         fragments: [
           { text: 'please look at ticket 12', label: 'from another session, not from you' }
         ],
-        source: 'session-message'
+        source: 'session-message',
+        from: '5b0f2c1e-aaaa-4bbb-8ccc-0123456789ab'
       }
     ])
 

@@ -8044,7 +8044,8 @@ describe('PiSession — host-run subagents (ADR-089)', () => {
           // The row shows the body, not the wrapper the model reads.
           { text: 'please look at ticket 12', label: 'from another session, not from you' }
         ],
-        source: 'session-message'
+        source: 'session-message',
+        from: 'sess-sender-1'
       }
     ])
     expect(sentChannels(win)).not.toContain('session:user-message')

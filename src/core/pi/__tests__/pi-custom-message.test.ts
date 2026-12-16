@@ -38,7 +38,8 @@ describe('piCustomMessageToChat — session-message', () => {
           type: 'context_note',
           title: 'Message from Triage assistant',
           fragments: [{ text: 'ticket 12 is yours', label: 'from another session, not from you' }],
-          source: 'session-message'
+          source: 'session-message',
+          from: 'sess-sender-1'
         }
       ],
       timestamp: 5

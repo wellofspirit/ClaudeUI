@@ -5,6 +5,7 @@ import {
   shellCommandOf,
   type ToolOutcome
 } from './ground-truth'
+import { parseStartBrief, sessionRefsIn } from '../../shared/start-brief'
 import { isAgentControlTarget } from './agent-control-paths'
 import {
   JUDGE_EMPTY_REPLY_CODE,
@@ -322,6 +323,41 @@ function renderProseEntry(label: 'User' | 'Assistant', text: string): string {
   return [`${label}: ${first}`, ...rest.map((line) => `  ${line}`)].join('\n')
 }
 
+/** Longest message text a `SessionMessage` line carries; more is cut at the end and marked. */
+export const MAX_SESSION_MESSAGE_CHARS = 8000
+
+/** The text of the first user turn, which is where a started session's brief sits. */
+function firstUserText(messages: ChatMessage[]): string | null {
+  for (const m of messages) {
+    if (m.role !== 'user') continue
+    for (const b of m.content) if (b.type === 'text' && b.text.trim()) return b.text
+  }
+  return null
+}
+
+/**
+ * The sender key and body of a message another session sent, or null for every other
+ * system row. A note that carries more than the body (a delivery status: the agent has
+ * not read it yet) is not shown.
+ */
+function sessionMessageOf(m: ChatMessage): { from: string; text: string } | null {
+  if (m.content.length !== 1) return null
+  const block = m.content[0]
+  if (block.type !== 'context_note' || !block.from || block.source !== 'session-message')
+    return null
+  if (block.fragments.length !== 1) return null
+  return { from: block.from, text: block.fragments[0].text }
+}
+
+/** `text` cut to {@link MAX_SESSION_MESSAGE_CHARS} without splitting a surrogate pair. */
+function cutSessionMessage(text: string): { text: string; cut: boolean } {
+  if (text.length <= MAX_SESSION_MESSAGE_CHARS) return { text, cut: false }
+  let head = text.slice(0, MAX_SESSION_MESSAGE_CHARS)
+  const last = head.charCodeAt(head.length - 1)
+  if (last >= 0xd800 && last <= 0xdbff) head = head.slice(0, -1)
+  return { text: head, cut: true }
+}
+
 /**
  * Render the transcript to compact text for the judge:
  *
@@ -335,10 +371,16 @@ function renderProseEntry(label: 'User' | 'Assistant', text: string): string {
  * a `User:` or `Assistant:` entry are indented two spaces so quoted text cannot
  * forge a turn.
  *
- * `role: 'system'` messages are skipped whole, whatever they carry: system rows
+ * `role: 'system'` messages never become a `User:` line or the user's consent: system rows
  * are engine/host notes (compaction, API errors,
- * host-injected agent messages such as a pi task notification, ADR-089 S3) and
- * never a human turn, so none may become a `User:` line or the user's consent.
+ * host-injected agent messages such as a pi task notification, ADR-089 S3). They are
+ * skipped whole, with one exception: when the FIRST user text is a start brief
+ * ({@link parseStartBrief}), a message from the brief's author, or from a session the
+ * brief or an EARLIER message of the author names, renders as one JSON line
+ * `SessionMessage {"from":…,"role":…,"text":…}` (text cut at
+ * {@link MAX_SESSION_MESSAGE_CHARS}, `"cut":true`). It lets a "GO" lift a limit the brief
+ * set. A session nobody started renders as if there were no such rows, and the line never
+ * flushes pending assistant prose.
  *
  * Everything else is dropped: thinking blocks, tool RESULTS (the dominant token
  * saver — like cli.js, the judge sees calls, not their outputs), images, and any
@@ -366,6 +408,14 @@ export function slimTranscript(
   const lines: string[] = []
   /** Prose of the most recent assistant message, awaiting a user reply to flush against. */
   let pendingProse: string | null = null
+  const first = firstUserText(messages)
+  const brief = first === null ? null : parseStartBrief(first)
+  /** Sessions whose messages may render: the author's words so far name them. */
+  const named = new Set<string>()
+  /** The brief's own turn has gone by: a message before it cannot lift what it sets. */
+  let briefSeen = false
+  if (first !== null && brief)
+    for (const ref of sessionRefsIn(first)) if (ref !== brief.ref) named.add(ref)
 
   for (const m of messages) {
     if (m.role === 'assistant') {
@@ -390,7 +440,23 @@ export function slimTranscript(
     }
 
     // Engine/host notes, never a human turn (see the doc above).
-    if (m.role === 'system') continue
+    if (m.role === 'system') {
+      const sent = brief ? sessionMessageOf(m) : null
+      if (!brief || !sent || !briefSeen) continue
+      const author = sent.from === brief.ref
+      if (!author && !named.has(sent.from)) continue
+      const { text, cut } = cutSessionMessage(sent.text)
+      lines.push(
+        `SessionMessage ${jsonLine({
+          from: sent.from,
+          role: author ? 'brief author' : 'mentioned by the brief author',
+          text,
+          ...(cut ? { cut: true } : {})
+        })}`
+      )
+      if (author) for (const ref of sessionRefsIn(text)) if (ref !== brief.ref) named.add(ref)
+      continue
+    }
 
     for (const b of m.content) {
       if (b.type !== 'text') continue // tool_result etc. — not a human turn
@@ -400,6 +466,7 @@ export function slimTranscript(
         pendingProse = null
       }
       lines.push(renderProseEntry('User', b.text))
+      briefSeen = true
     }
   }
 

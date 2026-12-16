@@ -2,7 +2,9 @@
  * The agent note — one engine-neutral row shape for context an AGENT put into
  * a conversation (a task notification, a message from another agent): never
  * the user's bubble, and never a `User:` line for ClaudeUI's judge
- * (`slimTranscript` skips `system` rows; ADR-088 D1, ADR-089).
+ * (`slimTranscript` skips `system` rows; ADR-088 D1, ADR-089). The one exception is
+ * a message from another session with its `from` set, which the judge renders as a
+ * `SessionMessage` line when the sender is the author of a started session's brief.
  *
  * `role: 'system'` with one `context_note` whose single fragment carries the
  * text verbatim (ContextNoteBlock never runs markdown) and a label saying where
@@ -43,6 +45,8 @@ export interface AgentNoteInput {
   source?: 'task' | 'session-message'
   /** A row that must never be hidden (a security warning, a held delivery). */
   alert?: boolean
+  /** The sending session's key; see the `context_note` block. */
+  from?: string
 }
 
 export function agentNoteMessage({
@@ -52,7 +56,8 @@ export function agentNoteMessage({
   timestamp,
   label = AGENT_NOTE_FRAGMENT_LABEL,
   source = 'task',
-  alert
+  alert,
+  from
 }: AgentNoteInput): ChatMessage {
   return {
     id,
@@ -63,7 +68,8 @@ export function agentNoteMessage({
         title,
         fragments: [{ text, label }],
         source,
-        ...(alert ? { alert: true as const } : {})
+        ...(alert ? { alert: true as const } : {}),
+        ...(from ? { from } : {})
       }
     ],
     timestamp
@@ -130,7 +136,10 @@ export function sessionMessageNote(input: {
     // An X-Agent's report or message, and a media job's notice, are a task's output, not a peer's message.
     source: result || mediaJob ? 'task' : 'session-message',
     // A report the auto-mode review flagged keeps its warning in view.
-    alert: result && handBackWarned(input.text)
+    alert: result && handBackWarned(input.text),
+    // Only a ClaudeUI session's message: an X-Agent's report, a media job's notice and a native peer
+    // are never a brief author's word.
+    ...(!result && !mediaJob && !input.native && input.fromKey ? { from: input.fromKey } : {})
   })
 }
 

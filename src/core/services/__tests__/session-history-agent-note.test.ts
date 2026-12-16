@@ -192,7 +192,8 @@ describe('loadSessionHistory — peer messages as notes (slice 1a)', () => {
       type: 'context_note',
       title: 'Message from Triage assistant',
       fragments: [{ text: 'ticket 12 is yours', label: 'from another session, not from you' }],
-      source: 'session-message'
+      source: 'session-message',
+      from: '5b0f2c1e-aaaa-4bbb-8ccc-0123456789ab'
     }
   ]
 

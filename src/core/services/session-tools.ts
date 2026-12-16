@@ -44,6 +44,7 @@ import {
   type DispatchTargetRow
 } from './dispatch-target-ledger'
 import { isReservedXAgentName } from '../../shared/session-links'
+import { buildStartBrief } from '../../shared/start-brief'
 import { X_AGENT_MESSAGE_KEY_PREFIX } from '../../shared/session-message-wrapper'
 import { handBackMarker, sanitizeReport } from '../../shared/handback-frame'
 import {
@@ -1750,7 +1751,12 @@ async function launchProposal(
     const brief = sendFirstPrompt(
       spawned.routingId,
       spawned.childRef,
-      `Background (from session ${claimed.parentRef} "${parentTitle}" that started this one):\n${claimed.background}\n\nTask:\n${claimed.prompt}`
+      buildStartBrief({
+        parentRef: claimed.parentRef,
+        parentTitle,
+        background: claimed.background,
+        prompt: claimed.prompt
+      })
     )
     if (brief.error) {
       return {
@@ -1954,7 +1960,7 @@ export async function sessionStart(
   const brief = sendFirstPrompt(
     spawned.routingId,
     spawned.childRef,
-    `Background (from session ${callerRef(caller)} "${parentTitle}" that started this one):\n${background}\n\nTask:\n${prompt}`
+    buildStartBrief({ parentRef: callerRef(caller), parentTitle, background, prompt })
   )
   if (brief.error) {
     return finish(

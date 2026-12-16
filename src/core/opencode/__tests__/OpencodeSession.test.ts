@@ -1468,7 +1468,8 @@ describe('non-user delivery (slice 1a)', () => {
         fragments: [
           { text: 'please look at ticket 12', label: 'from another session, not from you' }
         ],
-        source: 'session-message'
+        source: 'session-message',
+        from: 'sess-sender-1'
       }
     ])
     expect(payloads('session:message').some((m) => m.role === 'user')).toBe(false)
