@@ -3436,6 +3436,7 @@ export class OpencodeSession extends BaseSession {
           const outcomes = child ? child.outcomes : this.toolOutcomes
           return outcomes.size ? Object.fromEntries(outcomes) : undefined
         },
+        xAgentRuns: () => crossEngineDispatcher.runsOfParent(this.routingId),
         denials: child ? child.denials : this.autoDenials,
         twoStageMode: () => this.judge.config().twoStageMode ?? 'both',
         sendReview: (_id, review) => this.sendToolReview(approval.toolUseId, review),

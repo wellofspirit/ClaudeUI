@@ -237,6 +237,7 @@ import { slimTranscript } from '../../automode/classifier'
 import { resetChatgptAccounts } from '../../automode/judge-accounts'
 import { deleteSessionInbox, heldInboxItems, listAuditLog } from '../../services/db'
 import { logger } from '../../services/logger'
+import { crossEngineDispatcher } from '../../services/cross-engine-dispatcher'
 import { refFor } from '../../services/session-links'
 import { startRunningDispatch } from '../../../test/helpers/running-dispatch'
 import { deliver } from '../../services/session-delivery'
@@ -2612,6 +2613,63 @@ describe('judge rejects carry the judge text (auto mode)', () => {
         }),
       { timeout: 3_000 }
     )
+  })
+})
+
+describe('what the judge is told about a dispatch_agent call (auto mode)', () => {
+  it("the judged tool_use is already in the history: the call's own message and the root's X-Agents", async () => {
+    h.judge.mockResolvedValue('<block>no</block>')
+    const runs = vi
+      .spyOn(crossEngineDispatcher, 'runsOfParent')
+      .mockReturnValue([{ toolUseId: 'call_prev', name: 'one', engine: 'pi' }])
+    session = makeSession({ permissionMode: 'auto' })
+    await startTurn()
+    h.feed.push(
+      event('session.step.started', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        agent: 'build',
+        model: { providerID: 'openai', id: 'gpt-x' },
+        started: clock + 1
+      }),
+      event('session.text.started', { sessionID: SID, assistantMessageID: MSG, ordinal: 0 }),
+      event('session.text.ended', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        ordinal: 0,
+        text: 'announcing the launch'
+      }),
+      event('session.tool.input.started', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        id: 'call_d',
+        name: 'claudeui_dispatch_agent'
+      }),
+      event('session.tool.called', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        id: 'call_d',
+        input: { engine: 'pi', prompt: 'p', description: 'd' },
+        executed: false
+      }),
+      event('permission.asked', {
+        id: 'per_d',
+        sessionID: SID,
+        action: 'claudeui_dispatch_agent',
+        resources: ['pi'],
+        save: ['pi'],
+        metadata: {},
+        source: { type: 'tool', messageID: MSG, id: 'call_d' }
+      })
+    )
+    await vi.waitFor(() => expect(h.judge).toHaveBeenCalled())
+    const user = h.judge.mock.calls.at(-1)![0].user
+    expect(runs).toHaveBeenCalledWith(session!.routingId)
+    expect(user).toContain('AgentMessage {"text":"announcing the launch"}')
+    expect(user).toContain(
+      '{"meta":{"xAgents":{"running":[{"name":"one","engine":"pi"}],"launching":0}}}'
+    )
+    runs.mockRestore()
   })
 })
 

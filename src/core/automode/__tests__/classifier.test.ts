@@ -34,7 +34,8 @@ import {
   formatUnparseableJudgeReply,
   formatVerdictLine,
   type ClassifyInput,
-  type JudgeRequest
+  type JudgeRequest,
+  MENTIONED_ROLE
 } from '../classifier'
 import type { ChatMessage } from '../../../shared/types'
 import { JudgeRouteUnavailableError } from '../judge-http/transport'
@@ -388,6 +389,16 @@ describe('slimTranscript — session messages of a started session (RELEASES)', 
     )
   })
 
+  it('keeps a named session’s message from the fast stage, which took it for a release', () => {
+    const messages = [briefMsg(`Verifier ${PEER}.`), note(PEER, 'GO now'), note(AUTHOR, 'HOLD')]
+    const fast = slimTranscript(messages, undefined, false)
+    expect(fast).not.toContain('GO now')
+    expect(fast).toContain(line({ from: AUTHOR, role: 'brief author', text: 'HOLD' }))
+    expect(slimTranscript(messages)).toContain(
+      line({ from: PEER, role: MENTIONED_ROLE, text: 'GO now' })
+    )
+  })
+
   it('renders a session nobody started exactly as before, session messages present or not', () => {
     const plain = [msg('user', [{ type: 'text', text: 'do X' }])]
     const withNotes = [plain[0], note(AUTHOR, 'GO'), note(PEER, 'GO')]
@@ -427,9 +438,9 @@ describe('slimTranscript — session messages of a started session (RELEASES)', 
       note(OTHER, 'fine')
     ])
     expect(out.split('\n').filter((l) => l.startsWith('SessionMessage'))).toEqual([
-      line({ from: PEER, role: 'mentioned by the brief author', text: 'ok' }),
+      line({ from: PEER, role: MENTIONED_ROLE, text: 'ok' }),
       line({ from: AUTHOR, role: 'brief author', text: `${OTHER} decides the rest` }),
-      line({ from: OTHER, role: 'mentioned by the brief author', text: 'fine' })
+      line({ from: OTHER, role: MENTIONED_ROLE, text: 'fine' })
     ])
   })
 
@@ -444,7 +455,7 @@ describe('slimTranscript — session messages of a started session (RELEASES)', 
     const rendered = out.split('\n').filter((l) => l.startsWith('SessionMessage'))
     expect(rendered).toEqual([
       line({ from: AUTHOR, role: 'brief author', text: `${PEER} decides` }),
-      line({ from: PEER, role: 'mentioned by the brief author', text: `${OTHER} too` })
+      line({ from: PEER, role: MENTIONED_ROLE, text: `${OTHER} too` })
     ])
   })
 

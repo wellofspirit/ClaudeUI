@@ -3428,6 +3428,7 @@ export class PiSession extends BaseSession {
         captureActionMeta: (name, args) => this.captureActionMeta(name, args),
         outcomes: () =>
           this.toolOutcomes.size ? Object.fromEntries(this.toolOutcomes) : undefined,
+        xAgentRuns: () => crossEngineDispatcher.runsOfParent(this.routingId),
         denials: this.autoDenials,
         twoStageMode: () => this.judge.config().twoStageMode ?? 'both',
         sendReview: (id, review) => this.sendToolReview(id, review),

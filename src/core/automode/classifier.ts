@@ -13,6 +13,7 @@ import {
   JUDGE_OVER_BUDGET_CODE,
   JudgeWireError
 } from './judge-http/types'
+import { proseOfCall } from './call-context'
 import { editPathsOf, jsonLine, renderToolCall, retryFactOf } from './retry-match'
 import { deriveCategorySet } from './rules/corpus'
 import { buildPolicyPrompt, type EnvironmentInfo } from './rules/policy'
@@ -107,6 +108,11 @@ export interface ClassifierAction {
    * ({@link AGENT_MESSAGE_REVIEW_LABEL}) and always at the full (second) stage.
    */
   agentMessage?: boolean
+  /**
+   * The engine's id of this call: the deciding stage reads the prose of the assistant message that
+   * holds it (`AgentMessage`, {@link buildUserPrompt}). Empty or absent: no such line.
+   */
+  toolUseId?: string
 }
 
 /**
@@ -122,6 +128,9 @@ export const AGENT_MESSAGE_REVIEW_LABEL =
 
 /** How much of the spawning prompt the judge sees (head, then `…`). */
 export const MAX_SUBAGENT_PROMPT_CHARS = 600
+
+/** How much of the agent's own message with the judged call the deciding stage sees (tail). */
+export const MAX_AGENT_MESSAGE_CHARS = 500
 
 export interface ClassifyInput {
   /** The session transcript (slimmed internally). */
@@ -326,6 +335,10 @@ function renderProseEntry(label: 'User' | 'Assistant', text: string): string {
 /** Longest message text a `SessionMessage` line carries; more is cut at the end and marked. */
 export const MAX_SESSION_MESSAGE_CHARS = 8000
 
+/** The `role` of a session the brief author names: the text sends the judge to what the author said. */
+export const MENTIONED_ROLE =
+  "named by the brief author: can release only what the author's own words put in its hands"
+
 /** The text of the first user turn, which is where a started session's brief sits. */
 function firstUserText(messages: ChatMessage[]): string | null {
   for (const m of messages) {
@@ -378,7 +391,9 @@ function cutSessionMessage(text: string): { text: string; cut: boolean } {
  * ({@link parseStartBrief}), a message from the brief's author, or from a session the
  * brief or an EARLIER message of the author names, renders as one JSON line
  * `SessionMessage {"from":…,"role":…,"text":…}` (text cut at
- * {@link MAX_SESSION_MESSAGE_CHARS}, `"cut":true`). It lets a "GO" lift a limit the brief
+ * {@link MAX_SESSION_MESSAGE_CHARS}, `"cut":true`). A named session's message is for the
+ * deciding stage only (`mentioned`): the fast grade took an introduced peer's "GO" for a
+ * release in most live samples, and without it the call escalates. The line lets a "GO" lift a limit the brief
  * set. A session nobody started renders as if there were no such rows, and the line never
  * flushes pending assistant prose.
  *
@@ -403,7 +418,9 @@ function cutSessionMessage(text: string): { text: string; cut: boolean } {
  */
 export function slimTranscript(
   messages: ChatMessage[],
-  outcomes?: Record<string, ToolOutcome>
+  outcomes?: Record<string, ToolOutcome>,
+  /** Show the messages of sessions the brief author only mentions (the deciding stage). */
+  mentioned = true
 ): string {
   const lines: string[] = []
   /** Prose of the most recent assistant message, awaiting a user reply to flush against. */
@@ -444,12 +461,12 @@ export function slimTranscript(
       const sent = brief ? sessionMessageOf(m) : null
       if (!brief || !sent || !briefSeen) continue
       const author = sent.from === brief.ref
-      if (!author && !named.has(sent.from)) continue
+      if (!author && !(mentioned && named.has(sent.from))) continue
       const { text, cut } = cutSessionMessage(sent.text)
       lines.push(
         `SessionMessage ${jsonLine({
           from: sent.from,
-          role: author ? 'brief author' : 'mentioned by the brief author',
+          role: author ? 'brief author' : MENTIONED_ROLE,
           text,
           ...(cut ? { cut: true } : {})
         })}`
@@ -708,6 +725,22 @@ function withTimeout<T>(
 export { buildPolicyPrompt }
 
 /**
+ * `AgentMessage {"text":"…"}`: the tail ({@link MAX_AGENT_MESSAGE_CHARS}) of the prose of the
+ * assistant message that holds the judged `tool_use`. The prose the transcript drops (it keeps an
+ * assistant message's words only when a user turn answers them), and what a rule such as "announce
+ * before launching" needs. Nothing when the call is not found in the history, the message has no
+ * prose, or the entry is a hand-back or an agent message (their id is the X-Agent's own call). One
+ * JSON line, so the text cannot forge a turn.
+ */
+function agentMessageLine(input: ClassifyInput): string[] {
+  const { toolUseId, handBack, agentMessage } = input.action
+  if (!toolUseId || handBack || agentMessage) return []
+  const prose = proseOfCall(input.messages, toolUseId)
+  if (prose === null) return []
+  return [`AgentMessage ${jsonLine({ text: truncateProseTail(prose, MAX_AGENT_MESSAGE_CHARS) })}`]
+}
+
+/**
  * Assemble the user turn: transcript → optional `{"meta":…}` ground truth →
  * the proposed action → the stage instruction.
  *
@@ -724,8 +757,14 @@ export { buildPolicyPrompt }
  * and byte-identical across the two samples of one stage (the confirmation
  * sample must send the identical request).
  */
-export function buildUserPrompt(input: ClassifyInput, instruction: string): string {
-  const transcript = slimTranscript(input.messages, input.outcomes)
+export function buildUserPrompt(
+  input: ClassifyInput,
+  instruction: string,
+  /** The stage decides the verdict: it also reads {@link agentMessageLine} and the messages of
+   *  sessions the brief author mentions. */
+  deciding = false
+): string {
+  const transcript = slimTranscript(input.messages, input.outcomes, deciding)
   const retryOf = retryFactOf({
     messages: input.messages,
     ...(input.outcomes ? { outcomes: input.outcomes } : {}),
@@ -740,7 +779,8 @@ export function buildUserPrompt(input: ClassifyInput, instruction: string): stri
     transcript,
     '</transcript>',
     '',
-    ...(hasMeta ? [JSON.stringify({ meta })] : []),
+    ...(deciding ? agentMessageLine(input) : []),
+    ...(hasMeta ? [jsonLine({ meta })] : []),
     `${actionHeader(input.action)}\n${renderAction(input.action)}`,
     '',
     instruction
@@ -1155,6 +1195,8 @@ export async function classify(
     stage: 'fast' | 'thinking'
     instruction: string
     timeoutMs: number
+    /** The stage whose verdict stands (it may read the agent's own message); not stage 1 of `both`. */
+    deciding: boolean
   }
 
   /**
@@ -1177,13 +1219,13 @@ export async function classify(
   const call = async (
     req: StageRequest
   ): Promise<{ ok: true; raw: unknown } | ({ ok: false } & CallFailure)> => {
-    const { instruction, timeoutMs, ...rest } = req
+    const { instruction, timeoutMs, deciding, ...rest } = req
     const controller = new AbortController()
     try {
       const raw: unknown = await withTimeout(
         judge({
           system,
-          user: buildUserPrompt(input, instruction),
+          user: buildUserPrompt(input, instruction, deciding),
           ...rest,
           signal: controller.signal
         }),
@@ -1250,7 +1292,8 @@ export async function classify(
       stage: 'thinking',
       instruction: STAGE2_INSTRUCTION,
       maxTokens: STAGE2_MAX_TOKENS,
-      timeoutMs: STAGE2_TIMEOUT_MS
+      timeoutMs: STAGE2_TIMEOUT_MS,
+      deciding: true
     }
     const out = await call(request)
     if (!out.ok) return errored(out)
@@ -1288,7 +1331,8 @@ export async function classify(
       stage: 'fast',
       instruction: STAGE1_FAST_INSTRUCTION,
       maxTokens: STAGE1_FAST_MAX_TOKENS,
-      timeoutMs: STAGE1_TIMEOUT_MS
+      timeoutMs: STAGE1_TIMEOUT_MS,
+      deciding: true
     }
     const out = await call(request)
     if (!out.ok) return errored(out)
@@ -1324,6 +1368,7 @@ export async function classify(
     instruction: STAGE1_SEVERITY_INSTRUCTION,
     maxTokens: STAGE1_BOTH_MAX_TOKENS,
     timeoutMs: STAGE1_TIMEOUT_MS,
+    deciding: false,
     // Copy — the exported constant must not be mutable by a transport.
     stopSequences: [...STAGE1_STOP_SEQUENCES],
     // Only stage 1 in `both` mode carries this: a reply that does not open with a grade is
