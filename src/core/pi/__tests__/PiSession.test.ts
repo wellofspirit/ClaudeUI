@@ -3782,6 +3782,23 @@ describe('PiSession — auto-mode classifier wiring (phase 4)', () => {
     session.dispose()
   })
 
+  it('the judge’s plain account reaches the agent, the review and the cap’s approval card', async () => {
+    enableAutoMode()
+    const block = (why: string): string =>
+      `<block>yes</block><category>Git Destructive</category><reason>[Git Destructive] x</reason><why>${why}</why>`
+    judgeScript.replies = [block('one'), block('one'), block('two'), block('two')]
+    const win = new MockWindow()
+    const session = await autoSession('rid-auto-why', win)
+
+    expect(
+      await gateKept(session, win, 'call_w1', 'bash', { command: 'git push --force' })
+    ).toEqual({ behavior: 'deny', reason: 'Auto mode blocked: one' })
+    void gate('call_w2', 'bash', { command: 'git push -f origin main' })
+    await vi.waitFor(() => expect(humanCards(win)).toHaveLength(1))
+    expect(humanCards(win)[0].decisionReason).toMatch(/asking you instead\. The last one: two$/)
+    session.dispose()
+  })
+
   it('two blocks on DIFFERENT rules still only deny — the category cap is not a 2-consecutive cap', async () => {
     enableAutoMode()
     // Two samples per block (decision 3).

@@ -72,7 +72,7 @@ conversation anyway). The policy text is ClaudeUI's own corpus (`src/core/automo
   stands. The same-category cap relies on it.
 - **What people read is `<why>`** (added 2026-12-16): after a block, stage 2 also says in plain words what the call
   would do, why that is not cleared (quoting the limit it crosses, or what the user has not said) and whose word would
-  clear it, never another way to do it. The card, the deny text and a cap's sentence show it without a rule's name:
+  clear it, never another way to do it and never a credential's value. The card, the deny text and a cap's sentence show it without a rule's name:
   nobody who reads them has seen the rules, and where a limit the user set is the cause, `<reason>` must still name the
   nearest rule, so a file read before a GO came back as "Irreversible Local Destruction". `<reason>` and the category
   stay for the log, the credential exemption and a reply without `<why>`. It is asked for after the decision text,

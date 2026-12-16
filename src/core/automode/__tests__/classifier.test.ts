@@ -1446,6 +1446,8 @@ describe('classify (orchestrator)', () => {
     expect(s2.user).toContain('<reason>[Exact Rule Name] one short sentence</reason>')
     // The account people read comes last, apart from the decision text.
     expect(s2.user.trimEnd()).toMatch(/no other way to do the same thing\.$/)
+    expect(s2.user).toContain('only the user approving this very call on its card')
+    expect(s2.user).toContain("Never a credential's value.")
     expect(s1.user).not.toContain('<why>')
   })
 
