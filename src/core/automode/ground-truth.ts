@@ -90,8 +90,12 @@ const DECISION_OUTCOMES: ReadonlySet<ToolOutcome> = new Set<ToolOutcome>([
   'unanswered'
 ])
 
-/** Bound on a session's outcome map — a long session must not grow it forever. */
-export const MAX_TOOL_OUTCOMES = 500
+/**
+ * Bound on a session's outcome map — a long session must not grow it forever. Far above what a
+ * session reaches: past it every new call takes an old `{"outcome"}` line out of the MIDDLE of the
+ * judge's transcript, and from there on the judge's prompt cache is lost on each call.
+ */
+export const MAX_TOOL_OUTCOMES = 20_000
 
 /**
  * Record an outcome into a session-scoped map, oldest-first bounded at `max`.

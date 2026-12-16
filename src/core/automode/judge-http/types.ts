@@ -35,6 +35,12 @@ export interface JudgeCaps {
   systemChannel: 'system' | 'developer' | 'instructions'
   /** Send `prompt_cache_key` = the judge cache key (see `judgeCacheKey`). */
   promptCacheKey: boolean
+  /**
+   * Send a long user text as several user items (Responses only), so a backend that caches whole
+   * items reuses the transcript's stable part. Absent where that was not measured: a server that
+   * maps items to a chat template may refuse user messages in a row.
+   */
+  splitUserItems?: true
   /** Put `cache_control: {type:'ephemeral'}` on the system content part (chat only). */
   cacheMarkerOnSystem: boolean
   /** Header carrying the cache key for affinity, e.g. 'session-id' (ChatGPT) or 'x-session-id' (OpenRouter). */
