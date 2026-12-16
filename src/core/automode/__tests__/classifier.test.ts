@@ -424,7 +424,10 @@ describe('slimTranscript — session messages of a started session (RELEASES)', 
     const fast = await asked(held, 'fast')
     expect(fast.user).not.toContain('SessionMessage')
     expect((await asked(go, 'fast')).user).toContain('GO now')
-    expect(requiresFullReview(input([...held, note(AUTHOR, 'GO again')], 'both'))).toBe(false)
+    // A later note of the author's need not have settled the hold.
+    const noted = await asked([...held, note(AUTHOR, 'FYI: the packet moved')], 'both')
+    expect(noted.stage).toBe('thinking')
+    expect(noted.user).toContain('HOLD')
   })
 
   it('renders a session nobody started exactly as before, session messages present or not', () => {

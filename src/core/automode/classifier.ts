@@ -381,18 +381,21 @@ interface BriefMessage {
 /**
  * The session messages that may bear on a started session's brief: its author's, and those of
  * a session the brief or an EARLIER message of the author names. Empty when the first user text
- * is no start brief. `namedLast`: one of a named session came after the author's last, so the
- * author's messages alone may tell an outdated story (a GO the coordinator has since put on hold).
+ * is no start brief. `namedSpoke`: a named session sent one, which only the full review reads.
+ * `namedLast`: it came after the author's last, so the author's messages alone may tell an
+ * outdated story (a GO the coordinator has since put on hold).
  */
 function briefMessages(messages: ChatMessage[]): {
   shown: ReadonlyMap<ChatMessage, BriefMessage>
+  namedSpoke: boolean
   namedLast: boolean
 } {
   const shown = new Map<ChatMessage, BriefMessage>()
+  let namedSpoke = false
   let namedLast = false
   const first = firstUserText(messages)
   const brief = first === null ? null : parseStartBrief(first)
-  if (first === null || !brief) return { shown, namedLast }
+  if (first === null || !brief) return { shown, namedSpoke, namedLast }
   const named = new Set(sessionRefsIn(first))
   /** The brief's own turn has gone by: a message before it cannot lift what it sets. */
   let briefSeen = false
@@ -408,9 +411,10 @@ function briefMessages(messages: ChatMessage[]): {
     const { text, cut } = cutSessionMessage(sent.text)
     shown.set(m, { from: sent.from, author, text, cut })
     namedLast = !author
+    namedSpoke ||= !author
     if (author) for (const ref of sessionRefsIn(text)) named.add(ref)
   }
-  return { shown, namedLast }
+  return { shown, namedSpoke, namedLast }
 }
 
 /**
@@ -1068,8 +1072,9 @@ export function requiresFullReview(
   const command = shellCommandOf(input.action.toolName, input.action.input)
   if (command !== null && (needsGitStatus(command) || needsRepoVisibility(command))) return true
   if (command !== null && REMOTE_OR_METADATA.test(command)) return true
-  // A named session spoke last (a release or a hold): only the full review reads it.
-  if (input.messages && briefMessages(input.messages).namedLast) return true
+  // A named session released or held something: only the full review reads it, and a later
+  // note of the author's need not have settled it.
+  if (input.messages && briefMessages(input.messages).namedSpoke) return true
   // A retry of a call the harness refused (decision 4).
   if (
     input.messages &&

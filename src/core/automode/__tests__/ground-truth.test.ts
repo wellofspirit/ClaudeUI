@@ -697,6 +697,8 @@ describe('literal here-strings in a known PowerShell', () => {
   it('reads a body that looks like an assignment or holds a backtick as text', () => {
     expect(ps(piped('x=[a for a in s if a>=0x10]'))).toBeNull()
     expect(ps(piped('# `note`\nprint(a>1)'))).toBeNull()
+    // A script name counts as doubt only outside the body.
+    expect(ps(piped("p='scripts/gates.sh'\nprint([a for a in s if a>=0x10])"))).toBeNull()
   })
 
   it('still names an out-of-scope path a `>` in the body points at', () => {

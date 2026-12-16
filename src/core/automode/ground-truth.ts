@@ -1163,21 +1163,22 @@ function readLiteralHereString(
   return { start, end: Math.max(start, end.index), next: terminator.lastIndex }
 }
 
-/** Text that turns a string into code (a script file it may be written to included), or
- *  switches PowerShell's own quoting off. */
-const HERE_STRING_DOUBT = /--%|scriptblock|addscript|invokescript|\.(?:ps1|psm1|cmd|bat|sh)\b/i
-/** A smart quote, or a quote the lexer takes as escaped by a `\`, which PowerShell does not. */
-const DOUBTFUL_QUOTES = /[\u2018-\u201e]|\\['"]/g
+/** Text that turns a string into code, or switches PowerShell's own quoting off. */
+const HERE_STRING_DOUBT = /--%|scriptblock|addscript|invokescript/i
+/** Outside the bodies: a smart quote, a quote the lexer takes as escaped by a `\` (PowerShell
+ *  does not), or a script file the body may be written to and run from. */
+const DOUBT_OUTSIDE = /[\u2018-\u201e]|\\['"]|\.(?:ps1|psm1|cmd|bat|sh)\b/gi
 
 /**
  * Whether the here-string bodies at `bodies` really are text. Not when the command
- * can run a string as PowerShell by a route {@link SHELL_REREADERS} does not name, or
- * when a quote outside them may have opened or closed a string we did not see.
+ * can run a string as PowerShell by a route {@link SHELL_REREADERS} does not name, when
+ * it names a script file outside them, or when a quote outside them may have opened or
+ * closed a string we did not see.
  */
 function hereStringsAreText(command: string, bodies: ReadonlyArray<[number, number]>): boolean {
   if (HERE_STRING_DOUBT.test(command)) return false
-  for (const quote of command.matchAll(DOUBTFUL_QUOTES)) {
-    if (!covers(bodies, quote.index)) return false
+  for (const doubt of command.matchAll(DOUBT_OUTSIDE)) {
+    if (!covers(bodies, doubt.index)) return false
   }
   return true
 }

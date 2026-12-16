@@ -103,8 +103,9 @@ were in sessions whose GO had already arrived.
   from the brief's author lifts a limit that brief set, for what the message covers; a session the author names can do
   so only where the author's own words give it that say. The harness renders no other session's message, matches the
   sender by its host-written ref and not its title, and shows a named session's message to the full review only: the
-  fast stage took an introduced peer's "GO" for a release in most live samples. While such a message is the latest,
-  `both` goes straight to the full review and `fast` sees no session message, so a hold is never missed.
+  fast stage took an introduced peer's "GO" for a release in most live samples. Once such a session
+  has spoken, `both` goes straight to the full review, so a hold it sent is always read. `fast` has no full review:
+  it sees no session message while a named session spoke last, and can miss a hold the author has written after.
 - **What a release never does.** It is not consent: it clears no rule and meets no bar. A limit on sending anything
   out, a limit in a later user turn, and a limit the brief says is the user's are lifted only by the user.
 - **Running agents.** A `dispatch_agent` call carries the measured `xAgents` fact (runs in the dispatch registry, and
