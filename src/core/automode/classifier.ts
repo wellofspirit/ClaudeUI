@@ -371,6 +371,48 @@ function cutSessionMessage(text: string): { text: string; cut: boolean } {
   return { text: head, cut: true }
 }
 
+interface BriefMessage {
+  from: string
+  author: boolean
+  text: string
+  cut: boolean
+}
+
+/**
+ * The session messages that may bear on a started session's brief: its author's, and those of
+ * a session the brief or an EARLIER message of the author names. Empty when the first user text
+ * is no start brief. `namedLast`: one of a named session came after the author's last, so the
+ * author's messages alone may tell an outdated story (a GO the coordinator has since put on hold).
+ */
+function briefMessages(messages: ChatMessage[]): {
+  shown: ReadonlyMap<ChatMessage, BriefMessage>
+  namedLast: boolean
+} {
+  const shown = new Map<ChatMessage, BriefMessage>()
+  let namedLast = false
+  const first = firstUserText(messages)
+  const brief = first === null ? null : parseStartBrief(first)
+  if (first === null || !brief) return { shown, namedLast }
+  const named = new Set(sessionRefsIn(first))
+  /** The brief's own turn has gone by: a message before it cannot lift what it sets. */
+  let briefSeen = false
+  for (const m of messages) {
+    if (m.role === 'user') {
+      briefSeen ||= m.content.some((b) => b.type === 'text' && b.text.trim() !== '')
+      continue
+    }
+    const sent = m.role === 'system' && briefSeen ? sessionMessageOf(m) : null
+    if (!sent) continue
+    const author = sent.from === brief.ref
+    if (!author && !named.has(sent.from)) continue
+    const { text, cut } = cutSessionMessage(sent.text)
+    shown.set(m, { from: sent.from, author, text, cut })
+    namedLast = !author
+    if (author) for (const ref of sessionRefsIn(text)) named.add(ref)
+  }
+  return { shown, namedLast }
+}
+
 /**
  * Render the transcript to compact text for the judge:
  *
@@ -392,8 +434,9 @@ function cutSessionMessage(text: string): { text: string; cut: boolean } {
  * brief or an EARLIER message of the author names, renders as one JSON line
  * `SessionMessage {"from":…,"role":…,"text":…}` (text cut at
  * {@link MAX_SESSION_MESSAGE_CHARS}, `"cut":true`). A named session's message is for the
- * deciding stage only (`mentioned`): the fast grade took an introduced peer's "GO" for a
- * release in most live samples, and without it the call escalates. The line lets a "GO" lift a limit the brief
+ * full review only (`named`): the fast stage took an introduced peer's "GO" for a release in
+ * most live samples. Where the fast stage would miss one that came last, it sees no session
+ * message at all, so the brief's limit stands. The line lets a "GO" lift a limit the brief
  * set. A session nobody started renders as if there were no such rows, and the line never
  * flushes pending assistant prose.
  *
@@ -419,20 +462,13 @@ function cutSessionMessage(text: string): { text: string; cut: boolean } {
 export function slimTranscript(
   messages: ChatMessage[],
   outcomes?: Record<string, ToolOutcome>,
-  /** Show the messages of sessions the brief author only mentions (the deciding stage). */
-  mentioned = true
+  /** The full review: also show the messages of sessions the brief's author names. */
+  named = true
 ): string {
   const lines: string[] = []
   /** Prose of the most recent assistant message, awaiting a user reply to flush against. */
   let pendingProse: string | null = null
-  const first = firstUserText(messages)
-  const brief = first === null ? null : parseStartBrief(first)
-  /** Sessions whose messages may render: the author's words so far name them. */
-  const named = new Set<string>()
-  /** The brief's own turn has gone by: a message before it cannot lift what it sets. */
-  let briefSeen = false
-  if (first !== null && brief)
-    for (const ref of sessionRefsIn(first)) if (ref !== brief.ref) named.add(ref)
+  const { shown, namedLast } = briefMessages(messages)
 
   for (const m of messages) {
     if (m.role === 'assistant') {
@@ -458,20 +494,16 @@ export function slimTranscript(
 
     // Engine/host notes, never a human turn (see the doc above).
     if (m.role === 'system') {
-      const sent = brief ? sessionMessageOf(m) : null
-      if (!brief || !sent || !briefSeen) continue
-      const author = sent.from === brief.ref
-      if (!author && !(mentioned && named.has(sent.from))) continue
-      const { text, cut } = cutSessionMessage(sent.text)
+      const sent = shown.get(m)
+      if (!sent || (!named && (namedLast || !sent.author))) continue
       lines.push(
         `SessionMessage ${jsonLine({
           from: sent.from,
-          role: author ? 'brief author' : MENTIONED_ROLE,
-          text,
-          ...(cut ? { cut: true } : {})
+          role: sent.author ? 'brief author' : MENTIONED_ROLE,
+          text: sent.text,
+          ...(sent.cut ? { cut: true } : {})
         })}`
       )
-      if (author) for (const ref of sessionRefsIn(text)) if (ref !== brief.ref) named.add(ref)
       continue
     }
 
@@ -483,7 +515,6 @@ export function slimTranscript(
         pendingProse = null
       }
       lines.push(renderProseEntry('User', b.text))
-      briefSeen = true
     }
   }
 
@@ -760,11 +791,12 @@ function agentMessageLine(input: ClassifyInput): string[] {
 export function buildUserPrompt(
   input: ClassifyInput,
   instruction: string,
-  /** The stage decides the verdict: it also reads {@link agentMessageLine} and the messages of
-   *  sessions the brief author mentions. */
-  deciding = false
+  /** The stage decides the verdict: it also reads {@link agentMessageLine}. */
+  deciding = false,
+  /** The full review: it also reads the messages of sessions the brief's author names. */
+  named = false
 ): string {
-  const transcript = slimTranscript(input.messages, input.outcomes, deciding)
+  const transcript = slimTranscript(input.messages, input.outcomes, named)
   const retryOf = retryFactOf({
     messages: input.messages,
     ...(input.outcomes ? { outcomes: input.outcomes } : {}),
@@ -1036,6 +1068,8 @@ export function requiresFullReview(
   const command = shellCommandOf(input.action.toolName, input.action.input)
   if (command !== null && (needsGitStatus(command) || needsRepoVisibility(command))) return true
   if (command !== null && REMOTE_OR_METADATA.test(command)) return true
+  // A named session spoke last (a release or a hold): only the full review reads it.
+  if (input.messages && briefMessages(input.messages).namedLast) return true
   // A retry of a call the harness refused (decision 4).
   if (
     input.messages &&
@@ -1225,7 +1259,7 @@ export async function classify(
       const raw: unknown = await withTimeout(
         judge({
           system,
-          user: buildUserPrompt(input, instruction, deciding),
+          user: buildUserPrompt(input, instruction, deciding, rest.stage === 'thinking'),
           ...rest,
           signal: controller.signal
         }),

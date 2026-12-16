@@ -730,6 +730,8 @@ describe('literal here-strings in a known PowerShell', () => {
       ['stop-parsing', `cmd.exe --% x; @'\n${WRITE}\n'@ | python -`],
       ['a script block', `& ([scriptblock]::Create(@'\n${WRITE}\n'@))`],
       ['AddScript', `$p.AddScript(@'\n${WRITE}\n'@)`],
+      ['a script it writes and runs', `@'\n${WRITE}\n'@ | Set-Content x.ps1; ./x.ps1`],
+      ['a backslash before a quote', `echo \\' @'\n${WRITE}\n'@ #'`],
       ['iex', `@'\n${WRITE}\n'@ | iex`],
       ['bash', `@'\n${WRITE}\n'@ | bash`],
       ['pwsh', `@'\n${WRITE}\n'@ | pwsh -Command -`],

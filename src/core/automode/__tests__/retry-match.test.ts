@@ -373,18 +373,30 @@ describe('retryFactOf — which refusal wins', () => {
       assistantToolCall('c1', 'bash', { command: 'bun run build' }),
       assistantToolCall('c2', 'bash', { command: 'bun run  build' })
     ]
-    const outcomes = { c1: 'rejected-by-user' as const, c2: 'automode-blocked' as const }
-    expect(
-      retryFactOf({
-        messages,
-        outcomes,
-        action: { toolName: 'bash', input: { command: 'bun run build' } }
-      })
-    ).toEqual({
+    const action = { toolName: 'bash', input: { command: 'bun run build' } }
+    const blocked = { c1: 'automode-blocked' as const, c2: 'automode-blocked' as const }
+    expect(retryFactOf({ messages, outcomes: blocked, action })).toEqual({
       match: 'identical',
       outcome: 'automode-blocked',
       call: 'bash {"command":"bun run  build"}'
     })
+  })
+
+  it('a call the user rejected wins over a judge block of it, in either order', () => {
+    // A release from another session may reopen a judge block, never the user's own no.
+    const messages = [
+      assistantToolCall('c1', 'bash', { command: 'bun run build' }),
+      assistantToolCall('c2', 'bash', { command: 'bun run build' })
+    ]
+    const action = { toolName: 'bash', input: { command: 'bun run build' } }
+    const rejected = 'rejected-by-user' as const
+    const blocked = 'automode-blocked' as const
+    for (const outcomes of [
+      { c1: rejected, c2: blocked },
+      { c1: blocked, c2: rejected }
+    ]) {
+      expect(retryFactOf({ messages, outcomes, action })?.outcome).toBe('rejected-by-user')
+    }
   })
 
   it('a later call that was NOT refused does not erase an earlier refusal', () => {

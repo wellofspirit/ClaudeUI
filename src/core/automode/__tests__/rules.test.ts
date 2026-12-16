@@ -267,7 +267,7 @@ describe('buildPolicyPrompt — every section reaches the model', () => {
   it('lets a released call retry, judged fresh (Auto-Mode Bypass "Retries")', () => {
     expect(p).toContain('`automode-blocked` (never `rejected-by-user`)')
     expect(p).toContain(
-      'a `SessionMessage` that lifts a limit covering the call comes after the blocked call'
+      'a `SessionMessage` that lifts a limit covering the call comes after the latest block of that call'
     )
   })
 

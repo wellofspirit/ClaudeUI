@@ -101,12 +101,20 @@ describe('xAgentsFact', () => {
 })
 
 describe('proseOfCall', () => {
-  it('joins the prose of the message holding the call', () => {
+  it('joins the prose before the call in its own message, never what follows it', () => {
     const messages = [
       assistant(text('parent words')),
-      assistant(text('first'), call('c1'), text('  '), text('second'))
+      assistant(text('first'), text('  '), text('second'), call('c1'), text('after'))
     ]
     expect(proseOfCall(messages, 'c1')).toBe('first\nsecond')
+  })
+
+  it('takes the LAST call of that id: a merged transcript can repeat one', () => {
+    const messages = [
+      assistant(text('announcing the launch'), call('c1')),
+      assistant(text('quiet'), call('c1'))
+    ]
+    expect(proseOfCall(messages, 'c1')).toBe('quiet')
   })
 
   it('answers null when the call is absent or its message has no prose', () => {

@@ -47,7 +47,9 @@ function messageOfCall(
   toolUseId: string
 ): { message: ChatMessage; index: number } | null {
   if (!toolUseId) return null
-  for (const message of messages) {
+  // From the end: a merged transcript can repeat an index-style id, and the judged call is the last.
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]
     if (message.role !== 'assistant') continue
     const index = message.content.findIndex(
       (b) => b.type === 'tool_use' && b.toolUseId === toolUseId
@@ -93,11 +95,12 @@ export function xAgentsFact(input: {
   return fact
 }
 
-/** The prose of the assistant message holding the `tool_use` `toolUseId`, or null (not found, or none). */
+/** The prose BEFORE the `tool_use` `toolUseId` in the assistant message that holds it, or null. */
 export function proseOfCall(messages: ChatMessage[], toolUseId: string): string | null {
   const found = messageOfCall(messages, toolUseId)
   if (!found) return null
   const prose = found.message.content
+    .slice(0, found.index)
     .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
     .map((b) => b.text)
     .filter((text) => text.trim())

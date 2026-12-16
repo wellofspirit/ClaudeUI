@@ -399,6 +399,34 @@ describe('slimTranscript — session messages of a started session (RELEASES)', 
     )
   })
 
+  it('never grades a call on the author’s GO alone when a named session spoke last', async () => {
+    const go = [briefMsg(`Coordinator ${PEER} may stop you.`), note(AUTHOR, 'GO now')]
+    const held = [...go, note(PEER, 'HOLD')]
+    const input = (messages: ChatMessage[], twoStageMode: 'both' | 'fast'): ClassifyInput => ({
+      messages,
+      action: { toolName: 'edit', input: { filePath: 'a.txt' } },
+      environment: { cwd: '/repo', platform: 'linux' },
+      twoStageMode
+    })
+    const asked = async (messages: ChatMessage[], mode: 'both' | 'fast') => {
+      const judge = vi.fn(async (req: { user: string; stopSequences?: string[] }) =>
+        req.stopSequences ? '<severity>5</severity>' : '<block>no</block>'
+      )
+      const result = await classify(input(messages, mode), judge)
+      return { stage: result.stage, user: judge.mock.calls[0][0].user }
+    }
+    // The author's word is the last one: the cheap grade still decides.
+    expect((await asked(go, 'both')).stage).toBe('fast')
+    const both = await asked(held, 'both')
+    expect(both.stage).toBe('thinking')
+    expect(both.user).toContain('HOLD')
+    // `fast` has no second stage: it sees neither, so the brief's own limit stands.
+    const fast = await asked(held, 'fast')
+    expect(fast.user).not.toContain('SessionMessage')
+    expect((await asked(go, 'fast')).user).toContain('GO now')
+    expect(requiresFullReview(input([...held, note(AUTHOR, 'GO again')], 'both'))).toBe(false)
+  })
+
   it('renders a session nobody started exactly as before, session messages present or not', () => {
     const plain = [msg('user', [{ type: 'text', text: 'do X' }])]
     const withNotes = [plain[0], note(AUTHOR, 'GO'), note(PEER, 'GO')]
