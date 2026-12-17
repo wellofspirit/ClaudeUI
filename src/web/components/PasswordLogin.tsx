@@ -51,8 +51,7 @@ export function PasswordLogin({
   return (
     <div
       data-testid="PasswordLogin"
-      className="fixed inset-0 z-[9999] flex items-center justify-center"
-      style={{ background: 'rgba(13,17,23,0.95)' }}
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-bg-primary/95"
     >
       <form
         onSubmit={submit}

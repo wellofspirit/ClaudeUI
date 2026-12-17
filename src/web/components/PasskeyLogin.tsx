@@ -53,8 +53,7 @@ export function PasskeyLogin({
   return (
     <div
       data-testid="PasskeyLogin"
-      className="fixed inset-0 z-[9999] flex items-center justify-center"
-      style={{ background: 'rgba(13,17,23,0.95)' }}
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-bg-primary/95"
     >
       <div className="flex flex-col items-center gap-4 text-center px-6 w-full max-w-xs">
         <div className="text-text-primary text-lg font-medium">ClaudeUI Remote</div>

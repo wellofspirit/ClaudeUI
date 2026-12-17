@@ -14,8 +14,7 @@ export function MissingCredential({ detail }: MissingCredentialProps): React.JSX
   return (
     <div
       data-testid="MissingCredential"
-      className="fixed inset-0 z-[9999] flex items-center justify-center"
-      style={{ background: 'rgba(13,17,23,0.95)' }}
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-bg-primary/95"
     >
       <div className="flex flex-col items-center gap-2 text-center px-6">
         <div className="text-text-primary text-lg font-medium">Missing Token</div>
