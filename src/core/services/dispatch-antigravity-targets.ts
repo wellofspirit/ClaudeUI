@@ -3,7 +3,7 @@
  * the conversation id, so allocate the folder first and ledger session/new BEFORE prompting. */
 import { randomUUID } from 'node:crypto'
 import { equivalentCostUsd } from '../../shared/pricing'
-import { resolveSpawnEffort } from '../../shared/model-capabilities'
+import type { EffortLevel } from '../../shared/model-capabilities'
 import type { ChatMessage, DispatchConfig, PendingApproval } from '../../shared/types'
 import { X_AGENT_MESSAGE_TOOL } from '../../shared/x-agent-message'
 import type { AcpUsage } from '../acp/acp-protocol'
@@ -15,7 +15,6 @@ import { agyModelId, agyModelValue } from '../antigravity/agy-session-config'
 import { agyUsageAccount, agyUsageEvent } from '../antigravity/agy-usage-row'
 import { agyEffortLevels, peekAgyModels } from '../antigravity/model-discovery'
 import { collectToolUseIds } from '../automode/trajectory'
-import { appSetting } from './app-settings'
 import type { RunContext } from './dispatch-parent'
 import { prepareAgyDataDir, removeHarnessState, UnsafeAgyDirectory } from './dispatch-target-end'
 import type { DispatchTargetHost } from './dispatch-target-host'
@@ -27,9 +26,12 @@ import {
   errText,
   liveMode,
   resolveTurnLiveness,
+  requestedTargetEffort,
   settledWithin,
   targetCwd,
-  turnTimeoutText
+  targetStartingEffort,
+  turnTimeoutText,
+  warnEffortDropped
 } from './dispatch-target-shared'
 import {
   DISPATCH_PROMPT_PREAMBLE,
@@ -75,17 +77,19 @@ function displayCallId(entry: AgyTargetEntry, raw: string): string {
 function stopped(ctx: RunContext): boolean {
   return ctx.run.stopController.signal.aborted || ctx.run.cancelController.signal.aborted
 }
-function targetEffort(model: string) {
-  const models = peekAgyModels()?.flatMap((g) => g.models) ?? []
-  const row = models.find((m) => m.value === model)
-  if (!row || !agyEffortLevels(agyModelId(model))?.length) return undefined
-  return resolveSpawnEffort({
-    engineId: ENGINE,
-    modelInfo: row,
-    engineModels: models,
-    explicit: undefined,
-    effortDefaults: { engineEffortDefaults: appSetting('engineEffortDefaults') }
-  })
+/** The effort an agy target runs at (ADR-116): `explicit` or a new session's, clamped; none for a model with no levels. */
+function targetEffort(model: string, explicit: EffortLevel | undefined) {
+  if (!agyEffortLevels(agyModelId(model))?.length) {
+    if (explicit)
+      warnEffortDropped(ENGINE, model, explicit, 'it takes none, or its levels are not known')
+    return undefined
+  }
+  return targetStartingEffort(
+    ENGINE,
+    model,
+    peekAgyModels()?.flatMap((g) => g.models),
+    explicit
+  )
 }
 
 export class AntigravityTargets {
@@ -195,6 +199,7 @@ export class AntigravityTargets {
     const gen = () => this.host.disposals.get(this.host.runs.parentOf(ctx.fromRoutingId)) ?? 0
     const generation = gen()
     const cwd = targetCwd(ctx, resume, fresh)
+    const effort = requestedTargetEffort(resume, fresh)
     const id = resume?.id ?? mintRef()
     if (resume && !(await this.exited(id)))
       throw new Error('Previous Antigravity process has not exited')
@@ -272,7 +277,7 @@ export class AntigravityTargets {
         sessionAllows: new Set(),
         mode: () => requestedMode(ctx),
         model: () => model,
-        effort: () => targetEffort(model),
+        effort: () => targetEffort(model, effort),
         onConversationOpened: (conversationId) => {
           if (resume && resume.harnessRef !== conversationId)
             throw new Error('Antigravity did not resume the requested conversation')

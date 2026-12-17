@@ -506,6 +506,44 @@ describe('createOpencodeHostedToolsServer — dispatch_agent (ADR-033 M2)', () =
     else expect(sent).toMatchObject({ workdir: expected })
   })
 
+  it.each([
+    ['a level', { effort: 'xhigh' }, 'xhigh'],
+    ['a blank one, absent', { effort: '' }, undefined],
+    ['none, absent', {}, undefined],
+    ['not a level, refused', { effort: 'turbo' }, 'refused']
+  ])('passes the effort through to the DispatchRequest: %s', async (_label, extra, expected) => {
+    const dispatch = vi.fn<DispatchAgentFn>(async () => ({ text: 'ok', sessionId: 'claude-1' }))
+    const tool = getDispatchTool(tmp, {
+      lookupCallerSession: () => ({
+        cwd: '/proj',
+        getAutonomyMode: () => 'default',
+        getMessages: () => [],
+        emit: vi.fn(),
+        addDispatchedCost: vi.fn()
+      }),
+      dispatch
+    })
+    const result = await tool.handler(
+      {
+        engine: 'claude',
+        prompt: 'x',
+        description: 'Review auth diff',
+        ...extra,
+        __xeng_caller_session: 'ses_caller'
+      },
+      makeExtra()
+    )
+    if (expected === 'refused') {
+      expect(result).toMatchObject({ isError: true })
+      expect(JSON.stringify(result)).toContain('must be one of')
+      expect(dispatch).not.toHaveBeenCalled()
+      return
+    }
+    const sent = dispatch.mock.calls[0][0]
+    if (expected === undefined) expect(sent).not.toHaveProperty('effort')
+    else expect(sent).toMatchObject({ effort: expected })
+  })
+
   it('missing __xeng_call_id → dispatch still proceeds, ctx.toolUseId is undefined', async () => {
     const dispatch = vi.fn<DispatchAgentFn>(async () => ({ text: 'ok', sessionId: 'claude-1' }))
     const tool = getDispatchTool(tmp, {

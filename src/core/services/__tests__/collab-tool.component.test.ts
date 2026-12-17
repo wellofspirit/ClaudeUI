@@ -57,6 +57,8 @@ import {
   DISPATCH_FOLLOW_UP_GUIDANCE,
   DISPATCH_NAME_PARAM,
   DISPATCH_SESSION_ID_REMOVED_TEXT,
+  DISPATCH_EFFORT_INVALID_TEXT,
+  DISPATCH_EFFORT_PARAM,
   DISPATCH_WORKDIR_PARAM,
   dispatchResultSuffix
 } from '../../../shared/dispatch-agent-description'
@@ -374,6 +376,43 @@ describe('createCollabServer', () => {
     const sent = dispatchSpy.mock.calls[0][0]
     if (expected === undefined) expect(sent).not.toHaveProperty('workdir')
     else expect(sent).toMatchObject({ workdir: expected })
+  })
+
+  it.each([
+    ['a level', { effort: 'max' }, 'max'],
+    ['a level in another case, padded', { effort: ' High ' }, 'high'],
+    ['a blank one, absent', { effort: '  ' }, undefined],
+    ['none, absent', {}, undefined]
+  ])('passes the effort through to the DispatchRequest: %s', async (_label, extra, expected) => {
+    const dispatchSpy = vi
+      .spyOn(crossEngineDispatcher, 'dispatch')
+      .mockResolvedValue({ text: 'x', sessionId: 'oc-42' })
+    const server = createCollabServer(makeCtx())
+    await server.tools[0].handler(
+      { engine: 'opencode', prompt: 'go', description: 'Review auth diff', ...extra },
+      makeExtra()
+    )
+    const sent = dispatchSpy.mock.calls[0][0]
+    if (expected === undefined) expect(sent).not.toHaveProperty('effort')
+    else expect(sent).toMatchObject({ effort: expected })
+  })
+
+  it('refuses an effort that is not a level, launching nothing (ADR-116)', async () => {
+    const dispatchSpy = vi.spyOn(crossEngineDispatcher, 'dispatch')
+    const server = createCollabServer(makeCtx())
+    const result = await server.tools[0].handler(
+      { engine: 'opencode', prompt: 'go', description: 'Review auth diff', effort: 'turbo' },
+      makeExtra()
+    )
+    expect(result).toEqual({
+      content: [{ type: 'text', text: DISPATCH_EFFORT_INVALID_TEXT }],
+      isError: true
+    })
+    expect(dispatchSpy).not.toHaveBeenCalled()
+    const effortSchema = createCollabServer(makeCtx()).tools[0].inputSchema.effort as unknown as {
+      description?: string
+    }
+    expect(effortSchema.description).toBe(DISPATCH_EFFORT_PARAM)
   })
 
   it('takes an optional workdir string, worded by the shared description module', () => {

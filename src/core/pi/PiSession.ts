@@ -177,6 +177,7 @@ import {
   DISPATCH_SESSION_ID_REMOVED_TEXT,
   dispatchAgentDescription,
   dispatchResultSuffix,
+  dispatchEffortArg,
   dispatchWorkdirArg,
   hasRemovedSessionId,
   joinDispatchHints,
@@ -3698,6 +3699,9 @@ export class PiSession extends BaseSession {
       }
     }
 
+    const effort = dispatchEffortArg(input.effort)
+    if ('error' in effort) return { content: [{ type: 'text', text: effort.error }], isError: true }
+
     const workdir = dispatchWorkdirArg(input.workdir)
     const req: DispatchRequest = {
       engine,
@@ -3706,6 +3710,7 @@ export class PiSession extends BaseSession {
       name: typeof input.name === 'string' ? input.name : undefined,
       description: typeof input.description === 'string' ? input.description : undefined,
       ...(workdir ? { workdir } : {}),
+      ...effort,
       // Only the root session registers dispatch_agent (a host-run subagent's gate is empty),
       // so the caller is always the top-level agent: background unless it says otherwise.
       ...(runsInBackground(

@@ -6,6 +6,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { EFFORT_LEVELS } from '../model-capabilities'
 import {
   dispatchAgentDescription,
   dispatchAgentPromptSection,
@@ -13,6 +14,10 @@ import {
   DISPATCH_SESSION_ID_REMOVED_TEXT,
   DISPATCH_TARGET_BLURBS,
   dispatchResultSuffix,
+  dispatchEffortArg,
+  DISPATCH_EFFORT_INVALID_TEXT,
+  DISPATCH_EFFORT_LEVELS,
+  DISPATCH_EFFORT_PARAM,
   dispatchWorkdirArg,
   DISPATCH_WORKDIR_PARAM,
   hasRemovedSessionId,
@@ -207,6 +212,34 @@ describe('the workdir parameter', () => {
     expect(dispatchWorkdirArg(undefined)).toBeUndefined()
     expect(dispatchWorkdirArg(null)).toBeUndefined()
     expect(dispatchWorkdirArg(7)).toBeUndefined()
+  })
+
+  it('dispatchEffortArg takes a listed level in any case, ignores a blank one and refuses the rest', () => {
+    expect(dispatchEffortArg('max')).toEqual({ effort: 'max' })
+    expect(dispatchEffortArg('  High ')).toEqual({ effort: 'high' })
+    expect(dispatchEffortArg(undefined)).toEqual({})
+    expect(dispatchEffortArg(null)).toEqual({})
+    expect(dispatchEffortArg('   ')).toEqual({})
+    for (const bad of ['minimal', 'turbo', 'none', 3, true])
+      expect(dispatchEffortArg(bad)).toEqual({ error: DISPATCH_EFFORT_INVALID_TEXT })
+    expect(DISPATCH_EFFORT_INVALID_TEXT).toBe(
+      'dispatch_agent "effort" must be one of: low, medium, high, xhigh, max.'
+    )
+  })
+
+  it('the effort levels are the shared ones, and the param says to pass one only when the user asks', () => {
+    expect(DISPATCH_EFFORT_LEVELS).toEqual(EFFORT_LEVELS)
+    expect(DISPATCH_EFFORT_PARAM).toContain('only when the user explicitly asks')
+    // The pi bridge carries it as a JS string literal.
+    expect(DISPATCH_EFFORT_PARAM).not.toMatch(/['`]/)
+  })
+
+  it('a launch acknowledgement that names an effort is still one', () => {
+    expect(
+      isLaunchAck(
+        'X-Agent rev launched on pi · openai/gpt-5 · effort max (id s-abc123). It runs in the background'
+      )
+    ).toBe(true)
   })
 })
 

@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs'
 import { v4 as uuidv4 } from 'uuid'
 import { peekPiModels } from '../pi/model-discovery'
+import type { EffortLevel } from '../../shared/model-capabilities'
 import { DispatchTargetJudge } from './dispatch-target-judge'
 import { blockHoldMs } from '../automode/block-hold'
 import {
@@ -84,7 +85,9 @@ import {
   canonicalDispatchModel,
   cannotCountNote,
   emitDispatchNotification,
-  settledWithin
+  requestedTargetEffort,
+  settledWithin,
+  targetStartingEffort
 } from './dispatch-target-shared'
 import type { DispatchTargetHost } from './dispatch-target-host'
 
@@ -285,6 +288,18 @@ function piTargetSpawnFlags(
 }
 
 const defaultSpawnPiTarget: SpawnPiTargetFn = defaultSpawnPiChild
+
+/**
+ * The thinking level a pi target starts at (ADR-116): {@link targetStartingEffort} on the cached
+ * catalog. A model the catalog does not list (a cold catalog on a headless host) still gets an
+ * asked-for level as asked: pi clamps `set_thinking_level` to the model itself
+ * (`vendor/pi-src/packages/coding-agent/src/core/agent-session.ts` `setThinkingLevel`).
+ */
+function piTargetEffort(model: string, asked: EffortLevel | undefined): EffortLevel | undefined {
+  const models = peekPiModels()?.flatMap((group) => group.models)
+  if (asked && !models?.some((m) => m.value === model)) return asked
+  return targetStartingEffort('pi', model, models, asked)
+}
 
 export class PiTargets {
   private readonly host: DispatchTargetHost
@@ -898,6 +913,9 @@ export class PiTargets {
       entry.runner = await PiChildRunner.start({
         cwd,
         model,
+        // ADR-116: the level the call asked for (kept on the row across resumes), else what a new pi
+        // session gets for the model (the user's saved starting effort, else the model's default).
+        effort: piTargetEffort(model, requestedTargetEffort(resume, fresh)),
         spawn: this.spawnPiTarget,
         // The shared MCP catalog (ADR-096), read at target creation and served
         // by the target's bridge host; its calls hit this target's gate, which

@@ -219,6 +219,22 @@ describe('agy hosted MCP tools', () => {
       })
     )
   })
+  it('passes an asked-for effort through and refuses one that is not a level (ADR-116)', async () => {
+    const deps = session(),
+      { call, record, meta } = await setup(deps)
+    const args = { engine: 'pi', description: 'Look', prompt: 'review', effort: 'High' }
+    record('dispatch_agent', args)
+    await call('dispatch_agent', args, meta)
+    expect(deps.dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({ engine: 'pi', effort: 'high' }),
+      expect.anything()
+    )
+    const bad = { ...args, effort: 'turbo' }
+    const b = await setup(deps)
+    b.record('dispatch_agent', bad)
+    expect(await b.call('dispatch_agent', bad, b.meta)).toMatchObject({ isError: true })
+    expect(deps.dispatch).toHaveBeenCalledTimes(1)
+  })
   it('media never waits for generation, session calls are attributed to the host-bound root', async () => {
     const deps = session()
     const a = await setup(deps)

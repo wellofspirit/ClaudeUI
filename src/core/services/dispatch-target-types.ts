@@ -158,6 +158,12 @@ export interface DispatchRequest {
    */
   workdir?: string
   /**
+   * The reasoning effort the caller asked for (ADR-116), already validated by the registration.
+   * Stored on the ledger row of a NEW target and re-applied, clamped to the model, at every spawn
+   * and resume; absent = the starting effort a new session of the engine gets for the model.
+   */
+  effort?: EffortLevel
+  /**
    * The call came from a SUBAGENT of the parent session (it asked for the background
    * explicitly): the report goes to the parent's top-level agent, so the launch answer must
    * not promise it to the caller. Set by the registration that knows who called.
@@ -183,7 +189,7 @@ export interface DispatchRequest {
  * What a NEW target takes from its launch: its two labels, for the ledger row, and the `workdir`
  * `launchRun` resolved and checked (absent: it runs in its parent's directory).
  */
-export type FreshLaunch = Pick<DispatchRequest, 'name' | 'description' | 'workdir'>
+export type FreshLaunch = Pick<DispatchRequest, 'name' | 'description' | 'workdir' | 'effort'>
 
 export interface DispatchResult {
   text: string
@@ -328,12 +334,13 @@ export interface DispatcherDeps {
   /** Defaults to the real sdkQuery + claudeSpawnPrep. */
   spawnClaudeQuery?: SpawnClaudeQueryFn
   /**
-   * The effort a Claude target's process is started at, for its model (ADR-116): what a new
-   * Claude session would get with no pick of its own. `undefined` sends no `--effort`.
+   * The effort a Claude target's process is started at, for its model (ADR-116): `explicit` (the
+   * level `dispatch_agent` asked for, stored on the row) or what a new Claude session would get
+   * with no pick of its own, clamped to the model. `undefined` sends no `--effort`.
    * Defaults to `defaultClaudeTargetEffort` (`dispatch-claude-targets.ts`), which reads the
    * user's saved starting efforts and the model catalog cli.js last reported.
    */
-  claudeTargetEffort?: (model: string) => EffortLevel | undefined
+  claudeTargetEffort?: (model: string, explicit?: EffortLevel) => EffortLevel | undefined
   /**
    * The user's MCP servers for a Claude target in `cwd`: the shared catalog (ADR-096) minus
    * disabled entries, ClaudeUI's own names and self-granted allows. Read at every spawn, new or

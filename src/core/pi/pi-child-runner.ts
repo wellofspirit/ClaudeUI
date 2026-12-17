@@ -24,6 +24,7 @@ import type { EmitSessionEvent } from '../shared/sync/events'
 import type { PiSkillDescriptor } from './pi-skill-bridge'
 import { v4 as uuidv4 } from 'uuid'
 import type { ChatMessage } from '../../shared/types'
+import type { EffortLevel } from '../../shared/model-capabilities'
 import { engineMeta } from '../../shared/engine-meta'
 import { collectToolUseIds, recordTrajectoryMessage } from '../automode/trajectory'
 import { harnessUnavailableMessage } from '../harness/resolve'
@@ -162,6 +163,11 @@ export interface PiChildRunnerOpts {
   cwd: string
   /** Picker value (e.g. "openai-codex/gpt-5.6-luna"), applied by `set_model` at start. */
   model: string
+  /**
+   * Thinking level applied by `set_thinking_level` right after `set_model` (ADR-116); absent keeps
+   * pi's own. Already clamped to the model by the caller. A refusal is logged, never fatal.
+   */
+  effort?: EffortLevel
   spawn: SpawnPiChildFn
   spawnOpts: Omit<PiChildSpawnOpts, 'cwd'>
   /** Stream owner (the spawning tool_use id) and emitter, both read LIVE (dispatch replaces ctx per continuation). */
@@ -397,11 +403,29 @@ export class PiChildRunner {
       if (!setModelResp.success) {
         throw new Error(setModelResp.error ?? `Failed to set pi model "${opts.model}"`)
       }
+      if (opts.effort) await runner.applyEffort(opts.effort)
     } catch (err) {
       runner.dispose()
       throw err instanceof Error ? err : new Error(String(err))
     }
     return runner
+  }
+
+  /** `set_thinking_level`; a refusal or a failed request is logged and the run goes on at pi's own level. */
+  private async applyEffort(level: EffortLevel): Promise<void> {
+    try {
+      const resp = await this.client.request({ type: 'set_thinking_level', level })
+      if (!resp.success)
+        logger.warn(
+          this.logTag,
+          `set_thinking_level ${level} refused: ${resp.error ?? 'no reason'}`
+        )
+    } catch (err) {
+      logger.warn(
+        this.logTag,
+        `set_thinking_level ${level} failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
   }
 
   private wire(): void {

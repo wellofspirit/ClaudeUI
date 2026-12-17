@@ -45,10 +45,12 @@ import { describeDispatchModels } from '../services/dispatch-model-hint'
 import {
   DISPATCH_BACKGROUND_PARAM,
   DISPATCH_DESCRIPTION_PARAM,
+  DISPATCH_EFFORT_PARAM,
   DISPATCH_NAME_PARAM,
   DISPATCH_SESSION_ID_REMOVED_TEXT,
   DISPATCH_WORKDIR_PARAM,
   dispatchAgentDescription,
+  dispatchEffortArg,
   dispatchResultSuffix,
   dispatchWorkdirArg,
   hasRemovedSessionId,
@@ -308,6 +310,7 @@ function buildDispatchAgentInputSchema(
     name: z.string().optional().describe(DISPATCH_NAME_PARAM),
     description: z.string().describe(DISPATCH_DESCRIPTION_PARAM),
     workdir: z.string().optional().describe(DISPATCH_WORKDIR_PARAM),
+    effort: z.string().optional().describe(DISPATCH_EFFORT_PARAM),
     run_in_background: z.boolean().optional().describe(DISPATCH_BACKGROUND_PARAM),
     // Internal — see resources/opencode/claudeui-xeng/index.js. Declared
     // explicitly so our Zod validator does not STRIP it (z.object() drops
@@ -564,6 +567,9 @@ export function createOpencodeHostedToolsServer(
           isError: true
         }
       }
+      const effortArg = dispatchEffortArg(args.effort)
+      if ('error' in effortArg)
+        return { content: [{ type: 'text' as const, text: effortArg.error }], isError: true }
 
       const identity = resolveCallerIdentity(extra?._meta as Record<string, unknown> | undefined, {
         __xeng_caller_session,
@@ -645,6 +651,7 @@ export function createOpencodeHostedToolsServer(
           name,
           description,
           ...(workdirArg ? { workdir: workdirArg } : {}),
+          ...effortArg,
           ...(background ? { runInBackground: true } : {}),
           // A subagent child asked for the background: its report goes to the chat's root agent.
           ...(background && !callerIsRoot ? { fromSubagent: true } : {})

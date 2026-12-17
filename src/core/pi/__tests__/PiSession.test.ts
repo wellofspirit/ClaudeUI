@@ -1563,6 +1563,24 @@ describe('PiSession.interrupt — propagates into an in-flight dispatch_agent tu
     await hostedToolPromise
   })
 
+  it('passes an asked-for effort through, and refuses one that is not a level (ADR-116)', async () => {
+    mockDispatch.mockResolvedValue({ text: 'done', sessionId: 'oc-sess' })
+    const win = new MockWindow()
+    const session = new PiSession('rid-dispatch-effort', win as never, '/cwd', {})
+    await session.run('hi')
+
+    const asked = { engine: 'opencode', prompt: 'x', effort: 'xhigh' }
+    await grantViaApproval(win, session, 'call_eff_1', asked)
+    await hostedTool('dispatch_agent', asked, 'call_eff_1')
+    expect(mockDispatch.mock.calls[0][0]).toMatchObject({ effort: 'xhigh' })
+
+    const bad = { engine: 'opencode', prompt: 'x', effort: 'turbo' }
+    await grantViaApproval(win, session, 'call_eff_2', bad)
+    const refused = await hostedTool('dispatch_agent', bad, 'call_eff_2')
+    expect(JSON.stringify(refused)).toContain('must be one of')
+    expect(mockDispatch).toHaveBeenCalledTimes(1)
+  })
+
   it('a COMPLETED dispatch is not stopped — it is removed from the in-flight set once dispatch() resolves', async () => {
     mockDispatch.mockResolvedValue({ text: 'done', sessionId: 'oc-sess' })
     const win = new MockWindow()

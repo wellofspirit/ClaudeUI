@@ -41,6 +41,7 @@ import { isEngineId } from '../../shared/engine-label'
 import { logger } from './logger'
 import { capReport } from '../../shared/handback-frame'
 import type { AgyTokenTotals } from '../antigravity/agy-status-line'
+import { EFFORT_LEVELS, type EffortLevel } from '../../shared/model-capabilities'
 
 // ---------------------------------------------------------------------------
 // Metering types (Phase 7 — Pass 1)
@@ -1786,6 +1787,16 @@ export const MIGRATIONS: Migration[] = [
       if (columns.length && !columns.some((c) => c.name === 'agy_mcp_names'))
         db.exec('ALTER TABLE dispatch_target ADD COLUMN agy_mcp_names TEXT')
     }
+  },
+  {
+    // ADR-116: the reasoning effort `dispatch_agent` was asked for, fixed at creation and re-applied
+    // (clamped to the model) at every spawn and resume. NULL: the engine's starting effort for the model.
+    version: 46,
+    up(db) {
+      const columns = db.prepare('PRAGMA table_info(dispatch_target)').all() as { name: string }[]
+      if (columns.length && !columns.some((c) => c.name === 'effort'))
+        db.exec('ALTER TABLE dispatch_target ADD COLUMN effort TEXT')
+    }
   }
 ]
 
@@ -2685,6 +2696,11 @@ export type DispatchTargetState = 'running' | 'idle' | 'interrupted' | 'stopped'
 export interface DispatchTargetRow {
   /** Absent for other engines or an unreadable agy record; an agy continuation must refuse the latter. */
   agyMcpNames?: string[]
+  /**
+   * The effort `dispatch_agent` asked for (ADR-116), as asked, never clamped. Absent: none was asked
+   * (or a row from before v46, or a value this build does not know): the engine's starting effort.
+   */
+  effort?: EffortLevel
   /** Its ClaudeUI ref (`s-xxxxxx`). */
   id: string
   engine: EngineId
@@ -2727,6 +2743,7 @@ export interface DispatchTargetOwner {
 
 interface DispatchTargetDbRow {
   agy_mcp_names: string | null
+  effort: string | null
   id: string
   engine: string
   harness_ref: string
@@ -2768,6 +2785,9 @@ function dispatchTargetRow(row: DispatchTargetDbRow): DispatchTargetRow {
     ...(Array.isArray(names) &&
     names.every((n) => typeof n === 'string' && /^[A-Za-z0-9_.-]+$/.test(n))
       ? { agyMcpNames: names }
+      : {}),
+    ...(row.effort && (EFFORT_LEVELS as readonly string[]).includes(row.effort)
+      ? { effort: row.effort as EffortLevel }
       : {}),
     id: row.id,
     engine: row.engine as EngineId,
@@ -2813,8 +2833,9 @@ export function insertDispatchTarget(
       `INSERT OR IGNORE INTO dispatch_target
          (id, engine, harness_ref, parent_session_id, parent_engine, parent_tool_use_id, cwd,
           parent_cwd, model, launch_mode, account_key, caller_restriction, name,
-          description, hand_back, state, created_at, last_active_at, owner_pid, owner_boot, agy_mcp_names)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          description, hand_back, state, created_at, last_active_at, owner_pid, owner_boot, agy_mcp_names,
+          effort)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       row.id,
@@ -2837,7 +2858,8 @@ export function insertDispatchTarget(
       row.lastActiveAt,
       owner?.pid ?? null,
       owner?.boot ?? null,
-      row.agyMcpNames ? JSON.stringify(row.agyMcpNames) : null
+      row.agyMcpNames ? JSON.stringify(row.agyMcpNames) : null,
+      row.effort ?? null
     )
   return Number(info.changes) > 0
 }

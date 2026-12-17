@@ -123,7 +123,9 @@ describe('dispatch_target (migration v35)', () => {
         'owner_boot',
         // v40: the dispatching session's own directory (the target's `cwd` may be its `workdir`).
         'parent_cwd',
-        'agy_mcp_names'
+        'agy_mcp_names',
+        // v46: the effort `dispatch_agent` asked for (ADR-116).
+        'effort'
       ])
     } finally {
       older.close()
@@ -233,6 +235,17 @@ describe('dispatch_target DAO', () => {
     // The same harness id under another engine is another target.
     expect(getDispatchTargetByHarnessRef('pi', row().harnessRef, db)).toBeUndefined()
     expect(getDispatchTarget('s-nope00', db)).toBeUndefined()
+  })
+
+  it('round-trips the asked-for effort, and reads an unknown one as none (ADR-116)', () => {
+    expect(insertDispatchTarget(row({ effort: 'max' }), db)).toBe(true)
+    expect(getDispatchTarget('s-000001', db)?.effort).toBe('max')
+    // A row without one has no `effort` key at all, so it equals a row built without it.
+    expect(insertDispatchTarget(row({ id: 's-000002', harnessRef: 'other' }), db)).toBe(true)
+    expect(getDispatchTarget('s-000002', db)).toEqual(row({ id: 's-000002', harnessRef: 'other' }))
+    // A value a newer build might write is no level this build knows: none, never a guess.
+    db.prepare("UPDATE dispatch_target SET effort = 'turbo' WHERE id = 's-000002'").run()
+    expect(getDispatchTarget('s-000002', db)).not.toHaveProperty('effort')
   })
 
   it('refuses a second row for the same harness session or the same id', () => {

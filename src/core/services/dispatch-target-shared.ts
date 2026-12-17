@@ -7,6 +7,13 @@ import type { DispatchTargetJudge } from './dispatch-target-judge'
 import { blockGrantKey, type BlockedCall } from '../automode/blocked-calls'
 import { ENGINE_META } from '../../shared/engine-meta'
 import { logger } from './logger'
+import { appSetting } from './app-settings'
+import {
+  modelSupportsEffort,
+  resolveSpawnEffort,
+  type EffortLevel
+} from '../../shared/model-capabilities'
+import type { EngineId, ModelInfo } from '../../shared/types'
 import type { DispatchRun } from './dispatch-runs'
 import { recordSummary } from './dispatch-result-text'
 import { type RunContext } from './dispatch-parent'
@@ -32,6 +39,72 @@ export function targetCwd(
   fresh?: FreshLaunch
 ): string {
   return resume?.cwd ?? fresh?.workdir ?? ctx.cwd
+}
+
+/**
+ * The effort a pi or Antigravity target runs at (ADR-116): what a new session of the engine gets for
+ * `model` (the user's saved starting effort where the engine remembers one, else the model's default),
+ * or `explicit` when the caller asked for a level; either clamped to the levels the model accepts (a
+ * level it does not accept becomes its default). `undefined` sends nothing: the model is not in the
+ * cached catalog, or it takes no effort. Never throws: an effort must not fail a dispatch.
+ */
+export function targetStartingEffort(
+  engineId: EngineId,
+  model: string,
+  models: readonly ModelInfo[] | null | undefined,
+  explicit?: EffortLevel
+): EffortLevel | undefined {
+  try {
+    const row = models?.find((m) => m.value === model)
+    if (!row || !modelSupportsEffort(row)) {
+      if (explicit)
+        warnEffortDropped(engineId, model, explicit, row ? 'it takes none' : 'not in the catalog')
+      return undefined
+    }
+    return resolveSpawnEffort({
+      engineId,
+      modelInfo: row,
+      engineModels: models ?? [],
+      explicit,
+      effortDefaults: {
+        engineEffortDefaults: appSetting('engineEffortDefaults'),
+        newSessionModel: appSetting('newSessionModel')
+      }
+    })
+  } catch (err) {
+    logger.warn(
+      'CrossEngineDispatcher',
+      `${engineId} target: effort not resolved (${err instanceof Error ? err.message : String(err)})`
+    )
+    return undefined
+  }
+}
+
+/**
+ * Log an asked-for effort (ADR-116) a target cannot apply: the launch answer names the level asked,
+ * so the log is where the difference shows.
+ */
+export function warnEffortDropped(
+  engineId: EngineId,
+  model: string,
+  effort: EffortLevel,
+  why: string
+): void {
+  logger.warn(
+    'CrossEngineDispatcher',
+    `${engineId} target ${model}: effort ${effort} not applied (${why})`
+  )
+}
+
+/**
+ * The effort a target was asked for (ADR-116): a resumed one keeps what its row stored at creation,
+ * a new one takes its launch's. Absent: none was asked; the engine's starting effort applies.
+ */
+export function requestedTargetEffort(
+  resume?: { effort?: EffortLevel },
+  fresh?: FreshLaunch
+): EffortLevel | undefined {
+  return resume ? resume.effort : fresh?.effort
 }
 
 /**
