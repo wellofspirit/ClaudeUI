@@ -51,6 +51,8 @@ import type { DispatchContext } from '../../core/services/cross-engine-dispatche
 import { makeFakeDispatchLedger } from '../../test/helpers/fake-dispatch-ledger'
 import { makeFakeDispatchReports } from '../../test/helpers/fake-dispatch-reports'
 import { withDefaultDescription } from '../../test/helpers/default-dispatch-description'
+import { defaultSpawnPiChild } from '../../core/pi/pi-child-runner'
+import type { PiRpcClient } from '../../core/pi/PiRpcClient'
 
 const SKIP = !process.env.PI_INTEGRATION_TESTS
 const ROUTING_ID = 'routing-pi-dispatch-target-integration'
@@ -150,6 +152,67 @@ describe.skipIf(SKIP || BINARY_MISSING || CREDENTIALS_MISSING)(
       expect(result.isError, `dispatch failed: ${result.text}`).toBeFalsy()
       expect(result.text.trim().toLowerCase()).toContain('hello')
       expect(result.sessionId).toBeTruthy()
+    }, 90_000)
+
+    it('effort: an asked-for level reaches the real pi as its thinking level (ADR-116)', async () => {
+      // The real spawn, reading pi's own state right after the dispatcher's set_thinking_level
+      // (a failed turn tears the target down, so it cannot be read after the run).
+      const applied: (string | undefined)[] = []
+      const effortDispatcher = withDefaultDescription(
+        new CrossEngineDispatcher({
+          serverManager: {
+            acquire: async () => {
+              throw new Error(
+                'serverManager.acquire should never be called dispatching engine: "pi"'
+              )
+            },
+            releaseIfCurrent: () => {},
+            subscribeExit: () => () => {}
+          },
+          makeClient: () => {
+            throw new Error('makeClient should never be called dispatching engine: "pi"')
+          },
+          loadEngineConfig: () => ({
+            dispatch: { defaultModel: 'openai-codex/gpt-5.6-luna', turnTimeoutMs: 60_000 }
+          }),
+          recordUsageEvent: () => {},
+          ledger: makeFakeDispatchLedger(),
+          spawnPiTarget: async (opts) => {
+            const primitives = await defaultSpawnPiChild(opts)
+            const client = primitives.client
+            const request = client.request.bind(client) as PiRpcClient['request']
+            client.request = (async (cmd: Parameters<PiRpcClient['request']>[0]) => {
+              const response = await request(cmd)
+              if (cmd.type === 'set_thinking_level') {
+                const state = await request<{ thinkingLevel?: string }>({ type: 'get_state' })
+                applied.push(state.data?.thinkingLevel)
+              }
+              return response
+            }) as PiRpcClient['request']
+            return primitives
+          }
+        })
+      )
+      const routingId = `${ROUTING_ID}-effort`
+      const ctx: DispatchContext = {
+        fromEngine: 'claude',
+        fromRoutingId: routingId,
+        cwd: tmpDir,
+        getAutonomyMode: () => 'default',
+        getMessages: () => [],
+        emit: () => {}
+      }
+      try {
+        const result = await effortDispatcher.dispatch(
+          { engine: 'pi', prompt: "Reply with exactly one word: 'ok'.", effort: 'xhigh' },
+          ctx
+        )
+        // Checked first: the level is applied when the target spawns, before the model call.
+        expect(applied).toEqual(['xhigh'])
+        expect(result.isError, `dispatch failed: ${result.text}`).toBeFalsy()
+      } finally {
+        effortDispatcher.disposeFor(routingId)
+      }
     }, 90_000)
 
     it('hand_back: the real bridge extension registers the tool for a target, and its report ends the run', async () => {

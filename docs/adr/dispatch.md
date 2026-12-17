@@ -453,13 +453,15 @@ at its next spawn or resume.
 Consequence, accepted: a broad additional directory widens every target as much as it widens the user's own sessions
 (a workspace root makes every project under it local to every target and reads there skip the judge).
 
-## A Claude target runs under the Claude engine's sandbox and at a new session's effort (ADR-116)
+## A Claude target runs under the Claude engine's sandbox, and every target at the effort asked for or a new session's (ADR-116)
 
 A Claude dispatch target is a Claude Code process of ClaudeUI's, so the two Claude engine settings that decide how
 its commands run apply to it as they do to a session: the command sandbox (the `sandbox` block of Claude Code's
 user settings file, shared with the terminal: ADR-009 in `persistence-and-settings.md`) and the starting effort
 for its model. A target loads no settings source, so without this its Bash ran unsandboxed while the sandbox was
-enabled, and it ran at Claude Code's own default effort.
+enabled, and it ran at Claude Code's own default effort. The effort rule holds for every target engine, and the
+dispatching agent can ask for a level when the user does (2026-12-17: retitled from "A Claude target runs under the
+Claude engine's sandbox and at a new session's effort").
 
 - **Sandbox.** While the user's sandbox block is enabled, every Claude Code process ClaudeUI starts that runs
   commands carries that block's settings as flag settings (the keys the Claude page knows, with checked types: a
