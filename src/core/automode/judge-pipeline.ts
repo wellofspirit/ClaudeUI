@@ -552,7 +552,7 @@ async function runPipeline(
       // Denial caps (3 consecutive / 2 on the same rule / 20 total) — too many
       // blocks → the human decides, with the cap's own sentence as the card's
       // decisionReason.
-      const capped = hooks.denials.recordBlock(result.category)
+      const capped = hooks.denials.recordBlock(result.category, result.why)
       if (capped) {
         note({ kind: 'verdict', result, capped, ...by })
         return { kind: 'human', reason: capped }

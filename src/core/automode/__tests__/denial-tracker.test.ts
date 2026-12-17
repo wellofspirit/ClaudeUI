@@ -13,6 +13,7 @@ import {
   ALLOW_RULE_REVIEW_RATIONALE_PREFIX,
   allowRuleReviewBlock,
   AutoModeDenialTracker,
+  autoModeReviewBlock,
   formatAutoModeDenyReason,
   CONSECUTIVE_DENIAL_CAP,
   SAME_CATEGORY_DENIAL_CAP,
@@ -29,6 +30,16 @@ describe('AutoModeDenialTracker — same-category cap', () => {
     // keying the cap on the category rather than counting blindly.
     expect(capped).toContain('Git Destructive')
     expect(capped).toContain('2 times')
+  })
+
+  it('quotes the judge’s plain account instead of the rule, on one bounded line', () => {
+    const t = new AutoModeDenialTracker()
+    t.recordBlock('git_destructive', 'one')
+    const capped = t.recordBlock('git_destructive', `This would drop\n commits.${'x'.repeat(900)}`)
+    expect(capped).toContain('2 times in a row — asking you instead. The last one: This would drop')
+    expect(capped).not.toContain('Git Destructive')
+    expect(capped).not.toContain('\n')
+    expect(capped?.length).toBeLessThan(620)
   })
 
   it('names the rule from the CORPUS, not the raw slug', () => {
@@ -132,6 +143,20 @@ describe('AutoModeDenialTracker — total cap', () => {
 })
 
 describe('formatAutoModeDenyReason', () => {
+  it('is the judge’s plain account when there is one, with no rule name, and the card has no badge', () => {
+    const result = {
+      block: true,
+      reason: '[Irreversible Local Destruction] reads before GO',
+      category: 'irreversible_local_destruction',
+      why: ' This reads `sync.json`.\n\nThe brief says "no research until GO". '
+    }
+    const shown = 'This reads `sync.json`. The brief says "no research until GO".'
+    expect(formatAutoModeDenyReason(result)).toBe(`Auto mode blocked: ${shown}`)
+    const review = autoModeReviewBlock('t', 'r', result)
+    expect(review.rationale).toBe(shown)
+    expect(review).not.toHaveProperty('rule')
+  })
+
   it('prefixes the matched rule name when the judge reason does not name it', () => {
     expect(
       formatAutoModeDenyReason({

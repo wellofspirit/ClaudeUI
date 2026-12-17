@@ -130,7 +130,7 @@ export type ToolReviewBlock = {
   decision: 'approved' | 'denied' | 'timedOut' | 'aborted' | 'inProgress'
   /** `codex-auto-review` blocks only (stored transcripts) — ClaudeUI's judge scores no risk level. */
   riskLevel?: 'low' | 'medium' | 'high' | 'critical'
-  /** ClaudeUI's judge only — the corpus rule name behind a block. */
+  /** The rule behind a block, when the judge gave no plain account of it (or is Claude Code's). */
   rule?: string
   rationale?: string
   /**
