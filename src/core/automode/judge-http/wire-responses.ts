@@ -26,11 +26,48 @@ import {
   type ResolvedJudgeRoute
 } from './types'
 
+/** Shortest text one `input` item carries before the next transcript entry starts another. */
+export const USER_ITEM_MIN_CHARS = 8000
+
+/** The end of the text that is never cut: the proposed action and the stage's instruction. */
+export const USER_TAIL_CHARS = 4000
+
+/**
+ * The user text as consecutive pieces that join back to it exactly, each ending at the first
+ * line break past {@link USER_ITEM_MIN_CHARS} that an unindented line follows.
+ *
+ * The ChatGPT backend caches a prompt by whole `input` items. The judge's user text is a transcript that
+ * only grows at its end, so as ONE item it was new on every call and only the system prompt was
+ * ever reused. A piece depends on nothing after it, so a longer transcript repeats every piece
+ * but the last. The last holds at least {@link USER_TAIL_CHARS}, so the judge reads the action and
+ * its instruction in one item.
+ *
+ * Never before an indented line: that is the quoted rest of a `User:` or `Assistant:` entry
+ * (`renderProseEntry`), and a piece is a user message of its own, so text an agent wrote would
+ * open one without the label that says whose it is.
+ */
+export function userPieces(text: string): string[] {
+  const pieces: string[] = []
+  const entryBreak = /\n(?! )/g
+  let start = 0
+  while (text.length - start > USER_ITEM_MIN_CHARS) {
+    entryBreak.lastIndex = start + USER_ITEM_MIN_CHARS
+    if (!entryBreak.test(text)) break
+    const end = entryBreak.lastIndex
+    if (text.length - end < USER_TAIL_CHARS) break
+    pieces.push(text.slice(start, end))
+    start = end
+  }
+  pieces.push(text.slice(start))
+  return pieces
+}
+
 /**
  * `{model, instructions, input, stream, ...extraBody, ...reasoning[stage],
  * <max_output_tokens>, <temperature>, <prompt_cache_key>}`.
  *
- * `instructions` is the system prompt verbatim. `max_output_tokens` only when
+ * `instructions` is the system prompt verbatim; `input` is the user text as one or more user
+ * items ({@link userPieces}, where the caps ask for it). `max_output_tokens` only when
  * the caps name it (never on ChatGPT), clamped to the route's catalog ceiling. The Responses API has no `stop`, so it is
  * never sent here, whatever the caps say.
  */
@@ -42,7 +79,10 @@ export function buildResponsesBody(
   const body: Record<string, unknown> = {
     model: route.model,
     instructions: req.system,
-    input: [{ role: 'user', content: [{ type: 'input_text', text: req.user }] }],
+    input: (caps.splitUserItems ? userPieces(req.user) : [req.user]).map((text) => ({
+      role: 'user',
+      content: [{ type: 'input_text', text }]
+    })),
     stream: true,
     ...caps.extraBody,
     ...reasoningFields(caps, req.stage)

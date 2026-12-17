@@ -159,7 +159,9 @@ that the catalog no longer offers fails closed the same way (never a substitute)
   account's floor until restart (`effort-floor.ts`, in memory).
 - Responses (ChatGPT): headers `Authorization`, `ChatGPT-Account-Id`, `originator: opencode` (the vault token is
   issued to opencode's OAuth client), `User-Agent`, `session-id`, and the residency header when the token pins one.
-  Body: `instructions` = the system prompt verbatim, one `input` user item, `store:false`, `stream:true`,
+  Body: `instructions` = the system prompt verbatim, the user text as consecutive `input` user items cut at an entry
+  break every 8,000 characters or so (changed 2026-12-16: the backend caches whole items, and as one item the growing
+  transcript was never reused, so 96% of judge input was uncached), `store:false`, `stream:true`,
   `reasoning.encrypted_content`, `prompt_cache_key`, `reasoning:{effort}`, `text:{verbosity:"low"}`. It never sends
   `max_output_tokens`, `stop` or `temperature` (the backend rejects the first at any value); the output cap and stop
   sequence are enforced client-side (the accumulator cuts at the stop string and keeps reading to the terminal event

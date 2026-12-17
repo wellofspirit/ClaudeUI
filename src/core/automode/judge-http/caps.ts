@@ -95,6 +95,7 @@ export function capsFor(
         temperature: null,
         systemChannel: 'instructions',
         promptCacheKey: true,
+        splitUserItems: true,
         cacheMarkerOnSystem: false,
         affinityHeader: 'session-id',
         extraBody: {

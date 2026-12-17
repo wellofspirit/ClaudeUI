@@ -228,7 +228,8 @@ export function summarizeSizes(
 /**
  * One `--dump-requests` line: the case, which stage asked, and exactly the
  * system and user text the transport would put on the wire (`wire-chat` /
- * `wire-responses` send `req.system` and `req.user` verbatim). `stage` is
+ * `wire-responses` send `req.system` and `req.user` verbatim, the latter possibly
+ * as several user items). `stage` is
  * `null` for a request that names none.
  */
 export function requestDumpLine(
