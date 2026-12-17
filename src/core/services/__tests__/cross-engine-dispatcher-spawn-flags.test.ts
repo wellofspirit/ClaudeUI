@@ -382,6 +382,31 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
     expect(flagValue(spawnOf(1).args, '--effort')).toBe('high')
   })
 
+  it('starts at the effort the call asked for, kept on the row and re-applied at a resume', async () => {
+    mocks.query.mockReset()
+    mocks.query.mockImplementation(() => oneTurnProcess('claude-eff-3'))
+    claudeConfig = { dispatch: { defaultModel: 'haiku' } }
+    const ledger = makeFakeDispatchLedger()
+    const dispatcher = makeDispatcher(ledger, deps())
+
+    saveSettings({ modelEffortDefaults: { haiku: 'low' } })
+    const first = await dispatcher.dispatch(
+      { engine: 'claude', prompt: 'one', effort: 'high' },
+      ctx()
+    )
+    expect(flagValue(spawnOf(0).args, '--effort')).toBe('high')
+    expect(ledger.getByHarnessRef('claude', first.sessionId)?.effort).toBe('high')
+
+    // The saved starting effort moves; the asked-for one still wins at the resume.
+    saveSettings({ modelEffortDefaults: { haiku: 'medium' } })
+    dispatcher.disposeFor('parent-A')
+    await dispatcher.dispatch(
+      { engine: 'claude', prompt: 'two', sessionId: first.sessionId },
+      ctx()
+    )
+    expect(flagValue(spawnOf(1).args, '--effort')).toBe('high')
+  })
+
   it('sends no --effort when the resolver has none, and the one it is given otherwise', async () => {
     mocks.query.mockReset()
     mocks.query.mockImplementation(() => oneTurnProcess('claude-eff-2'))
@@ -390,7 +415,7 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
     const dispatcher = makeDispatcher(makeFakeDispatchLedger(), deps({ claudeTargetEffort }))
 
     await dispatcher.dispatch({ engine: 'claude', prompt: 'one', model: 'sonnet' }, ctx())
-    expect(claudeTargetEffort).toHaveBeenCalledWith('sonnet')
+    expect(claudeTargetEffort).toHaveBeenCalledWith('sonnet', undefined)
     expect(spawnOf(0).args).not.toContain('--effort')
 
     claudeTargetEffort.mockReturnValue('xhigh')

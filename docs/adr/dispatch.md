@@ -453,13 +453,15 @@ at its next spawn or resume.
 Consequence, accepted: a broad additional directory widens every target as much as it widens the user's own sessions
 (a workspace root makes every project under it local to every target and reads there skip the judge).
 
-## A Claude target runs under the Claude engine's sandbox and at a new session's effort (ADR-116)
+## A Claude target runs under the Claude engine's sandbox, and every target at the effort asked for or a new session's (ADR-116)
 
 A Claude dispatch target is a Claude Code process of ClaudeUI's, so the two Claude engine settings that decide how
 its commands run apply to it as they do to a session: the command sandbox (the `sandbox` block of Claude Code's
 user settings file, shared with the terminal: ADR-009 in `persistence-and-settings.md`) and the starting effort
 for its model. A target loads no settings source, so without this its Bash ran unsandboxed while the sandbox was
-enabled, and it ran at Claude Code's own default effort.
+enabled, and it ran at Claude Code's own default effort. The effort rule holds for every target engine, and the
+dispatching agent can ask for a level when the user does (2026-12-17: retitled from "A Claude target runs under the
+Claude engine's sandbox and at a new session's effort").
 
 - **Sandbox.** While the user's sandbox block is enabled, every Claude Code process ClaudeUI starts that runs
   commands carries that block's settings as flag settings (the keys the Claude page knows, with checked types: a
@@ -493,7 +495,22 @@ enabled, and it ran at Claude Code's own default effort.
   user's saved starting effort for the model, else the model's default, clamped to the levels the model accepts
   (the ladder an automation run uses, `resolveAutomationEffort`). No `--effort` is sent for a model that takes
   none, nor for `default` while the model catalog has no row for it: which model it names is then unknown, and a
-  guess would replace Claude Code's own default. `dispatch_agent` has no effort argument.
+  guess would replace Claude Code's own default.
+- **An asked-for effort.** `dispatch_agent` takes an optional `effort` (`low`, `medium`, `high`, `xhigh`, `max`),
+  which its description says to pass only when the user explicitly asks for an effort level. The host refuses any
+  other value before anything launches. It replaces the starting effort above and goes through the same clamp: a
+  level the model does not accept becomes the model's default, not the nearest level. It is fixed when the X-Agent
+  is created: the level as asked is stored on its ledger row (`dispatch_target.effort`) and re-applied at every
+  spawn and resume, because a resumed Claude process carries no effort of its own; a row without one keeps
+  following the starting effort of the moment. The launch answer names the asked-for level.
+- **Every target engine.** pi and Antigravity targets take the same rule through one resolver
+  (`targetStartingEffort`): a new session's starting effort for the model, or the asked-for level, clamped, and
+  nothing for a model the cached catalog does not list or that takes no effort; pi gets it as `set_thinking_level`
+  after `set_model`. opencode has no effort, only the model's named variants, and remembers no starting one, so a
+  target with no asked-for effort starts as a new session does, with none; an asked-for level is the variant of
+  that exact name, else none. Nearest-variant guessing is rejected: variant ids are the provider's, and a lower
+  one such as `minimal` can turn reasoning off. (2026-12-17: the argument added; pi targets had run at pi's own
+  default thinking level.)
 - **Read at spawn, stored nowhere.** Both are read when a target's process is spawned, for a new target and for a
   resume; the ledger records neither. A target resumed after a setting changed runs under the setting of that
   moment, on or off. A process already running keeps what it was spawned with, including a run that continues a
@@ -519,8 +536,7 @@ enabled, and it ran at Claude Code's own default effort.
 
 Rejected: taking `autoAllowBashIfSandboxed` as a session does (wider than a session in plan mode, and it removes
 the host-side deny and ask matching from a target's Bash); recording on the ledger row that a target was created
-sandboxed, so it stays so (the setting is the user's, and a session resumed after the change follows it too); an
-effort argument on `dispatch_agent`.
+sandboxed, so it stays so (the setting is the user's, and a session resumed after the change follows it too).
 
 ## Sessions start, hand off to and message other sessions with one tool family (ADR-104)
 

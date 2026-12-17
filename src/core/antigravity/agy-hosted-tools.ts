@@ -17,8 +17,10 @@ import { MEDIA_TOOL_DESCRIPTIONS } from '../../shared/media-tools-description'
 import {
   DISPATCH_DESCRIPTION_PARAM,
   DISPATCH_NAME_PARAM,
+  DISPATCH_EFFORT_PARAM,
   DISPATCH_WORKDIR_PARAM,
   dispatchAgentDescription,
+  dispatchEffortArg,
   dispatchWorkdirArg,
   HAND_BACK_TOOL,
   HAND_BACK_DESCRIPTION,
@@ -236,11 +238,14 @@ export function createAgyHostedToolsServer(
       name: z.string().optional().describe(DISPATCH_NAME_PARAM),
       description: z.string().describe(DISPATCH_DESCRIPTION_PARAM),
       workdir: z.string().optional().describe(DISPATCH_WORKDIR_PARAM),
+      effort: z.string().optional().describe(DISPATCH_EFFORT_PARAM),
       run_in_background: z.boolean().optional().describe('Always treated as true on Antigravity.')
     },
     async (args, toolUseId) => {
       const engine = targets.find((e) => e === args.engine)
       if (!engine) return reply({ text: 'Not a dispatch target.', isError: true })
+      const effort = dispatchEffortArg(args.effort)
+      if ('error' in effort) return reply({ text: effort.error, isError: true })
       return reply(
         await dispatch(
           {
@@ -250,6 +255,7 @@ export function createAgyHostedToolsServer(
             name: args.name as string | undefined,
             description: String(args.description),
             workdir: dispatchWorkdirArg(args.workdir),
+            ...effort,
             runInBackground: true
           },
           { ...deps.context(), fromEngine: 'antigravity', toolUseId }

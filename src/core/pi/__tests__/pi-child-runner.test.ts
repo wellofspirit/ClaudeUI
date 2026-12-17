@@ -211,6 +211,27 @@ describe('PiChildRunner.start', () => {
     expect(child.bridgeDispose).toHaveBeenCalledTimes(1)
   })
 
+  it('applies a thinking level right after set_model, and only when given one (ADR-116)', async () => {
+    const child = makeFakeChild()
+    await PiChildRunner.start(runnerOpts(child, { effort: 'xhigh' }))
+    expect(child.commandTypes()).toEqual(['get_state', 'set_model', 'set_thinking_level'])
+    expect(child.client.request.mock.calls[2][0]).toEqual({
+      type: 'set_thinking_level',
+      level: 'xhigh'
+    })
+  })
+
+  it('a refused set_thinking_level is not fatal: the runner starts at pi’s own level', async () => {
+    const child = makeFakeChild((cmd) =>
+      cmd.type === 'set_thinking_level'
+        ? { type: 'response', command: 'set_thinking_level', success: false, error: 'nope' }
+        : defaultHandler(cmd)
+    )
+    const runner = await PiChildRunner.start(runnerOpts(child, { effort: 'high' }))
+    expect(runner.sessionId).toBe('child-1')
+    expect(child.client.dispose).not.toHaveBeenCalled()
+  })
+
   it('a spawn failure is re-thrown as an Error', async () => {
     const child = makeFakeChild()
     child.spawn.mockRejectedValueOnce('no binary')

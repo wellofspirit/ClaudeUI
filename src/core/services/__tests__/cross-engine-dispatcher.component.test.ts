@@ -97,6 +97,18 @@ vi.mock('../session-tools', async (importOriginal) => ({
   sessionToolsAvailable: () => sessionToolsMock.available,
   runSessionTool: (...args: unknown[]) => sessionToolsMock.run(...args)
 }))
+// The real pi catalog peek unless a test sets one (the ADR-116 starting-effort specs).
+const piCatalogMock = vi.hoisted(() => ({ groups: undefined as unknown }))
+vi.mock('../../pi/model-discovery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../pi/model-discovery')>()
+  return {
+    ...actual,
+    peekPiModels: () =>
+      piCatalogMock.groups === undefined
+        ? actual.peekPiModels()
+        : (piCatalogMock.groups as ReturnType<typeof actual.peekPiModels>)
+  }
+})
 
 import {
   CrossEngineDispatcher,
@@ -115,6 +127,7 @@ import type {
   ClaudeQuerySpawnOpts,
   DispatchContext,
   DispatcherDeps,
+  DispatchRequest,
   DispatchResult,
   PiTargetSpawnOpts,
   PiTargetPrimitives,
@@ -2923,6 +2936,109 @@ describe('CrossEngineDispatcher — pi direction (M4c): model resolution', () =>
     expect(result.isError).toBe(true)
     expect(result.text).toContain('allowlist')
     expect(target.spawnCalls).toHaveLength(0)
+  })
+
+  describe('starting effort (ADR-116)', () => {
+    const MODEL = 'anthropic/claude-x'
+    const catalog = (supportsEffort: boolean) => [
+      {
+        engineId: 'pi',
+        vendorId: 'anthropic',
+        vendorName: 'Anthropic',
+        models: [
+          {
+            value: MODEL,
+            displayName: 'X',
+            description: 'X',
+            engineId: 'pi',
+            vendorId: 'anthropic',
+            supportsEffort,
+            ...(supportsEffort ? { supportedEffortLevels: ['low', 'medium', 'high'] } : {}),
+            supportsAdaptiveThinking: false
+          }
+        ]
+      }
+    ]
+    afterEach(() => {
+      piCatalogMock.groups = undefined
+      emitEvent('config:settings-changed', [{ engineEffortDefaults: {} }])
+    })
+
+    async function thinkingLevelsOf(req: Partial<DispatchRequest>): Promise<unknown[]> {
+      const target = makeFakePiTarget()
+      const { dispatcher } = makeHarness({
+        loadEngineConfig: vi.fn(() => ({ dispatch: { allowedModels: [MODEL] } })),
+        spawnPiTarget: target.spawnPiTarget
+      })
+      const pending = dispatcher.dispatch(
+        { engine: 'pi', prompt: 'x', model: MODEL, ...req },
+        makeCtx({ fromEngine: 'claude' })
+      )
+      await tick()
+      target.pushEvent(piAssistantMessageEnd({ text: 'ok' }))
+      target.pushEvent(PI_AGENT_SETTLED)
+      expect((await pending).isError).toBeUndefined()
+      return target.client.request.mock.calls
+        .map((c: unknown[]) => c[0] as { type?: string; level?: unknown })
+        .filter((cmd) => cmd.type === 'set_thinking_level')
+        .map((cmd) => cmd.level)
+    }
+
+    it("starts at the user's saved starting effort for the model", async () => {
+      piCatalogMock.groups = catalog(true)
+      emitEvent('config:settings-changed', [{ engineEffortDefaults: { pi: { [MODEL]: 'low' } } }])
+      expect(await thinkingLevelsOf({})).toEqual(['low'])
+    })
+
+    it('an asked-for level wins over the saved one', async () => {
+      piCatalogMock.groups = catalog(true)
+      emitEvent('config:settings-changed', [{ engineEffortDefaults: { pi: { [MODEL]: 'low' } } }])
+      expect(await thinkingLevelsOf({ effort: 'high' })).toEqual(['high'])
+    })
+
+    it('sends none for a model that takes no effort', async () => {
+      piCatalogMock.groups = catalog(false)
+      expect(await thinkingLevelsOf({ effort: 'high' })).toEqual([])
+    })
+
+    it('a model the cold catalog does not list gets an asked-for level as asked (pi clamps it), else none', async () => {
+      piCatalogMock.groups = []
+      expect(await thinkingLevelsOf({ effort: 'high' })).toEqual(['high'])
+      expect(await thinkingLevelsOf({})).toEqual([])
+    })
+
+    it('a resumed target keeps the level it was created with, whatever the saved one is now', async () => {
+      piCatalogMock.groups = catalog(true)
+      emitEvent('config:settings-changed', [{ engineEffortDefaults: { pi: { [MODEL]: 'low' } } }])
+      const pi = makeFakePiTarget({ sessionId: 'pi-eff-A' })
+      const { dispatcher } = makeHarness({
+        loadEngineConfig: vi.fn(() => ({ dispatch: { allowedModels: [MODEL] } })),
+        spawnPiTarget: pi.spawnPiTarget
+      })
+      const ctx = makeCtx({ fromEngine: 'claude', fromRoutingId: 'parent-A' })
+      const run = async (req: Partial<DispatchRequest>): Promise<void> => {
+        const pending = dispatcher.dispatch(
+          { engine: 'pi', prompt: 'x', model: MODEL, ...req },
+          ctx
+        )
+        await tick()
+        pi.pushEvent(piAssistantMessageEnd({ text: 'ok' }))
+        pi.pushEvent(PI_AGENT_SETTLED)
+        expect((await pending).isError).toBeUndefined()
+      }
+      await run({ effort: 'high' })
+      dispatcher.disposeFor('parent-A')
+      emitEvent('config:settings-changed', [
+        { engineEffortDefaults: { pi: { [MODEL]: 'medium' } } }
+      ])
+      await run({ sessionId: 'pi-eff-A' })
+      expect(pi.spawnCalls).toHaveLength(2)
+      const levels = pi.client.request.mock.calls
+        .map((c: unknown[]) => c[0] as { type?: string; level?: unknown })
+        .filter((cmd) => cmd.type === 'set_thinking_level')
+        .map((cmd) => cmd.level)
+      expect(levels).toEqual(['high', 'high'])
+    })
   })
 
   it('a requested model present in allowedModels is decoded via engineMeta and used for set_model', async () => {
@@ -6760,6 +6876,17 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
     expect(t.target.lastAbortController()?.signal.aborted).toBe(true)
     expect(t.dispatcher.releaseAllTargets()).toBe(0)
     t.target.push(resultMsg({ session_id: 'c-bg-quit' }))
+  })
+
+  it('the launch answer names the effort the call asked for, and none when it asked for none (ADR-116)', async () => {
+    const asked = await launchClaude({ req: { effort: 'max' } })
+    expect(asked.row.effort).toBe('max')
+    expect(asked.ack.text).toContain(` · ${asked.row.model} · effort max (id ${asked.row.id}).`)
+    asked.target.push(resultMsg({ session_id: asked.ack.sessionId }))
+    const plain = await launchClaude()
+    expect(plain.row).not.toHaveProperty('effort')
+    expect(plain.ack.text).not.toContain('effort')
+    plain.target.push(resultMsg({ session_id: plain.ack.sessionId }))
   })
 
   it('a background launch returns before the turn finishes; the run then tells the parent id started → progress → notification with the FULL text', async () => {

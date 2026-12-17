@@ -970,7 +970,8 @@ export class CrossEngineDispatcher {
         name: labelOf(spec.fresh?.name),
         description: labelOf(spec.fresh?.description),
         handBack: spec.handBack,
-        ...(spec.agyMcpNames ? { agyMcpNames: spec.agyMcpNames } : {})
+        ...(spec.agyMcpNames ? { agyMcpNames: spec.agyMcpNames } : {}),
+        ...(spec.fresh?.effort ? { effort: spec.fresh.effort } : {})
       },
       spec.preallocatedId
     )
@@ -2261,7 +2262,9 @@ export class CrossEngineDispatcher {
     }
     const label = row?.name ?? run.init.name ?? ledgerId
     const head =
-      `X-Agent ${label} launched on ${req.engine}${row ? ` · ${row.model}` : ''} ` +
+      // The effort shown is the one asked for (ADR-116): the target resolves the applied one later.
+      `X-Agent ${label} launched on ${req.engine}${row ? ` · ${row.model}` : ''}` +
+      `${row?.effort ? ` · effort ${row.effort}` : ''} ` +
       `(id ${ledgerId}). ${LAUNCH_ACK_MARKER}`
     return {
       text: req.fromSubagent

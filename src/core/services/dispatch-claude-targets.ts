@@ -81,7 +81,9 @@ import type {
   TurnReturn
 } from './dispatch-target-types'
 import {
+  requestedTargetEffort,
   targetCwd,
+  warnEffortDropped,
   liveMode,
   resolveTurnLiveness,
   turnTimeoutText,
@@ -211,8 +213,9 @@ function heldInPlan(rule: string): boolean {
 }
 
 /**
- * Real default for `DispatcherDeps.claudeTargetEffort` (ADR-116): the effort a NEW Claude
- * session gets for `model` with no pick of its own, by the sessions' ladder for a headless
+ * Real default for `DispatcherDeps.claudeTargetEffort` (ADR-116): `explicit`, the level the
+ * `dispatch_agent` call asked for, else the effort a NEW Claude session gets for `model` with no
+ * pick of its own, by the sessions' ladder for a headless
  * Claude run (`resolveAutomationEffort`, which an automation run uses too): the user's saved
  * starting effort for the model, else the model's default, clamped to the levels it accepts.
  *
@@ -223,13 +226,20 @@ function heldInPlan(rule: string): boolean {
  * one: no wait and no cli.js spawn on the dispatch path. Never throws: a failure to resolve
  * an effort must not fail a dispatch.
  */
-export function defaultClaudeTargetEffort(model: string): EffortLevel | undefined {
+export function defaultClaudeTargetEffort(
+  model: string,
+  explicit?: EffortLevel
+): EffortLevel | undefined {
   try {
     const catalog = cachedClaudeModels()
-    if (model === 'default' && !catalog.some((row) => row.value === model)) return undefined
+    if (model === 'default' && !catalog.some((row) => row.value === model)) {
+      if (explicit)
+        warnEffortDropped('claude', model, explicit, 'the model it names is not known yet')
+      return undefined
+    }
     return (
       resolveAutomationEffort({
-        explicit: undefined,
+        explicit,
         modelValue: model,
         catalog,
         modelEffortDefaults: appSetting('modelEffortDefaults')
@@ -302,7 +312,10 @@ async function defaultSpawnClaudeQuery(opts: ClaudeQuerySpawnOpts): Promise<Quer
 export class ClaudeTargets {
   private readonly host: DispatchTargetHost
   private readonly spawnClaudeQuery: SpawnClaudeQueryFn
-  private readonly claudeTargetEffort: (model: string) => EffortLevel | undefined
+  private readonly claudeTargetEffort: (
+    model: string,
+    explicit?: EffortLevel
+  ) => EffortLevel | undefined
   private readonly claudeTargetMcpServers: (cwd: string) => Record<string, McpServerConfig>
   private readonly locateTranscript: (sessionId: string, cwd: string) => string | null
   private readonly ownWorkWaitMs: number
@@ -415,7 +428,14 @@ export class ClaudeTargets {
         entry = shell.entry
         entry.cumulativeCostUsd = spentUsd
         try {
-          await this.spawnClaudeTarget(shell, ctx, model, row.cwd, { resume: row.harnessRef })
+          await this.spawnClaudeTarget(
+            shell,
+            ctx,
+            model,
+            row.cwd,
+            { resume: row.harnessRef },
+            requestedTargetEffort(row)
+          )
         } catch (err) {
           // Transient (the transcript was checked above): the row keeps the state it had.
           return errorResult(
@@ -446,7 +466,14 @@ export class ClaudeTargets {
         }).id
         const shell = this.createClaudeTargetShell(ctx, ledgerId, account, cwd)
         entry = shell.entry
-        await this.spawnClaudeTarget(shell, ctx, model, cwd, { sessionId: harnessId })
+        await this.spawnClaudeTarget(
+          shell,
+          ctx,
+          model,
+          cwd,
+          { sessionId: harnessId },
+          requestedTargetEffort(undefined, req)
+        )
       } catch (err) {
         if (ledgerId) this.host.ledgerSet(ledgerId, { state: 'failed' })
         return errorResult(`Failed to start dispatched Claude agent: ${errText(err)}`)
@@ -1086,7 +1113,9 @@ export class ClaudeTargets {
     ctx: RunContext,
     model: string,
     cwd: string,
-    ids: { sessionId: string } | { resume: string }
+    ids: { sessionId: string } | { resume: string },
+    /** The level `dispatch_agent` asked for (ADR-116), from the launch or the stored row. */
+    requestedEffort?: EffortLevel
   ): Promise<void> {
     const { entry } = shell
     const mode = mapAutonomyToClaudeTargetMode(liveMode(ctx))
@@ -1117,7 +1146,7 @@ export class ClaudeTargets {
     // both read here, per spawn: a target resumed after a setting changed runs under the
     // setting of the moment, as its `--settings` rules and `--add-dir` scope do.
     const sandbox = claudeSandboxFlags('target')
-    const effort = this.claudeTargetEffort(model)
+    const effort = this.claudeTargetEffort(model, requestedEffort)
     // The target's MCP servers. First the user's own: the shared catalog for this directory
     // (ADR-096; `dispatch-claude-mcp.ts`), read per spawn like the rules above. A target loads no
     // settings source, and with none cli.js loads no MCP server of any scope.

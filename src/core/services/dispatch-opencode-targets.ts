@@ -46,6 +46,7 @@ import { collectClaudeMcpForOpencode } from '../opencode/claude-mcp-bridge'
 import { opencodeAllowRuleAction } from '../opencode/allow-rule-action'
 import { sanitizeMcpName } from '../opencode/permission-compiler'
 import { parseModelString, peekOpencodeModels } from '../opencode/model-discovery'
+import type { EffortLevel } from '../../shared/model-capabilities'
 import { editClearsAgentControl } from '../opencode/agent-control-gate'
 import { DispatchTargetJudge } from './dispatch-target-judge'
 import { blockHoldMs } from '../automode/block-hold'
@@ -91,7 +92,8 @@ import {
   errText,
   canonicalDispatchModel,
   cannotCountNote,
-  emitDispatchNotification
+  emitDispatchNotification,
+  warnEffortDropped
 } from './dispatch-target-shared'
 import type { DispatchTargetHost } from './dispatch-target-host'
 
@@ -266,6 +268,29 @@ async function withinMs(promise: Promise<unknown>, ms: number): Promise<void> {
     })
   ])
   clearTimeout(timer)
+}
+
+/**
+ * The variant an opencode target is created with for an asked-for effort (ADR-116): the model's
+ * variant of exactly that name, else none (the model's default). No nearest-level guess: variant ids
+ * are the provider's, and a lower one such as `minimal` can turn reasoning off.
+ */
+export function opencodeEffortVariant(
+  model: string,
+  effort: EffortLevel | undefined
+): string | undefined {
+  if (!effort) return undefined
+  const row = peekOpencodeModels()
+    ?.flatMap((group) => group.models)
+    .find((m) => m.value === model)
+  if (row?.reasoningVariants?.includes(effort)) return effort
+  warnEffortDropped(
+    'opencode',
+    model,
+    effort,
+    row ? 'no variant of that name' : 'not in the catalog'
+  )
+  return undefined
 }
 
 /** An opencode target's account, off opencode's credential snapshot and auth probe. */
@@ -764,6 +789,9 @@ export class OpencodeTargets {
         sessionToolsAvailable()
       )
       const { providerID, modelID } = parseModelString(model)
+      // ADR-116: an asked-for effort is the model's variant of that name; opencode keeps it on the
+      // session, so a resume (which reads the session) keeps it too.
+      const variant = resume ? undefined : opencodeEffortVariant(model, fresh?.effort)
       // The title is load-bearing, not cosmetic: this is a real top-level
       // opencode session, so `usage-reconciler.ts` would otherwise import every
       // assistant message under it a SECOND time, as an ordinary `origin:
@@ -775,7 +803,7 @@ export class OpencodeTargets {
         ? await client.getSession(resume.harnessRef)
         : await client.createSession({
             title: OPENCODE_DISPATCH_SESSION_TITLE,
-            model: { providerID, id: modelID },
+            model: { providerID, id: modelID, ...(variant ? { variant } : {}) },
             permissions: built.rules,
             ...(built.agent ? { agent: built.agent } : {})
           })

@@ -10,10 +10,12 @@ import type { ChatMessage, EngineId } from '../../shared/types'
 import {
   DISPATCH_BACKGROUND_PARAM,
   DISPATCH_DESCRIPTION_PARAM,
+  DISPATCH_EFFORT_PARAM,
   DISPATCH_NAME_PARAM,
   DISPATCH_SESSION_ID_REMOVED_TEXT,
   DISPATCH_WORKDIR_PARAM,
   dispatchAgentDescription,
+  dispatchEffortArg,
   dispatchResultSuffix,
   dispatchWorkdirArg,
   hasRemovedSessionId,
@@ -130,11 +132,17 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
           name: z.string().optional().describe(DISPATCH_NAME_PARAM),
           description: z.string().describe(DISPATCH_DESCRIPTION_PARAM),
           workdir: z.string().optional().describe(DISPATCH_WORKDIR_PARAM),
+          // A string checked by `dispatchEffortArg`, not an enum: one refusal text on every engine.
+          effort: z.string().optional().describe(DISPATCH_EFFORT_PARAM),
           run_in_background: z.boolean().optional().describe(DISPATCH_BACKGROUND_PARAM)
         },
         async (input, extra) => {
-          const { engine, prompt, model, name, description, workdir, run_in_background } = input
+          const { engine, prompt, model, name, description, workdir, effort, run_in_background } =
+            input
           const workdirArg = dispatchWorkdirArg(workdir)
+          const effortArg = dispatchEffortArg(effort)
+          if ('error' in effortArg)
+            return { content: [{ type: 'text' as const, text: effortArg.error }], isError: true }
           // `session_id` is no longer a parameter (ADR-105 §4) and is not in the schema the model
           // sees; the tool is registered `passthrough`, so a call that still sends one (an older
           // transcript) reaches us and gets the guiding error, with nothing launched.
@@ -170,6 +178,7 @@ export function createCollabServer(ctx: CollabServerContext): SdkMcpServer {
               name,
               description,
               ...(workdirArg ? { workdir: workdirArg } : {}),
+              ...effortArg,
               ...(background ? { runInBackground: true } : {}),
               ...(background && owner === 'subagent' ? { fromSubagent: true } : {})
             },

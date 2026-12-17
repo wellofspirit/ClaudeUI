@@ -52,6 +52,18 @@ vi.mock('../session-tools', async (importOriginal) => ({
   sessionToolsAvailable: () => sessionToolsMock.available,
   runSessionTool: (...args: unknown[]) => sessionToolsMock.run(...args)
 }))
+// The real opencode catalog peek unless a test sets one (the ADR-116 variant spec).
+const ocCatalogMock = vi.hoisted(() => ({ groups: undefined as unknown }))
+vi.mock('../../opencode/model-discovery', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../opencode/model-discovery')>()
+  return {
+    ...actual,
+    peekOpencodeModels: () =>
+      ocCatalogMock.groups === undefined
+        ? actual.peekOpencodeModels()
+        : (ocCatalogMock.groups as ReturnType<typeof actual.peekOpencodeModels>)
+  }
+})
 
 import { DEFAULT_MAX_CONCURRENT_DISPATCHES } from '../../../shared/dispatch-concurrency'
 import {
@@ -673,6 +685,39 @@ describe('opencode target — guards', () => {
     expect(r1.isError).toBeUndefined()
     expect(r2.isError).toBeUndefined()
     expect(dispatcher.inFlightCount).toBe(0)
+  })
+
+  it('an asked-for effort is the model variant of that exact name, else none (ADR-116)', async () => {
+    ocCatalogMock.groups = [
+      {
+        engineId: 'opencode',
+        vendorId: 'openai',
+        vendorName: 'OpenAI',
+        models: [
+          {
+            value: 'openai/gpt-5',
+            displayName: 'GPT-5',
+            description: 'GPT-5',
+            engineId: 'opencode',
+            vendorId: 'openai',
+            reasoningVariants: ['minimal', 'low', 'high']
+          }
+        ]
+      }
+    ]
+    try {
+      const created = async (effort?: 'high' | 'medium'): Promise<unknown> => {
+        const { dispatcher, client } = makeHarness()
+        await dispatcher.dispatch({ engine: 'opencode', prompt: 'x', effort }, makeCtx())
+        return (client.createSession.mock.calls[0][0] as { model: unknown }).model
+      }
+      expect(await created('high')).toEqual({ providerID: 'openai', id: 'gpt-5', variant: 'high' })
+      // No `medium` variant: the model default, never a guessed neighbour such as `minimal`.
+      expect(await created('medium')).toEqual({ providerID: 'openai', id: 'gpt-5' })
+      expect(await created()).toEqual({ providerID: 'openai', id: 'gpt-5' })
+    } finally {
+      ocCatalogMock.groups = undefined
+    }
   })
 
   it('model: unconfigured → error naming the config; allowlist enforced on what the user wrote', async () => {

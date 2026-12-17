@@ -18,6 +18,7 @@ import {
   DISPATCH_DESCRIPTION_PARAM,
   DISPATCH_FOLLOW_UP_GUIDANCE,
   DISPATCH_NAME_PARAM,
+  DISPATCH_EFFORT_PARAM,
   DISPATCH_WORKDIR_PARAM,
   HAND_BACK_DESCRIPTION,
   HAND_BACK_REPORT_PARAM
@@ -30,7 +31,7 @@ describe('PI_BRIDGE_EXTENSION_SOURCE', () => {
   })
 
   it('is version 31 (Antigravity dispatch)', () => {
-    expect(PI_BRIDGE_VERSION).toBe('31')
+    expect(PI_BRIDGE_VERSION).toBe('32')
   })
 
   it("contains no import statements (zero module-resolution surface for pi's jiti loader)", () => {
@@ -526,6 +527,23 @@ describe('PI_BRIDGE_EXTENSION_SOURCE — hosted-tools registration matrix (execu
           description: DISPATCH_WORKDIR_PARAM
         })
         expect(params.required).not.toContain('workdir')
+      }
+    )
+  })
+
+  it('dispatch_agent takes an optional string effort, worded exactly as the shared module does', () => {
+    withEnv(
+      { ...BRIDGE_CREDS, CLAUDEUI_PI_HOSTED_TOOLS: '1', CLAUDEUI_PI_DISPATCH_ENABLED: '1' },
+      () => {
+        const params = runExtension().tools.get('dispatch_agent')!.parameters as {
+          properties: Record<string, { type: string; description: string }>
+          required: string[]
+        }
+        expect(params.properties.effort).toEqual({
+          type: 'string',
+          description: DISPATCH_EFFORT_PARAM
+        })
+        expect(params.required).not.toContain('effort')
       }
     )
   })

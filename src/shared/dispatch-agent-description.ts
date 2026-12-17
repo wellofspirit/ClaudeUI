@@ -15,6 +15,7 @@
  * env and the Claude system prompt alike.
  */
 import type { EngineId } from './types'
+import type { EffortLevel } from './model-capabilities'
 
 /** Engines a session can dispatch to (a session never dispatches to its own). */
 export type DispatchTargetEngine = EngineId
@@ -122,6 +123,44 @@ export function dispatchWorkdirArg(value: unknown): string | undefined {
 }
 
 /**
+ * The optional `effort` input (ADR-116), worded once for the four registrations (the pi bridge
+ * carries it as a literal and a test pins it to this, so it holds no apostrophe or backtick).
+ * Fixed when the agent is created; the dispatcher stores it on the ledger row.
+ */
+export const DISPATCH_EFFORT_PARAM =
+  'Optional reasoning effort for the agent: low, medium, high, xhigh or max. Pass it only when ' +
+  'the user explicitly asks for an effort level; omit it otherwise, and the agent starts at the ' +
+  'effort the user configured for its model. A level the model does not accept is replaced by ' +
+  'the model default.'
+
+/** The levels `effort` takes: `EFFORT_LEVELS` (`model-capabilities.ts`), kept here as a literal so this module imports no value; a test holds them equal. */
+export const DISPATCH_EFFORT_LEVELS: readonly EffortLevel[] = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+]
+
+/** What a bad `effort` gets back (nothing is launched). */
+export const DISPATCH_EFFORT_INVALID_TEXT = `dispatch_agent "effort" must be one of: ${DISPATCH_EFFORT_LEVELS.join(', ')}.`
+
+/**
+ * An `effort` input as the hosts read it: `{}` for an absent, empty or blank one; `{ effort }` for a
+ * listed level (trimmed, any case); `{ error }` for anything else, so the call is refused before
+ * anything launches. Whether the model accepts the level is the dispatcher's call, never the host's.
+ */
+export function dispatchEffortArg(value: unknown): { effort?: EffortLevel } | { error: string } {
+  if (value === undefined || value === null) return {}
+  if (typeof value !== 'string') return { error: DISPATCH_EFFORT_INVALID_TEXT }
+  const level = value.trim().toLowerCase()
+  if (level === '') return {}
+  return (DISPATCH_EFFORT_LEVELS as readonly string[]).includes(level)
+    ? { effort: level as EffortLevel }
+    : { error: DISPATCH_EFFORT_INVALID_TEXT }
+}
+
+/**
  * The optional `run_in_background` input (ADR-105 §2), worded once for the four
  * registrations (the pi bridge carries it as a literal and a test pins it to this, so it
  * holds no apostrophe or backtick). Background is the default for a top-level agent: its
@@ -143,7 +182,7 @@ export const LAUNCH_ACK_MARKER = 'It runs in the background'
 
 /**
  * The exact shape of a launch acknowledgement: `X-Agent <label> launched on <engine>[ · <model>]
- * (id …). It runs in the background`. Transcripts written before B-4 carry `(id …, session_id …)`
+ * [ · effort <level>] (id …). It runs in the background`. Transcripts written before B-4 carry `(id …, session_id …)`
  * instead; both shapes are acknowledgements.
  */
 const LAUNCH_ACK_SHAPE = new RegExp(
