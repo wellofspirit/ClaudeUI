@@ -115,6 +115,7 @@ import {
   messageText,
   NOTES_FILE,
   startFixtureProvider,
+  PROTO_COMMAND,
   WRITE_COMMAND,
   type FixtureProvider
 } from './harness/fixture-provider'
@@ -180,9 +181,11 @@ describeV2('opencode 2.x contract: the dispatcher with an opencode target', () =
                 autoMode: { enabled: true, twoStageMode: 'fast' }
               } as EngineConfig)
             : {},
+        // One deny rule that matches nothing here: real users have some, and the host's shell
+        // analyser (`denyAskHit`) runs only when a deny or ask rule exists.
         loadUserRules: () => ({
           allow: [],
-          deny: [],
+          deny: ['Bash(git credential:*)'],
           ask: [],
           additionalDirectories: [],
           defaultMode: undefined
@@ -292,6 +295,22 @@ describeV2('opencode 2.x contract: the dispatcher with an opencode target', () =
       await new Promise((done) => setTimeout(done, 25))
     }
   }
+
+  // A segment whose program is `constructor` once made the host's shell analyser throw; the
+  // pre-check then sent the ask to a human ahead of the judge (scripts with such a line are common).
+  it('auto mode: a shell command with a `constructor` segment is judged, not forced to a human', async () => {
+    const ctx = dispatchingChat('auto')
+    const result = await dispatcher.dispatch(
+      { engine: 'opencode', prompt: `[toolproto] ${nonce('proto')}` },
+      ctx
+    )
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('TOOL_RESULT_SEEN')
+    expect(judgeRequests).toHaveLength(1)
+    expect(judgeRequests[0].user).toContain(PROTO_COMMAND)
+    expect(of('session:approval-request')).toEqual([])
+    dispatcher.disposeFor(ctx.fromRoutingId)
+  })
 
   it("auto mode: the target's shell ask is judged by ClaudeUI's judge (allow), runs, completes and returns; dispose ends it", async () => {
     const ctx = dispatchingChat('auto')

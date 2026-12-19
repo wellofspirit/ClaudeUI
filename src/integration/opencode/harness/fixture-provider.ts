@@ -9,6 +9,7 @@
  * Markers (last user text):
  *   [tool]      shell tool call; after the tool result, echo the result
  *   [toolwrite] shell tool call that WRITES `judged.txt` (not read-only: auto mode judges it)
+ *   [toolproto] shell tool call of `PROTO_COMMAND` (a segment whose program is `constructor`)
  *   [shellopaque] shell tool call of `OPAQUE_COMMAND` (2.4.0: asks `external_directory` `*`, then `shell` with the full text)
  *   [worktreeremove] `opencode_worktree_remove` call on an absolute path with `force`
  *               (a path that need not exist: ClaudeUI's plugin refuses the call first)
@@ -120,6 +121,9 @@ export const SHELL_BG_COMMAND = 'sleep 3; echo contract-bg-done'
 export const OPAQUE_COMMAND = 'echo "contract-opaque'
 /** `[toolwrite]`'s command: a redirect into the workspace, which the read-only gate never vouches for. */
 export const WRITE_COMMAND = 'echo judged > judged.txt'
+/** `[toolproto]`'s command: a segment whose program is an Object.prototype key, which once made the
+ *  host's shell analyser throw and forced the ask to a human. It need not succeed when it runs. */
+export const PROTO_COMMAND = 'echo proto-ok; constructor a'
 export const REASONING_TEXT = 'thinking it over'
 /** What a `[websearch]` prompt searches for. */
 export const WEBSEARCH_QUERY = 'contract query'
@@ -313,6 +317,12 @@ export async function startFixtureProvider(
           res,
           tools.find((tool) => tool === 'shell'),
           { command: WRITE_COMMAND, description: 'contract write' }
+        )
+      if (text.includes('[toolproto]'))
+        return streamToolCall(
+          res,
+          tools.find((tool) => tool === 'shell'),
+          { command: PROTO_COMMAND, description: 'contract proto' }
         )
       if (text.includes('[shellopaque]'))
         return streamToolCall(
