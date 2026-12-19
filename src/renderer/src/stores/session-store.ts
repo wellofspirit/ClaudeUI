@@ -390,7 +390,8 @@ export { buildTodosFromMessages, buildSentFilesFromMessages } from '../../../sha
 import { buildTodosFromMessages, buildSentFilesFromMessages } from '../../../shared/derive-session'
 import { sessionWorkdir } from '../lib/session-workdir'
 
-import { DEFAULT_SETTINGS, type AppSettings, type ThemeId } from '../../../shared/app-settings'
+import { DEFAULT_SETTINGS, type AppSettings } from '../../../shared/app-settings'
+import { applyTheme } from '../lib/theme'
 // The app-settings schema lives in `src/shared/app-settings.ts` (core reads it
 // too); re-exported so the renderer's importers keep one door.
 export { DEFAULT_SETTINGS }
@@ -451,13 +452,7 @@ function pickSeedModel(
   return { model, stale }
 }
 
-export function applyTheme(theme: ThemeId): void {
-  if (theme === 'dark') {
-    delete document.documentElement.dataset.theme
-  } else {
-    document.documentElement.dataset.theme = theme
-  }
-}
+export { applyTheme }
 
 // ---------------------------------------------------------------------------
 // Persistent config via ~/.claude/ui/ (through main-process IPC)

@@ -76,8 +76,7 @@ export function ConnectionOverlay({
       data-testid="ConnectionOverlay"
       className={`fixed inset-0 z-[9999] flex items-center justify-center transition-opacity duration-300 ${
         isConnected ? 'opacity-0 pointer-events-none' : 'opacity-100'
-      }`}
-      style={{ background: isFailed ? 'rgba(13,17,23,0.95)' : 'rgba(13,17,23,0.85)' }}
+      } ${isFailed ? 'bg-bg-primary/95' : 'bg-bg-primary/85'}`}
     >
       <div className="flex flex-col items-center gap-4 text-center px-6">
         {/* Spinner or status icon */}

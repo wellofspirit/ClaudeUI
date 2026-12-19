@@ -51,8 +51,7 @@ export function StepUpOverlay({ gate, connection }: Props): React.JSX.Element | 
       data-channel={demand.channel}
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[9998] flex items-center justify-center px-4"
-      style={{ background: 'rgba(13,17,23,0.85)' }}
+      className="fixed inset-0 z-[9998] flex items-center justify-center px-4 bg-bg-primary/85"
     >
       <div className="w-full max-w-[420px] rounded-lg border border-border bg-bg-secondary py-6 shadow-xl">
         <StepUpPrompt
