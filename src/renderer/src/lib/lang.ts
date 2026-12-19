@@ -52,8 +52,10 @@ export function getLang(filePath?: string): string {
   if (!filePath) return 'plaintext'
   // Split on BOTH separators — a Windows path has no `/` (RN11).
   const name = filePath.split(/[\\/]/).pop()?.toLowerCase() || ''
+  // Own keys only: a plain object inherits `constructor` and `__proto__`, so a
+  // path like `x.constructor` would return a function and crash Prism.
   // Handle extensionless files like Dockerfile, Makefile
-  if (EXT_TO_LANG[name]) return EXT_TO_LANG[name]
+  if (Object.hasOwn(EXT_TO_LANG, name)) return EXT_TO_LANG[name]
   const ext = name.split('.').pop() || ''
-  return EXT_TO_LANG[ext] || 'plaintext'
+  return Object.hasOwn(EXT_TO_LANG, ext) ? EXT_TO_LANG[ext] : 'plaintext'
 }

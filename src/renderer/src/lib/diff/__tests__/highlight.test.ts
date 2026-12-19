@@ -30,6 +30,11 @@ describe('getLang', () => {
     expect(getLang('Makefile')).toBe('makefile')
   })
 
+  it('ignores Object.prototype keys (constructor, __proto__)', () => {
+    expect(getLang('a.constructor')).toBe('plaintext')
+    expect(getLang('x/__proto__')).toBe('plaintext')
+  })
+
   it('resolves data formats', () => {
     expect(getLang('data.json')).toBe('json')
     expect(getLang('config.yaml')).toBe('yaml')
