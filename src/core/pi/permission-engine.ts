@@ -646,7 +646,9 @@ function ruleMatchesTool(
     if (parsed.specifier === undefined) return true
     return agentTypeGlob(parsed.specifier).test(agentTypeOf(input))
   }
-  if (!CLAUDE_TOOL_TO_KINDS[parsed.tool]?.includes(kind)) return false
+  // Own keys only: the tool comes from a user rule and may be `constructor`, `toString`, ...
+  if (!Object.hasOwn(CLAUDE_TOOL_TO_KINDS, parsed.tool)) return false
+  if (!CLAUDE_TOOL_TO_KINDS[parsed.tool].includes(kind)) return false
 
   const specifier = parsed.specifier
   if (specifier === undefined) return true

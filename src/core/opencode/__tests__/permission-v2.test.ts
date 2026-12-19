@@ -1804,3 +1804,15 @@ describe('ClaudeUI media tools on opencode (claudeui_generate_image / claudeui_g
     expect(ask(none, 'generate_image')).toBe('ask')
   })
 })
+
+// A rule's tool is user text: an inherited Object.prototype key once compiled to a rule whose
+// `action` was a function or `{}`, which broke the host pre-check for every call and the ruleset
+// opencode decodes.
+describe('compileClaudeRulesV2 — Object.prototype keys as tools', () => {
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty(x)', 'valueOf'])(
+    '%j compiles to no rule',
+    (rule) => {
+      expect(compileClaudeRulesV2(perms({ allow: [rule], deny: [rule], ask: [rule] }))).toEqual([])
+    }
+  )
+})

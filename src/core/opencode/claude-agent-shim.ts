@@ -107,6 +107,12 @@ const LOWER_TOOL_TO_V2_ACTION: Readonly<Record<string, V2Action>> = Object.fromE
   Object.entries(CLAUDE_TOOL_TO_V2_ACTION).map(([name, action]) => [name.toLowerCase(), action])
 )
 
+/** The opencode action an agent-file tool name maps to, by own key only (`constructor` is no tool). */
+function lowerToolAction(entry: string): V2Action | undefined {
+  const key = entry.toLowerCase()
+  return Object.hasOwn(LOWER_TOOL_TO_V2_ACTION, key) ? LOWER_TOOL_TO_V2_ACTION[key] : undefined
+}
+
 /** Claude's tool for asking the user; opencode spells it with its `question` action (not in the tool map). */
 const ASK_USER_QUESTION = 'askuserquestion'
 
@@ -256,7 +262,7 @@ export function claudeAgentDenyRules(
         keepQuestion = true
         continue
       }
-      const action = LOWER_TOOL_TO_V2_ACTION[entry.toLowerCase()]
+      const action = lowerToolAction(entry)
       if (action) named.add(action)
       else warn(`tools: "${entry}" is not a tool opencode has; ignored`)
     }
@@ -287,7 +293,7 @@ export function claudeAgentDenyRules(
       denyRule('question')
       continue
     }
-    const action = LOWER_TOOL_TO_V2_ACTION[entry.toLowerCase()]
+    const action = lowerToolAction(entry)
     if (action) denyRule(action)
     else warn(`disallowedTools: "${entry}" is not a tool opencode has; ignored`)
   }
