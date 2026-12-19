@@ -170,4 +170,12 @@ describe('getLang', () => {
     expect(getLang(undefined)).toBe('plaintext')
     expect(getLang('D:\\x\\file.unknown')).toBe('plaintext')
   })
+
+  // A plain-object lookup returned the inherited `constructor` / `__proto__`, and
+  // Prism then crashed the whole UI on `language.toLowerCase()`.
+  it('getLang_objectPrototypeKey_returnsPlaintext', () => {
+    for (const p of ['a.constructor', 'x/__proto__', 'constructor', 'b.hasOwnProperty']) {
+      expect(getLang(p)).toBe('plaintext')
+    }
+  })
 })

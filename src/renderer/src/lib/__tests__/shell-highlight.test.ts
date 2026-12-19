@@ -84,6 +84,19 @@ describe('detectOutputFormat — grep', () => {
     })
   })
 
+  // A searched word like `this.constructor` used to resolve to `Object` as the
+  // language, and Prism crashed the UI calling `toLowerCase` on it.
+  it('never names a language from an Object.prototype key', () => {
+    expect(detectOutputFormat('12:foo\n13:bar', 'rg -n "this.constructor"')).toEqual({
+      kind: 'grep',
+      lang: 'plaintext'
+    })
+    expect(detectOutputFormat('a.constructor:1:x\na.constructor:2:y')).toEqual({
+      kind: 'grep',
+      lang: 'plaintext'
+    })
+  })
+
   it('declines when too few lines have the shape', () => {
     const text = 'a.ts:1:hit\nsome prose here\nmore prose\nand more prose'
     expect(detectOutputFormat(text)).toEqual({ kind: 'plain' })
