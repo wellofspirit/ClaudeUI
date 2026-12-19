@@ -106,6 +106,10 @@ describe('translateSpecifierPatterns', () => {
 })
 
 describe('suggestOpencodeAllowRule (reverse: opencode approval → Claude suggestion)', () => {
+  it.each(['constructor', '__proto__', 'toString'])('an inherited key %j suggests nothing', (p) => {
+    expect(suggestOpencodeAllowRule(p, ['x'])).toBeNull()
+  })
+
   it('shell + command pattern → addRules Bash(command), localSettings', () => {
     expect(suggestOpencodeAllowRule('shell', ['echo hi'])).toEqual({
       type: 'addRules',

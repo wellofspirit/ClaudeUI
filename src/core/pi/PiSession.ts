@@ -3055,7 +3055,9 @@ export class PiSession extends BaseSession {
     const mediaKind = mediaKindOfTool(toolName)
     const claudeTool = mediaKind
       ? `${CLAUDE_MEDIA_TOOL_PREFIX}${toolName}`
-      : PI_TOOL_TO_CLAUDE_TOOL[toolName]
+      : Object.hasOwn(PI_TOOL_TO_CLAUDE_TOOL, toolName)
+        ? PI_TOOL_TO_CLAUDE_TOOL[toolName]
+        : undefined
     if (!claudeTool) return undefined
     if (verdict?.source === 'path-scope' || verdict?.pathSensitive) return undefined
     // A user ASK rule answered a file tool: the ask tier outranks every allow rule, so a saved allow

@@ -721,3 +721,25 @@ describe('allowRuleSkip — non-shell', () => {
     ).toBe('rule:dispatch-tool')
   })
 })
+
+// A segment whose program is an Object.prototype key (`constructor`, `__proto__`: a line of a
+// rescanned script) once made the shell analyser throw, so the skip refused every such command
+// as `hit:ask (unanalysable command)`. It is now an ordinary unknown program: a rule must name it,
+// and a launcher still needs the rule to name what it runs.
+describe('allowRuleSkip — Object.prototype keys as program words', () => {
+  it.each<[string, string[], string]>([
+    ['echo hi; constructor a', ['Bash(echo:*)', 'Bash(constructor:*)'], 'allow Bash(echo:*)'],
+    ['__proto__ a', ['Bash(__proto__:*)'], 'allow Bash(__proto__:*)'],
+    ['echo hi; constructor a', ['Bash(echo:*)'], 'coverage:uncovered'],
+    ['uv run --no-project python -c "a=1; constructor x"', ['Bash(uv:*)'], 'launcher:uv'],
+    [
+      'uv run --no-project python -c "import sys\nconstructor x"',
+      ['Bash(uv:*)'],
+      'coverage:uncovered'
+    ]
+  ])('%j under %j → %s', (command, allow, expected) => {
+    // A deny rule that does not match: with none, the analyser never runs.
+    const deny = ['Bash(git credential:*)']
+    expect(outcome(allowRuleSkip(shell(command), scope(allow, { deny })))).toBe(expected)
+  })
+})

@@ -1224,7 +1224,8 @@ function dataWords(
     key = `git ${sub}`
     from = j + 1
   }
-  const options = DATA_OPTIONS[key]
+  // Own keys only: `constructor` / `__proto__` are programs too (a rescanned script line).
+  const options = Object.hasOwn(DATA_OPTIONS, key) ? DATA_OPTIONS[key] : undefined
   if (!options) return out
   for (let j = from; j < values.length; j++) {
     const v = values[j]
@@ -3546,6 +3547,11 @@ const RUNNER_SUBCOMMANDS: Readonly<Record<string, ReadonlyArray<readonly string[
   pipx: [['run']]
 }
 
+/** A runner's subcommands, by own key only (a program word may be `constructor` or `__proto__`). */
+function runnerSubcommands(program: string): ReadonlyArray<readonly string[]> | undefined {
+  return Object.hasOwn(RUNNER_SUBCOMMANDS, program) ? RUNNER_SUBCOMMANDS[program] : undefined
+}
+
 /** Subcommand positions a runner's global options can leave open before the check gives up (answers "launcher"). */
 const MAX_SUBCOMMAND_CANDIDATES = 16
 
@@ -3560,7 +3566,7 @@ const BUN_STRING_FLAGS: readonly string[] = ['-e', '--eval', '-p', '--print']
  */
 function launcherShapedPastOptions(values: readonly string[]): boolean {
   if (isLauncherShapedSegment(values)) return true
-  if (values.length === 0 || !RUNNER_SUBCOMMANDS[normalizeProgram(values[0])]) return false
+  if (values.length === 0 || !runnerSubcommands(normalizeProgram(values[0]))) return false
   const candidates = wrapperOperands(values, 0, true)
   // Each candidate costs a scan of the rest: past a real option list's length, assume the worst.
   if (candidates.length > MAX_SUBCOMMAND_CANDIDATES) return true
@@ -3574,7 +3580,7 @@ function launcherShapedPastOptions(values: readonly string[]): boolean {
  */
 function runnerOperands(values: readonly string[], program: string): number[] | undefined {
   if (DIRECT_RUNNERS.has(program)) return wrapperOperands(values, 0, true)
-  const subs = RUNNER_SUBCOMMANDS[program]
+  const subs = runnerSubcommands(program)
   if (!subs) return undefined
   if (program === 'bun' && hasFlag(values.slice(1), BUN_STRING_FLAGS)) return []
   const candidates = wrapperOperands(values, 0, true)

@@ -190,7 +190,11 @@ export function suggestOpencodeAllowRule(
   // ClaudeUI's hosted media tools (`claudeui_generate_image|video`): the Claude-spelling whole-tool rule,
   // which the forward compiler maps back to the same action (and every other engine reads).
   const media = /^claudeui_(generate_(?:image|video))$/.exec(permission)
-  const toolName = media ? `mcp__claude-ui-media__${media[1]}` : CATEGORY_TO_TOOL[permission]
+  const toolName = media
+    ? `mcp__claude-ui-media__${media[1]}`
+    : Object.hasOwn(CATEGORY_TO_TOOL, permission)
+      ? CATEGORY_TO_TOOL[permission]
+      : undefined
   if (!toolName) return null
   if (media) {
     return {

@@ -294,6 +294,17 @@ describe('claudeAgentDenyRules', () => {
       '/x/a.md: disallowedTools: "LS" is not a tool opencode has; ignored'
     ])
   })
+
+  it('an Object.prototype key is an unknown tool, never an inherited action', () => {
+    const diagnostics: string[] = []
+    const out = rules(['Read', 'constructor'], ['__proto__', 'toString'], [], diagnostics)
+    expect(out.every((r) => typeof r.action === 'string')).toBe(true)
+    expect(diagnostics).toEqual([
+      '/x/a.md: tools: "constructor" is not a tool opencode has; ignored',
+      '/x/a.md: disallowedTools: "__proto__" is not a tool opencode has; ignored',
+      '/x/a.md: disallowedTools: "toString" is not a tool opencode has; ignored'
+    ])
+  })
 })
 
 describe('loadClaudeAgentsForOpencode', () => {

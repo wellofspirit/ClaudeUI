@@ -1169,6 +1169,22 @@ describe('decide — unknown Claude tool names never match a pi tool', () => {
     }
     expect(decide('edit', {}, ctx)).toBe('allow')
   })
+
+  // An inherited Object.prototype key as the rule's tool once indexed the tool-to-kinds table
+  // and threw (`includes` is not a function), taking the whole ladder down for every call.
+  it.each(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'constructor(x)'])(
+    'a rule for the tool %j is unknown, not a throw',
+    (rule) => {
+      const ctx = {
+        mode: 'default',
+        rules: rules({ deny: [rule] }),
+        sessionAllows: NO_SESSION_ALLOWS
+      }
+      // A file tool: bash calls take the shell matcher and never reach the table.
+      expect(decide('edit', { path: 'a.txt' }, ctx)).toBe('ask')
+      expect(decide('read', { path: 'a.txt' }, ctx)).toBe('allow')
+    }
+  )
 })
 
 describe('sessionAllowKey', () => {

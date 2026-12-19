@@ -1600,3 +1600,35 @@ describe('cost', () => {
     expect(fastest(500, () => denyAskHit(`rm -rf ${token}`, { deny }))).toBeLessThan(500)
   })
 })
+
+// A program word equal to an inherited Object.prototype key (`constructor`, `__proto__`; the
+// program is lowercased, so no other key can match) once indexed the plain-object tables
+// (`DATA_OPTIONS`, `RUNNER_SUBCOMMANDS`) and got a function back: the analyser threw, and
+// `denyAskHit` sent every such command to the human. Decompiler and OO scripts start lines
+// with `constructor` routinely (a `python -c` body is rescanned line by line).
+describe('Object.prototype keys as program words', () => {
+  const NO_MATCH = { deny: ['Bash(git credential:*)'], ask: ['Bash(jira issue create:*)'] }
+  const SCRIPT = 'uv run --no-project python -c "\nimport sys\nconstructor x\n"'
+
+  it.each([
+    'constructor --x y',
+    '__proto__ a',
+    'echo hi; constructor a',
+    'constructor run x',
+    '__proto__ exec y',
+    SCRIPT
+  ])('is analysed, not refused as unanalysable: %j', (command) => {
+    expect(denyAskHit(command, NO_MATCH)).toBeUndefined()
+  })
+
+  it('a deny or ask rule still hits beside one', () => {
+    expect(denyAskHit('constructor a; git credential fill', NO_MATCH)).toEqual({
+      tier: 'deny',
+      rule: 'Bash(git credential:*)'
+    })
+    expect(denyAskHit('__proto__ x && jira issue create', NO_MATCH)).toEqual({
+      tier: 'ask',
+      rule: 'Bash(jira issue create:*)'
+    })
+  })
+})

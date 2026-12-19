@@ -209,7 +209,10 @@ function compileTierV2(rules: readonly string[], effect: V2Effect, opts: Compile
       }
       continue
     }
-    const action = CLAUDE_TOOL_TO_V2_ACTION[parsed.tool]
+    // Own keys only: a rule for `constructor` or `toString` must not compile to an inherited value.
+    const action = Object.hasOwn(CLAUDE_TOOL_TO_V2_ACTION, parsed.tool)
+      ? CLAUDE_TOOL_TO_V2_ACTION[parsed.tool]
+      : undefined
     if (!action) continue // unmappable or a dead 1.x key — skip, never guess
     const resources = specifierResources(action, parsed.specifier, effect, opts)
     // ADR-085 §3: a shell deny/ask also covers reordered forms of its command.
