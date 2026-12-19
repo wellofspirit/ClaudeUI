@@ -5,8 +5,11 @@
  * everywhere; the end-to-end cases run only on Windows (CI's windows-2022
  * runner), through the production spawn (`spawnDetachedHelper`: the launcher,
  * attached, starts the helper), against temp dirs with a fake install whose
- * `ClaudeUI.exe` is a copy of `cmd.exe` running `fake.cmd`, so a running fake is
- * a process whose executable is under the install.
+ * `ClaudeUI.exe` is a copy of `wscript.exe` running `fake.js`, so a running fake
+ * is a process whose executable is under the install. Every program the helper
+ * launches is GUI-subsystem (`wscript.exe`), as the real app is: the helper's
+ * `Start-Process` gives a console program a window of its own, so a `cmd.exe`
+ * fake opened a terminal window on the desktop for every launch.
  */
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process'
@@ -359,22 +362,45 @@ function syncHow(r: SpawnSyncReturns<string>): string[] {
   ]
 }
 
-const FAKE_CMD = `@echo off
-set "app=%~1"
-set /p v=<"%app%\\resources\\version.txt"
-set /p mode=<"%app%\\resources\\mode.txt"
->>"%FAKE_LAUNCHES%" echo %v%
-if "%mode%"=="healthy" powershell -NoProfile -Command "Start-Sleep -Milliseconds 1200; $f=Join-Path $env:FAKE_STATE ('health\\'+$env:FAKE_KEY+'.json'); New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; [IO.File]::WriteAllText($f, '{\\"version\\":\\"%v%\\",\\"buildId\\":\\"b\\",\\"pid\\":1,\\"at\\":' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() + '}')"
-ping -n 15 127.0.0.1 >nul
+/** wscript's batch mode: no logo, and an error ends the script instead of showing a dialog. */
+const WSCRIPT_ARGS = ['//B', '//Nologo', '//E:jscript']
+
+/**
+ * The fake app (JScript under a copy of `wscript.exe`): logs its version to
+ * FAKE_LAUNCHES, writes its health file after a moment when `healthy`, and lives
+ * about 15 s like a running app.
+ */
+const FAKE_JS = String.raw`var app = WScript.Arguments(0)
+var fso = new ActiveXObject('Scripting.FileSystemObject')
+var env = new ActiveXObject('WScript.Shell').Environment('Process')
+function read(name) {
+  var f = fso.OpenTextFile(app + '\\resources\\' + name, 1)
+  var text = f.ReadAll()
+  f.Close()
+  return text.replace(/\s+$/, '')
+}
+var v = read('version.txt')
+var log = fso.OpenTextFile(env('FAKE_LAUNCHES'), 8, true)
+log.WriteLine(v)
+log.Close()
+if (read('mode.txt') === 'healthy') {
+  WScript.Sleep(1200)
+  var dir = env('FAKE_STATE') + '\\health'
+  if (!fso.FolderExists(dir)) fso.CreateFolder(dir)
+  var health = fso.CreateTextFile(dir + '\\' + env('FAKE_KEY') + '.json', true)
+  health.Write('{"version":"' + v + '","buildId":"b","pid":1,"at":' + new Date().getTime() + '}')
+  health.Close()
+}
+WScript.Sleep(14000)
 `
 
 function makeWinFake(dir: string, version: string, mode: 'healthy' | 'silent'): string {
   fs.mkdirSync(path.join(dir, 'resources'), { recursive: true })
   fs.copyFileSync(
-    path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
+    path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wscript.exe'),
     path.join(dir, 'ClaudeUI.exe')
   )
-  fs.writeFileSync(path.join(dir, 'resources', 'fake.cmd'), FAKE_CMD.replace(/\n/g, '\r\n'))
+  fs.writeFileSync(path.join(dir, 'resources', 'fake.js'), FAKE_JS)
   fs.writeFileSync(path.join(dir, 'resources', 'version.txt'), version)
   fs.writeFileSync(path.join(dir, 'resources', 'mode.txt'), mode)
   fs.writeFileSync(
@@ -407,6 +433,7 @@ async function spawnOldApp(seconds: number): Promise<ReturnType<typeof spawn>> {
 
 describe.skipIf(process.platform !== 'win32')('PowerShell relaunch helper (Windows)', () => {
   const cmdExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
+  const wscriptExe = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'wscript.exe')
 
   // A syntax error makes powershell.exe print it and exit before the first
   // line runs, which a helper started with no output never shows.
@@ -450,6 +477,9 @@ describe.skipIf(process.platform !== 'win32')('PowerShell relaunch helper (Windo
     const install = path.join(root, 'ClaudeUI')
     fs.mkdirSync(state)
     fs.mkdirSync(install)
+    // A launch that just exits, with no window (see the header).
+    const exitJs = path.join(root, 'exit.js')
+    fs.writeFileSync(exitJs, '')
     const token = newToken()
     const files = jobFiles(state, token)
     const job: RelaunchJob = {
@@ -467,7 +497,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell relaunch helper (Windo
       fromVersion: '1.0.0',
       toVersion: '1.0.0',
       startedAt: Date.now(),
-      launch: [cmdExe, '/c', 'exit'],
+      launch: [wscriptExe, ...WSCRIPT_ARGS, exitJs],
       timeouts: { waitPidSec: 5, lockWaitSec: 1, killWaitSec: 1, launchCheckSec: 1, healthSec: 2 }
     }
     takeLock(state, { token, pid: process.pid, at: Date.now() })
@@ -556,7 +586,7 @@ describe.skipIf(process.platform !== 'win32')('PowerShell relaunch helper (Windo
         fromVersion: '1.0.0',
         toVersion: mode === 'swap' ? '2.0.0' : '1.0.0',
         startedAt: Date.now(),
-        launch: ['{app}\\ClaudeUI.exe', '/c', '{app}\\resources\\fake.cmd', '{app}'],
+        launch: ['{app}\\ClaudeUI.exe', ...WSCRIPT_ARGS, '{app}\\resources\\fake.js', '{app}'],
         timeouts: {
           ...DEFAULT_TIMEOUTS,
           waitPidSec: 10,
