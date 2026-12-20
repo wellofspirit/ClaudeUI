@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { harnessManifest } from '../../harness/manifests'
 import { join, resolve } from 'node:path'
 import type { AcpMapperOutput } from '../../acp/acp-event-mapper'
 import { blobStore } from '../../services/blob-store'
@@ -19,6 +20,7 @@ vi.mock('../model-discovery', () => ({
   agyEffortLevels: () => null
 }))
 
+const AGY_TESTED = harnessManifest('antigravity').tested
 const GEM = resolve('/runner-test/agy-data')
 const WORKSPACE = '/runner-test/workspace'
 const SERVERS = [{ name: 'probe', command: 'probe-cmd', args: [], env: [] }]
@@ -82,7 +84,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
       ...overrides
     },
     {
-      locate: () => ({ launch: { command: 'scripted', args: [] }, version: '1.5.29' }),
+      locate: () => ({ launch: { command: 'scripted', args: [] }, version: AGY_TESTED }),
       connect: link,
       createGate
     }
@@ -101,7 +103,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
   function reply(frame: { id?: unknown }, result: unknown) {
     agent.send({ jsonrpc: '2.0', id: frame.id, result })
   }
-  async function start(resume = false, version = '1.5.29') {
+  async function start(resume = false, version = AGY_TESTED) {
     const starting = runner.start(resume ? ROOT : undefined)
     reply(await next('initialize'), {
       protocolVersion: 1,
@@ -153,7 +155,7 @@ function fixture(overrides: Partial<AgyRunnerOptions> = {}) {
 }
 
 describe('AgyRunner — spawn, handshake, claims and the one end sequence', () => {
-  it.each(['1.5.28', undefined, 'not-a-version'])(
+  it.each(['1.6.0', undefined, 'not-a-version'])(
     'refuses an unsupported initialize version (%s) before opening a conversation',
     async (version) => {
       const h = fixture()
@@ -163,7 +165,7 @@ describe('AgyRunner — spawn, handshake, claims and the one end sequence', () =
         protocolVersion: 1,
         ...(version ? { agentInfo: { version } } : {})
       })
-      await expect(started).rejects.toThrow(/1\.5\.29.*Settings › Harnesses/)
+      await expect(started).rejects.toThrow(/1\.6\.1.*Settings › Harnesses/)
       expect(h.agent.received.map((frame) => frame.method)).toEqual(['initialize'])
       expect(dispose).toHaveBeenCalledOnce()
       expect(h.gate.dispose).toHaveBeenCalledOnce()
@@ -187,7 +189,7 @@ describe('AgyRunner — spawn, handshake, claims and the one end sequence', () =
 
   it('accepts a version above the floor', async () => {
     const h = fixture()
-    await h.start(false, '1.5.30')
+    await h.start(false, '1.6.2')
     expect(h.gate.arm).toHaveBeenCalledOnce()
   })
 

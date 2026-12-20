@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { join, resolve } from 'node:path'
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { harnessManifest } from '../../harness/manifests'
 
 const emitEvent = vi.hoisted(() => vi.fn())
 const logger = vi.hoisted(() => ({
@@ -165,6 +166,7 @@ import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../../pi/permission-engine'
 import { ANTIGRAVITY_DEFAULT_MODEL } from '../../../shared/engine-meta'
 import type { EngineSpawnOptions } from '../../providers/ISession'
 
+const AGY_TESTED = harnessManifest('antigravity').tested
 const WS = '/workspace/demo'
 const SID = '2bcc376d-0000-4000-8000-000000000001'
 
@@ -175,7 +177,7 @@ const INIT = {
     promptCapabilities: { image: true, audio: false, embeddedContext: true },
     sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} }
   },
-  agentInfo: { name: 'Antigravity ACP Server', version: '1.5.29' },
+  agentInfo: { name: 'Antigravity ACP Server', version: AGY_TESTED },
   authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }]
 }
 
@@ -293,7 +295,7 @@ function makeSession(
   const session = new AntigravitySession('rid', null, WS, opts, {
     recordEffort,
     locate: () =>
-      locate ? { launch: { command: '/opt/agy', args: [] }, version: '1.5.29' } : null,
+      locate ? { launch: { command: '/opt/agy', args: [] }, version: AGY_TESTED } : null,
     createGate: (gateOpts) => {
       const gate = new FakeGate(gateOpts)
       gates.push(gate)
@@ -1795,7 +1797,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       {},
       {
         geminiDir,
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: AGY_TESTED }),
         createGate: (o) => {
           const g = new FakeGate(o)
           gates.push(g)
@@ -1817,7 +1819,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
         WS,
         {},
         {
-          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
+          locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: AGY_TESTED }),
           createGate: (o) => {
             const g = new FakeGate(o)
             envGates.push(g)
@@ -1843,7 +1845,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
       WS,
       {},
       {
-        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: '1.5.29' }),
+        locate: () => ({ launch: { command: '/opt/agy', args: [] }, version: AGY_TESTED }),
         createGate: (o) => {
           const g = new FakeGate(o)
           g.start = async () => {
@@ -2695,7 +2697,7 @@ describe('AntigravitySession — sign-in and the model catalog (S6 Parts D and E
     const [state, version] = catalog.noteAgyCatalogFromSession.mock.calls[0]
     expect(state).toMatchObject({ sessionId: SID, configOptions: expect.any(Array) })
     // The version of the agy that answered (a later agy makes the catalog stale).
-    expect(version).toBe('1.5.29')
+    expect(version).toBe(AGY_TESTED)
   })
 
   it('a resume feeds its answer too', async () => {

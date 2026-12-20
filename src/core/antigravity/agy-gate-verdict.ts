@@ -7,7 +7,7 @@
  *  - Auto (ClaudeUI `auto`, agy's own `auto` active): ClaudeUI's rules only. A deny rule or a
  *    containment refusal is `deny`; an ask rule, a human-only containment ask, an agent-control
  *    edit and agy's pre-rung asks are `force_ask`; everything else is `allow`, and agy's own auto
- *    mode decides it (ADR-125). The exception is a vouched-for MCP tool: agy asks natively, so
+ *    mode decides it (ADR-125), including read-only MCP hints. For a vouched-for MCP tool,
  *    a user's explicit consent, the hosted auto-allow rung, or an allow from ClaudeUI's own
  *    session-tool policy answers `auto_approve` there.
  *    After a delivery, evaluate as default while H4 still checks the actual agy mode.
