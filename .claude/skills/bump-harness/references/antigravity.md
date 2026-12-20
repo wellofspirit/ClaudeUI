@@ -75,7 +75,7 @@ compatibility at its supported interfaces (ADR-124), not from a binary diff.
 
 - Re-capture `agy usage --json` (the quota the usage popup and dashboard show, `src/core/antigravity/agy-quota.ts`).
   Check `status`, `command.data.groups[].buckets[]` with `id`, `window`, `remaining_fraction` and
-  `reset_time` (the epoch for an untouched bucket), that it still takes no `--gemini-dir`, and replace
+  optional `reset_time` (omitted on 1.6.1 or the epoch on 1.5.25), that it still takes no `--gemini-dir`, and replace
   `src/core/antigravity/__tests__/fixtures/agy-usage-<version>.json` if the shape moved.
 
 ## Gates

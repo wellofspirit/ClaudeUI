@@ -3,9 +3,9 @@
  * limits provider).
  *
  * agy keeps its own Google sign-in and ClaudeUI never reads it (protocol-agy "Sign-in"), so the
- * quota cannot be asked of Google directly. agy 1.5.x answers it itself: `agy usage --json`
+ * quota cannot be asked of Google directly. agy answers it itself: `agy usage --json`
  * prints one JSON object whose `command.data.groups[]` are model groups (`Gemini Models`,
- * `Claude and GPT models`), each with buckets `{ id, window, remaining_fraction, reset_time }`.
+ * `Claude and GPT models`), each with buckets `{ id, window, remaining_fraction, reset_time? }`.
  * Every group has its own 5-hour and weekly bucket, so an account carries four windows, filed
  * as `5h:<scope>` / `7d:<scope>` (the existing "variant of this base window" spelling,
  * `7d:fable`). The scope is the bucket id's prefix (`gemini-5h` → `gemini`, `3p-weekly` → `3p`),
@@ -16,8 +16,7 @@
  * would count the other group's turns, and the native key `antigravity:google:native` is the
  * same on every machine, so a relayed reading could be another person's account.
  *
- * A bucket that was never touched answers `reset_time: 1970-01-01T00:00:00Z`: there is no
- * window running, so its reset is null rather than a date in 1970.
+ * No reset may be an absent `reset_time` (1.6.1) or the epoch (1.5.25). Both map to null.
  *
  * Cost: one agy process for about six seconds (it starts agy's backend, but no MCP server and
  * no conversation). So the reading is cached in memory, a refresh is single-flighted, a refresh
