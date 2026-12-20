@@ -1,32 +1,32 @@
 {
   "id": "claude",
-  "tested": "2.1.346",
+  "tested": "2.1.353",
   "floor": "2.1.334",
   "ceiling": "3.0.0",
   "platforms": {
     "darwin-arm64": {
-      "binarySha256": "65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136",
-      "size": 319535184
+      "binarySha256": "c4b5965ddbc5a048f030e4a4ffc7afe572c85de113ecaf26f1ed1dbe2b125de5",
+      "size": 337297328
     },
     "darwin-x64": {
-      "binarySha256": "f82a20200d901a49b42fcfba618eabcce33c6f51858f96220ab3c6634bc63fba",
-      "size": 298533872
+      "binarySha256": "3584f9a715d2de3bdcd79a77b593cf44031df376fca2add271a1bb6c1ecfa8f7",
+      "size": 316101392
     },
     "linux-arm64": {
-      "binarySha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
-      "size": 327739136
+      "binarySha256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
+      "size": 348186184
     },
     "linux-x64": {
-      "binarySha256": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06",
-      "size": 305488744
+      "binarySha256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+      "size": 324371120
     },
     "win32-arm64": {
-      "binarySha256": "7bd754eda3b3f11d2a35920055bfdfeea2b5b9d8a7dd9d3cbbc0e3313b0fe7fe",
-      "size": 331016352
+      "binarySha256": "13a63afc3a56f497cd1a3b02504a49d8e0462a61ae24ea12da434a95e5fca5ce",
+      "size": 346491040
     },
     "win32-x64": {
-      "binarySha256": "04bb534359956e47bd24441143fa86687b55054b6fc4ed7951ae7428589a655a",
-      "size": 309195424
+      "binarySha256": "133e0a0bcd1da2ce0184474e050d8976e76b8697e499b46b537adb4af905c9db",
+      "size": 326468768
     }
   }
 }

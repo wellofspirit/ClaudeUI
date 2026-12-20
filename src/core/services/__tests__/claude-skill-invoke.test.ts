@@ -99,6 +99,24 @@ describe('expandClaudeSkillInvocation', () => {
     expect(bodyOf(expand(entry, 'x "y z"'))).toBe('A=x "y z" 0=x 1=y z i=y z f=x s=y z')
   })
 
+  it('requires bracketed positions beyond $9 and after a one- or two-letter currency prefix', () => {
+    const args = Array.from({ length: 21 }, (_, i) => `a${i}`).join(' ')
+    const body = '$0 $9 $10 $20 $01 $ARGUMENTS[10] X$1 ID$1 ABC$1 xID$1 a$1 ID$ARGUMENTS[1] \\$1'
+    expect(bodyOf(expand({ body }, args))).toBe(
+      'a0 a9 $10 $20 $01 a10 X$1 ID$1 ABCa1 xIDa1 aa1 IDa1 $1'
+    )
+  })
+
+  it('distinguishes decimal and thousands separators from punctuation after a position', () => {
+    const body = '$1.50 $1,000 $1. $1,00 $1,1234 $1a $ARGUMENTS[1].50'
+    expect(bodyOf(expand({ body }, 'a b'))).toBe('$1.50 $1,000 b. b,00 b,1234 $1a b.50')
+  })
+
+  it('keeps the fallback when only amounts and escaped positions occur', () => {
+    const body = 'US$1 $0.99 $1,000 $01 \\$10 \\$1'
+    expect(bodyOf(expand({ body }, 'a b'))).toBe('US$1 $0.99 $1,000 $01 $10 $1\n\nARGUMENTS: a b')
+  })
+
   it('prefers the longest name, and a name followed by [ or a word char is not a placeholder', () => {
     const entry = { argumentNames: ['a', 'ab'], body: '$ab $a $abc $a[0]' }
     expect(bodyOf(expand(entry, 'one two'))).toBe('two one $abc $a[0]')

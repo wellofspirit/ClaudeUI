@@ -356,16 +356,22 @@ The manifest's detached OpenPGP signature is not checked yet, nor Authenticode o
 
 ### §3 One instruction, or nothing
 
-- **The gate.** cli.js answers the `dictate` control request only for an entrypoint and a feature flag ClaudeUI
-  cannot use; in the compiled code the check is an inlined block in front of the request's case body. The patch
-  turns the block's opening call into an unconditional branch past it: arm64 `bl` → `b` (4 bytes), x64 `call
+- **The gate.** cli.js rejects the `dictate` control request at ClaudeUI's entrypoint. The patch turns the
+  check's opening call into an unconditional branch past the check: arm64 `bl` → `b` (4 bytes), x64 `call
 rel32` → `jmp rel32` (5 bytes). Nothing else in the binary changes.
 - **The matcher** (`src/core/harness/install/claude-dictate-gate.ts`) uses byte and bit patterns only, no
   disassembler: the architecture from the executable header (cross-checked with the platform key), the image found
   by its `BUNAOT01` header (format 5 or 6, bounds-checked), the inline `x === "dictate"` compare in the code region,
-  a case body that opens with a call, and at least two forward branches to one reject block within the gate.
-  **Exactly one** shaped anchor, or "pattern not found": no guessing between candidates. The file is read in
-  windows, never whole, yielding between them. Its rules carry a revision (`GATE_MATCHER_REVISION`).
+  and a case body that opens with a call. **Exactly one** anchor across both shapes, or no patch:
+  - For an immediate boolean test, both comparisons must branch on mismatch to the same next case. Only a
+    zero result may branch to rejection, well past the call but before that next case, within the code region.
+    The handler starts immediately after the test. A malformed test never falls back to the inlined scan.
+  - The legacy inlined gate requires at least two forward branches to one reject block.
+
+  The file is read in windows, never whole, yielding between them. Changed 2026-12-20: matcher revision 2
+  (`GATE_MATCHER_REVISION`) recognizes the immediate test in 2.1.353; treating a later shared slow path as
+  rejection can crash the handler.
+
 - **The differential quick test** (`claude-quick-test.ts`): the binary in a throwaway home with an allowlisted
   environment and an unreachable API, `initialize`, then `dictate start` and `cancel`. Outcomes: cannot-run,
   unsupported (Anthropic's answer, `error_code: unsupported_request`), works (`start` answers `ok` or `unavailable`,

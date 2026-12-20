@@ -213,15 +213,15 @@ describe('the row line (one line, the active side only)', () => {
     const claude = (over: Partial<HarnessStateEntry> = {}): HarnessStateEntry =>
       pi({
         id: 'claude',
-        manifest: { tested: '2.1.346', floor: '2.1.334', ceiling: '3.0.0' },
+        manifest: { tested: '2.1.353', floor: '2.1.334', ceiling: '3.0.0' },
         resolved: {
           source: 'managed',
-          version: '2.1.346',
-          path: '/opt/store/claude/2.1.346/bun-claude',
+          version: '2.1.353',
+          path: '/opt/store/claude/2.1.353/bun-claude',
           available: true
         },
         managed: [
-          { version: '2.1.346', verified: 'reviewed', installedAt: '2026-12-12T00:00:00.000Z' }
+          { version: '2.1.353', verified: 'reviewed', installedAt: '2026-12-12T00:00:00.000Z' }
         ],
         ...over
       })
@@ -229,7 +229,7 @@ describe('the row line (one line, the active side only)', () => {
     it('cloud voice when the dictate patch is in', () => {
       expect(rowLine(claude({ patches: ['dictate'] }))).toMatchObject({
         state: 'running',
-        text: "ClaudeUI's copy · 2.1.346 · cloud voice",
+        text: "ClaudeUI's copy · 2.1.353 · cloud voice",
         tone: 'normal'
       })
     })
@@ -239,11 +239,11 @@ describe('the row line (one line, the active side only)', () => {
       const line = rowLine(claude({ patches: [], patchSkipped: skipped }))
       expect(line).toMatchObject({
         state: 'running',
-        text: "ClaudeUI's copy · 2.1.346 · on-device voice (voice patch skipped)",
+        text: "ClaudeUI's copy · 2.1.353 · on-device voice (voice patch skipped)",
         tone: 'warning'
       })
       expect(line.title).toContain(skipped)
-      expect(line.title).toContain('/opt/store/claude/2.1.346/bun-claude')
+      expect(line.title).toContain('/opt/store/claude/2.1.353/bun-claude')
     })
 
     it('the Tested-pin bridge offers the install and says what runs meanwhile', () => {
@@ -257,17 +257,17 @@ describe('the row line (one line, the active side only)', () => {
           version: '2.1.339',
           path: '/opt/store/claude/2.1.339/bun-claude',
           available: true,
-          reason: 'Running Claude Code 2.1.339: 2.1.346 is not installed'
+          reason: 'Running Claude Code 2.1.339: 2.1.353 is not installed'
         }
       })
-      expect(installNeeded(entry)).toEqual({ request: '2.1.346', version: '2.1.346' })
+      expect(installNeeded(entry)).toEqual({ request: '2.1.353', version: '2.1.353' })
       const line = rowLine(entry)
       expect(line).toMatchObject({
         state: 'not-installed',
-        text: '2.1.346 is not installed · running 2.1.339',
+        text: '2.1.353 is not installed · running 2.1.339',
         tone: 'warning'
       })
-      expect(line.title).toContain('Running Claude Code 2.1.339: 2.1.346 is not installed')
+      expect(line.title).toContain('Running Claude Code 2.1.339: 2.1.353 is not installed')
     })
 
     it('a System install runs unmodified, on on-device voice', () => {
@@ -276,23 +276,23 @@ describe('the row line (one line, the active side only)', () => {
           selection: { source: 'system' },
           resolved: {
             source: 'system',
-            version: '2.1.346',
+            version: '2.1.353',
             path: '/usr/local/bin/claude',
             available: true
           }
         })
       )
       expect(line.text).toBe(
-        '/usr/local/bin/claude · 2.1.346, the version ClaudeUI tested · runs unmodified: on-device voice'
+        '/usr/local/bin/claude · 2.1.353, the version ClaudeUI tested · runs unmodified: on-device voice'
       )
     })
 
     it('a missing Tested copy offers Install like the others', () => {
       const entry = claude({
         managed: [],
-        resolved: nothing('managed', 'Claude Code 2.1.346 is not installed')
+        resolved: nothing('managed', 'Claude Code 2.1.353 is not installed')
       })
-      expect(installNeeded(entry)).toEqual({ request: '2.1.346', version: '2.1.346' })
+      expect(installNeeded(entry)).toEqual({ request: '2.1.353', version: '2.1.353' })
       expect(rowLine(entry)).toMatchObject({ state: 'not-installed', tone: 'warning' })
     })
   })

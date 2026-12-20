@@ -291,7 +291,7 @@ describe('harness:state', () => {
   it('lists installs in flight, then the installer’s kept failures (a boot install no window saw)', async () => {
     const failed = {
       id: 'claude' as const,
-      version: '2.1.346',
+      version: '2.1.353',
       phase: 'failed' as const,
       reason: 'Could not reach downloads.claude.ai',
       failedAt: '2026-12-12T10:00:00.000Z'

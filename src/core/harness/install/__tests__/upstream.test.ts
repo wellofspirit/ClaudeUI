@@ -29,7 +29,7 @@ const PI: HarnessManifest = {
 }
 const CLAUDE: HarnessManifest = {
   id: 'claude',
-  tested: '2.1.346',
+  tested: '2.1.353',
   floor: '2.1.334',
   ceiling: '3.0.0',
   platforms: { 'linux-x64': { binarySha256: 'a'.repeat(64), size: 1 } }
@@ -239,24 +239,24 @@ describe('Antigravity', () => {
 describe('Claude Code (ADR-127)', () => {
   const claudeDoc = (latest: unknown) => ({
     body: JSON.stringify({
-      'dist-tags': { latest, next: '2.1.350', stable: '2.1.332' },
+      'dist-tags': { latest, next: '2.1.354', stable: '2.1.332' },
       versions: {
         '2.1.332': {},
         '2.1.334': {},
         '2.1.339': {},
         '2.1.340': { deprecated: 'pulled' },
-        '2.1.346': {},
+        '2.1.353': {},
         // On `next` only: not offered until it is `latest`.
-        '2.1.350': {},
-        '2.1.351-dev.1': {}
+        '2.1.354': {},
+        '2.1.355-dev.1': {}
       }
     })
   })
 
   it("lists npm's versions in range up to its latest dist-tag, newest first", async () => {
-    const { u, f } = upstream({ [CLAUDE_REGISTRY]: claudeDoc('2.1.346') })
-    expect(await u.latestVersion('claude')).toBe('2.1.346')
-    expect(await u.availableVersions('claude')).toEqual(['2.1.346', '2.1.339', '2.1.334'])
+    const { u, f } = upstream({ [CLAUDE_REGISTRY]: claudeDoc('2.1.353') })
+    expect(await u.latestVersion('claude')).toBe('2.1.353')
+    expect(await u.availableVersions('claude')).toEqual(['2.1.353', '2.1.339', '2.1.334'])
     expect(f.calls).toEqual([CLAUDE_REGISTRY])
   })
 

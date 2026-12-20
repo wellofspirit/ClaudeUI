@@ -36,7 +36,9 @@ replace §12.1.
 
 1. Run the shipping matcher (`src/core/harness/install/claude-dictate-gate.ts`, `findDictateGate`)
    against every key's official binary, not only the host's. Each must find exactly one gate; note
-   the file offset and bytes. A key with none is a skipped patch for its users (on-device voice):
+   the file offset, original and replacement bytes, and where the branch lands. A unique match can
+   still be wrong: on 2.1.353 revision 1 landed at +68 on arm64 (a handler slow path, SIGSEGV).
+   A key with none is a skipped patch for its users (on-device voice):
    tell the owner before pinning.
 2. `bun run update-claude` installs the new Tested into the managed store through the real
    installer: download, digest, Team ID, the differential quick test, the patch, the quick test
@@ -66,12 +68,15 @@ src/integration/sdk-contract` against the managed Tested copy (the suites resolv
 - Once per floor change, run the Claude suites against the floor version too (2.1.334 today:
   JavaScript, no patch, on-device voice).
 
-## When the matcher stops matching
+## When the matcher misses or lands in the wrong place
 
-- The matcher is byte and bit patterns only (ADR-127 §"matcher contract"): the inline
-  `x === "dictate"` compare, a case body that opens with a call, and at least two forward branches
-  to one reject block. Re-derive with a disassembler on the new build (the arc notes of ADR-127
-  record how); change the rules only as far as the new shape needs, keep "exactly one gate or
-  nothing", bump `GATE_MATCHER_REVISION`, and add a synthetic fixture for the new shape to
-  `claude-dictate-gate.test.ts` (never Anthropic's bytes).
+- ADR-127 §3 and 01-transport §1.12: after the inline `x === "dictate"` compare and opening call,
+  check for an immediate boolean first. In 2.1.353 both mismatches jump to the same next case;
+  `cbz w0` (arm64, handler +8) or `test eax,eax; je rel32` (x64, +13) must satisfy
+  `call start + 0x80 < reject < next case < code end`. Never fall back to the legacy scan for a
+  malformed predicate. The inlined gate still requires at least two branches to one reject block.
+- Re-derive with a disassembler on the new build. Keep the shipping matcher byte and bit patterns
+  only, with exactly one match across all shapes or no patch. Bump `GATE_MATCHER_REVISION`, add
+  hand-assembled positive and negative fixtures to `claude-dictate-gate.test.ts` (never Anthropic's
+  bytes), and run the revised matcher on all six keys of both the previous pin and the candidate.
 - Never widen the patch beyond the gate's opening instruction.

@@ -123,6 +123,42 @@ function arm64Case(
   return { start, end }
 }
 
+/** The short predicate gate. Optionally put two unrelated slow-path branches
+ * in the handler: the old arm64 scan would have patched the call to land at +68. */
+function booleanCase(
+  arch: GateArch,
+  code: Buffer,
+  at: number,
+  opts: { firstCase?: number; nextCase?: number; reject?: number; slowPath?: boolean } = {}
+): number {
+  const { start } = arch === 'x64' ? x64Case(code, at, 0) : arm64Case(code, at, { hits: 0 })
+  const nextCase = opts.nextCase ?? start + 0x900
+  const firstCase = opts.firstCase ?? nextCase
+  const reject = opts.reject ?? start + 0x800
+  const slow = start + 0x500
+  if (arch === 'x64') {
+    code.writeInt32LE(firstCase - (at + 12), at + 8)
+    code.writeInt32LE(nextCase - start, start - 4)
+    Buffer.from([0x85, 0xc0, 0x0f, 0x84]).copy(code, start + 5) // test eax,eax; je
+    code.writeInt32LE(reject - (start + 13), start + 9)
+    if (opts.slowPath) {
+      for (const pos of [start + 32, start + 62]) {
+        code.writeUInt16BE(0x0f85, pos)
+        code.writeInt32LE(slow - (pos + 6), pos + 2)
+      }
+    }
+  } else {
+    code.writeUInt32LE(B_COND(at + 12, firstCase, 1), at + 12)
+    code.writeUInt32LE(B_COND(start - 4, nextCase, 1), start - 4)
+    const imm19 = ((reject - (start + 4)) / 4) & 0x7ffff
+    code.writeUInt32LE(0x34000000 | (imm19 << 5), start + 4) // cbz w0
+    if (opts.slowPath) {
+      for (const pos of [start + 32, start + 64]) code.writeUInt32LE(B_COND(pos, slow, 0), pos)
+    }
+  }
+  return start
+}
+
 type Format = 'pe' | 'elf' | 'macho'
 
 /** An executable shell of `format` for `arch`, with an AOT image whose code region is `code`. */
@@ -237,11 +273,92 @@ describe('findDictateGate', () => {
     expect(r).toEqual({ found: false, reason: 'the pattern is ambiguous', matcherBound: true })
   })
 
-  it('refuses a gate with only one branch to its reject block', async () => {
-    const code = Buffer.alloc(0x4000, 0xcc)
-    x64Case(code, 0x1000, 1)
-    const r = await findDictateGate(write('one.exe', executable('pe', 'x64', code)), 'x64')
+  it.each(['x64', 'arm64'] as const)('refuses one legacy reject branch on %s', async (arch) => {
+    const code = Buffer.alloc(0x4000)
+    if (arch === 'x64') x64Case(code, 0x1000, 1)
+    else arm64Case(code, 0x1000, { hits: 1 })
+    const r = await findDictateGate(write('one.exe', executable('pe', arch, code)), arch)
     expect(r).toEqual({ found: false, reason: 'the pattern was not found', matcherBound: true })
+  })
+
+  describe.each(['arm64', 'x64'] as const)('%s boolean gate', (arch) => {
+    const at = 0x2400 - 4 // straddle the second window boundary; both targets are in a later read
+    const scan = (code: Buffer) => {
+      // The file extends past the code region: targets in its trailer are still invalid.
+      const file = write(
+        'case',
+        Buffer.concat([executable('elf', arch, code), Buffer.alloc(0x100)])
+      )
+      return findDictateGate(file, arch, { windowBytes: 0x1400 })
+    }
+    const refused = { found: false, reason: 'the pattern was not found', matcherBound: true }
+
+    it.each([false, true])(
+      'jumps just past the test across windows (slow path: %s)',
+      async (slowPath) => {
+        const code = Buffer.alloc(0x5000)
+        const start = booleanCase(arch, code, at, { slowPath })
+        const replacement = arch === 'arm64' ? u32(0x14000002) : Buffer.from([0xe9, 8, 0, 0, 0])
+        expect(await scan(code)).toEqual({
+          found: true,
+          patch: {
+            arch,
+            fileOffset: CODE_AT + start,
+            original: code.subarray(start, start + replacement.length),
+            replacement
+          }
+        })
+      }
+    )
+
+    it('counts a legacy gate and a boolean gate in separate windows as ambiguous', async () => {
+      const code = Buffer.alloc(0x5000)
+      if (arch === 'x64') x64Case(code, 0x100, 2)
+      else arm64Case(code, 0x100, { hits: 2 })
+      booleanCase(arch, code, at)
+      expect(await scan(code)).toEqual({ ...refused, reason: 'the pattern is ambiguous' })
+    })
+
+    it.each([
+      'reversed',
+      'wrong register',
+      'wrong width',
+      'first condition',
+      'second condition',
+      'compare'
+    ] as const)('never falls through to the slow path: %s', async (fault) => {
+      const code = Buffer.alloc(0x5000)
+      const start = booleanCase(arch, code, at, { slowPath: true })
+      if (arch === 'arm64') {
+        if (fault === 'reversed') code[start + 7] ^= 1 // cbnz
+        if (fault === 'wrong register') code[start + 4] |= 1 // w1
+        if (fault === 'wrong width') code[start + 7] |= 0x80 // x0
+        if (fault === 'first condition') code[at + 12] ^= 1
+        if (fault === 'second condition') code[start - 4] ^= 1
+        if (fault === 'compare') code.writeUInt32LE(NOP, at + 8)
+      } else {
+        if (fault === 'reversed') code[start + 8] ^= 1 // jne
+        if (fault === 'wrong register') code[start + 6] = 0xc9 // ecx
+        if (fault === 'wrong width') code[start + 5] = 0x84 // al
+        if (fault === 'first condition') code[at + 7] ^= 1
+        if (fault === 'second condition') code[start - 5] ^= 1
+        if (fault === 'compare') code[at + 1] ^= 1 // different base
+      }
+      expect(await scan(code)).toEqual(refused)
+    })
+
+    it.each([
+      ['mismatched cases', { firstCase: at + 0xa00 }],
+      ['backward reject', { reject: at }],
+      ['reject at minimum', { reject: at + (arch === 'arm64' ? 36 : 25) + 0x80 }],
+      ['same target', { reject: 0x3000, nextCase: 0x3000 }],
+      ['reject after next case', { reject: 0x3100, nextCase: 0x3000 }],
+      ['next case outside code', { nextCase: 0x5000 }]
+    ] as const)('rejects invalid targets despite a repeated slow path: %s', async (_, opts) => {
+      const code = Buffer.alloc(0x5000)
+      booleanCase(arch, code, at, { ...opts, slowPath: true })
+      expect(await scan(code)).toEqual(refused)
+    })
   })
 
   it('refuses a file with no anchor', async () => {
