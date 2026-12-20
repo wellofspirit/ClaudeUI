@@ -497,6 +497,26 @@ describe('credential per origin', () => {
     expect(byId(snapshot, 'opencode:envkeyed').credential).toBe('custom')
   })
 
+  it('does not offer re-authorization or key sharing for a vendor now using a company identity', () => {
+    const snapshot = buildProviderRegistry(
+      sources({
+        opencodeCatalog: [
+          catalogEntry({
+            id: 'gateway',
+            authMethods: [],
+            actions: { ...REMOVABLE, canSetCredential: false }
+          })
+        ],
+        opencodeCredentialKinds: { gateway: 'oauth' },
+        piAuthOptions: { gateway: [{ type: 'api', label: 'Key' }] },
+        keyConflicts: { gateway: { opencode: 'old', pi: 'other' } }
+      })
+    )
+    const entry = byId(snapshot, 'opencode:gateway')
+    expect(entry.credential).toBe('custom')
+    expect(entry.keyConflict).toBeUndefined()
+  })
+
   it('opencode native: an UNCONFIGURED catalog entry is not a row (GUARD)', () => {
     // The catalog is every provider opencode COULD use (~200 from models.dev).
     // Without this filter the list was 230 rows of "Not connected" — the live

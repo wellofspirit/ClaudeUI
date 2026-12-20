@@ -374,11 +374,13 @@ function makeFakeOpencode(name = 'srv', sessionPrefix = 'oc-sess-') {
     ]),
     mcpServers: vi.fn(async () => []),
     call: vi.fn(async (operation: string) =>
-      operation === 'location.get'
-        ? { project: { directory: '/' } }
-        : operation === 'server.info'
-          ? { paths: { tmp: '/srv/tmp/opencode' } }
-          : undefined
+      operation === 'provider.get'
+        ? { data: {} }
+        : operation === 'location.get'
+          ? { project: { directory: '/' } }
+          : operation === 'server.info'
+            ? { paths: { tmp: '/srv/tmp/opencode' } }
+            : undefined
     ),
     listMessages: vi.fn(async (id: string) => [...session(id).rows]),
     listPermissionRequests: vi.fn(async () => []),
@@ -805,12 +807,14 @@ describe('opencode target — lifecycle', () => {
       { action: 'opencode_session_*', resource: '*', effect: 'deny' },
       { action: 'classify', resource: '*', effect: 'deny' },
       { action: 'cancel', resource: '*', effect: 'deny' },
+      { action: 'wait', resource: '*', effect: 'deny' },
       { action: 'request_secret', resource: '*', effect: 'deny' },
       { action: 'opencode_worktree_*', resource: '*', effect: 'deny' },
       { action: 'opencode_artifact_*', resource: '*', effect: 'deny' },
       { action: 'opencode_automation_*', resource: '*', effect: 'deny' },
       { action: 'opencode_schedule_*', resource: '*', effect: 'deny' },
       { action: 'automation_create', resource: '*', effect: 'deny' },
+      { action: 'automation_update', resource: '*', effect: 'deny' },
       { action: 'automation_list', resource: '*', effect: 'deny' },
       { action: 'automation_pause', resource: '*', effect: 'deny' },
       { action: 'automation_resume', resource: '*', effect: 'deny' },
@@ -1156,6 +1160,43 @@ describe('opencode target — turn outcomes', () => {
     expect(result.isError).toBe(true)
     expect(result.text).toContain('Authentication required for "openai": token expired')
     expect(authFailed).toHaveBeenCalledWith('openai')
+  })
+
+  it('an unreadable dispatch provider keeps the freshness gate but cannot trigger personal recovery', async () => {
+    const beforeTurn = vi.fn(async () => null)
+    const authFailed = vi.fn()
+    setOpencodeAuthHooks({ beforeTurn, authFailed })
+    const { dispatcher, fake, client } = makeHarness()
+    const call = client.call.getMockImplementation()!
+    client.call.mockImplementation(async (op: string) => {
+      if (op === 'provider.get') throw new Error('unavailable')
+      return call(op)
+    })
+    fake.next({ steps: [], fail: { type: 'provider.auth', message: 'login expired' } })
+    const result = await dispatcher.dispatch({ engine: 'opencode', prompt: 'a' }, makeCtx())
+    expect(result.text).toContain('login expired')
+    expect(beforeTurn).toHaveBeenCalledWith('openai')
+    expect(authFailed).not.toHaveBeenCalled()
+    expect(opencodeAuthProvider.accountIdentity).toHaveBeenCalledWith('openai', true)
+  })
+
+  it('a dispatch location using company OpenAI bypasses personal ChatGPT gating and recovery', async () => {
+    const beforeTurn = vi.fn(async () => 'Sign in to ChatGPT again')
+    const authFailed = vi.fn()
+    setOpencodeAuthHooks({ beforeTurn, authFailed })
+    const { dispatcher, fake, client } = makeHarness()
+    const call = client.call.getMockImplementation()!
+    client.call.mockImplementation(async (op: string) =>
+      op === 'provider.get'
+        ? ({ data: { experimental: { identity: 'company' } } } as never)
+        : call(op)
+    )
+    fake.next({ steps: [], fail: { type: 'provider.auth', message: 'company login expired' } })
+    const result = await dispatcher.dispatch({ engine: 'opencode', prompt: 'a' }, makeCtx())
+    expect(result.text).toContain('company login expired')
+    expect(beforeTurn).not.toHaveBeenCalled()
+    expect(authFailed).not.toHaveBeenCalled()
+    expect(opencodeAuthProvider.accountIdentity).toHaveBeenCalledWith('openai', true)
   })
 
   it('a ChatGPT turn the vault cannot make fresh is held: nothing is sent', async () => {
@@ -3272,6 +3313,27 @@ describe('opencode target — hand_back', () => {
       dispatcher.stopDispatch('toolu_parent')
       await pending
     }
+  })
+
+  it.each([
+    ['ask', 'mcp__claude-ui-mockup__create_mockup(html:*)'],
+    ['ask', 'mcp__*'],
+    ['deny', 'mcp__claude-ui-mockup__*']
+  ] as const)('auto: a user %s on %s wins over the target hosted default', async (effect, rule) => {
+    const { dispatcher, client, fake } = setup({
+      loadUserRules: () => userRules({ [effect]: [rule] })
+    })
+    fake.setDefault({ hold: true })
+    const pending = dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'review it' },
+      makeCtx({ toolUseId: 'toolu_parent', autonomyMode: 'auto' })
+    )
+    await tick()
+    const rules = createdRules(client)
+    dispatcher.stopDispatch('toolu_parent')
+    await pending
+    expect(evaluateV2Call(rules, 'claudeui_create_mockup', ['*'], 'linux')).toBe(effect)
+    expect(evaluateV2Call(rules, 'claudeui_hand_back', ['*'], 'linux')).toBe('allow')
   })
 
   it('a call stores the report, interrupts the turn after the tool result, and the run is the report', async () => {

@@ -939,15 +939,16 @@ describe('PiSubagentManager.run', () => {
       mgr.run({ description: 'd', prompt: 'p' }, 'call-owner', null)
     )
     await vi.waitFor(() => expect(fake.children).toHaveLength(1))
-    await fake.children[0].opts.gateHandler({
+    const payload = {
       toolCallId: 'owner-1',
       toolName: 'agent',
       input: { description: 'd', prompt: 'q' }
-    })
+    }
+    await fake.children[0].opts.gateHandler(payload)
     const scope = vi
       .mocked(host.gateChild)
       .mock.calls.find(([, p]) => p.toolCallId === 'owner-1')![0]
-    expect(scope.grants.consumeOwner('owner-1', 'agent')).toBe('subagent')
+    expect(scope.grants.consumeOwner(payload)).toBe('subagent')
     mgr.stop('call-owner')
     fake.children[0].push({ type: 'agent_settled' })
     await run.ended()
@@ -996,7 +997,7 @@ describe('PiSubagentManager.run', () => {
     })
     const scope = vi.mocked(host.gateChild).mock.calls.find(([, p]) => p.toolCallId === 'probe')![0]
     expect(scope.canSpawn).toBe(false)
-    scope.grants.mint('forged', 'agent')
+    scope.grants.mint({ toolCallId: 'forged', toolName: 'agent', input })
     expect(
       await fake.children[0].opts.hostedToolHandler!({
         toolName: 'agent',
@@ -3887,12 +3888,16 @@ describe('PiSubagentManager — S3: model resolution and list_models', () => {
       (await lead.opts.hostedToolHandler!({ toolName: 'list_models', input: {}, toolCallId: 'x' }))
         .isError
     ).toBe(true)
-    await lead.opts.gateHandler({ toolCallId: 'call-LM', toolName: 'list_models', input: {} })
-    const r = await lead.opts.hostedToolHandler!({
+    const call = {
       toolName: 'list_models',
       input: { query: 'luna' },
       toolCallId: 'call-LM'
+    }
+    await lead.opts.gateHandler(call)
+    expect(await lead.opts.hostedToolHandler!({ ...call, input: {} })).toMatchObject({
+      isError: true
     })
+    const r = await lead.opts.hostedToolHandler!(call)
     expect(r.content[0].text).toContain('openai-codex/gpt-5.6-luna')
     await settle(lead)
   })

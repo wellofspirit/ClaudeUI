@@ -10,9 +10,15 @@ promises made by every ACP agent. The engine-neutral transport lives in
 [ADR-124](../adr/harness-installs.md#antigravity-runs-as-the-unmodified-agy-acp-claudeui-never-touches-its-credentials-adr-124)
 sets the boundary: use agy's own interfaces and sign-in; do not patch agy or use it as a model proxy.
 
+**1.6.1, macOS arm64.** The live suite exercised approvals, MCP and hosted tools,
+dispatch and removal of a disposable root and child. An isolated `session/load` from a
+neutral directory preserved the original workspace on `session/list`. During a pending
+permission request, the second prompt returned `-32603`; rejecting the original request
+failed that tool call and the original prompt finished normally.
+
 ## Pin and platforms
 
-- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.5.29**;
+- Engine id: `antigravity`. `src/shared/harness-manifests/antigravity.json#tested` pins **1.6.1**;
   the floor is the pin and the exclusive ceiling is **2.0.0**.
 - The managed assets are the macOS and Linux (glibc) tarballs and the Windows zips, for arm64 and
   x64 (the Windows executable in the zip is `antigravity.exe`). Development `postinstall` and
@@ -106,7 +112,7 @@ owns its permission gate, hosted tools, conversation claim and process lifetime.
 
 1. `initialize` exchanges protocol version **1**, agent/client info and capabilities. ClaudeUI
    does not offer client-side filesystem or terminal tools. A version mismatch stops startup.
-   1.5.29 advertises images, audio and embedded context; HTTP MCP; list, load, resume, close,
+   1.6.1 advertises images, audio and embedded context; HTTP MCP; list, load, resume, close,
    additional directories and fork, but not delete.
    ClaudeUI does not use `session/fork` or 1.5.25's `autoReview` metadata. Live sessions and dispatch targets
    require a readable `agentInfo.version` at or above the manifest floor; deny-all auxiliary reads do not.
@@ -275,10 +281,18 @@ The running hook asks its session's gate for the shared ladder's verdict over lo
   A user's or workspace hook can tighten the outcome: the most severe decision wins.
 - In agy's auto mode ClaudeUI enforces denials and human asks before deferring ordinary native
   calls to agy. For a uniquely attributed ClaudeUI-passed or hosted MCP call, explicit allow
-  rules and session grants can authorize the call: agy otherwise asks natively even in auto.
+  rules and session grants can authorize the call. Since 1.6.0 consumer Auto can approve a
+  server's `readOnlyHint: true` when `destructiveHint` is not true. The host never turns
+  those annotations into a grant. Explicit restrictions and hosted grant checks still apply.
+  In a 1.6.1 Auto probe the annotated echo ran on deferral, not on a hook deny or a rejected
+  `force_ask` card. In default mode, a saved deny blocked both `allow` and `auto_approve`;
+  a saved ask raised a card on `allow`.
   For a card, the gate evaluates the actual request again and rechecks path facts on answer.
 - From 1.5.25 a hook error (nonzero exit, timeout, missing runtime, invalid JSON or unknown decision) **fails open**.
-  Empty stdout defers; `{}` denies with no reason. agy runs the entry with `sh -c` (on Windows `cmd /s /c`,
+  Empty stdout defers; `{}` used to deny with no reason but defers from 1.5.30. On 1.6.1
+  the workspace read completed for both, for nonzero exit, garbage, truncated JSON, invalid
+  decision, timeout and a hook that failed to exec its helper. A well-formed deny and a deny
+  with a lone surrogate in its reason both blocked the read. agy runs the entry with `sh -c` (on Windows `cmd /s /c`,
   see [Windows](#windows)). The POSIX wrapper drains stdin and returns an explicit decision with exit
   zero, denying unless the script returned a recognized decision with its completion marker; the
   Windows entry drains nothing, prints the script's bare JSON (no marker) or the deny, and always exits zero. The script's deadline
@@ -298,13 +312,19 @@ This is the **gate's allowlist** by agy's effective mode. Outside it an **ask be
 with the reason: returning `force_ask` for a tool that ignores it would grant the call silently.
 The table describes policy, not a claim that every tool/mode combination was reached in a probe.
 
-| Caller and tool                            | Modes in which the gate can return `force_ask`                   |
-| ------------------------------------------ | ---------------------------------------------------------------- |
-| Root: `read_file`, `run_command`, `mcp_*`  | All four                                                         |
-| Root: `write_file`, `edit_file`            | All four                                                         |
-| Child: `read_file`, `run_command`          | All four                                                         |
-| Child: `write_file`, `edit_file`, `mcp_*`  | `default`, `accept-edits`, `auto`; excluded in `plan` (unprobed) |
-| Anything else, including web/browser tools | None                                                             |
+| Caller and tool                            | Modes in which the gate can return `force_ask`        |
+| ------------------------------------------ | ----------------------------------------------------- |
+| Root: `read_file`, `run_command`, `mcp_*`  | All four                                              |
+| Root: `write_file`, `edit_file`            | All four                                              |
+| Child: `read_file`, `run_command`          | All four                                              |
+| Child: `write_file`, `edit_file`, `mcp_*`  | `default`, `accept-edits`, `auto`; excluded in `plan` |
+| Anything else, including web/browser tools | None                                                  |
+
+On 1.6.1 macOS arm64, root and child reads, commands, edits and annotated MCP calls raised
+cards under `force_ask` in all four modes. Rejecting MCP prevented execution in each.
+In plan mode a card alone does not establish whether the hook forced it or it was
+native; the gate still refuses child edit and MCP asks there. A PNG read still
+returned the text marker and path, without an inline image.
 
 In `accept-edits` and `auto`, root and child edit requests carry `autoReview.trigger.type = force_ask_hook`.
 In `default`, a child edit asks natively too, so honouring the hook there is inferred. Accept Edits still grants
@@ -362,8 +382,8 @@ does not prove that the model received the schemas.
   arguments hash. A human grant is recorded before the ACP allow is sent. A child, stale or
   already consumed grant cannot authorize a hosted action.
 - Shim readiness is **bearer-only**: a bearer holder can evict the live shim (availability),
-  but readiness or possession of the bearer alone is not a grant. Claude-spelled deny rules
-  for ClaudeUI's hosted tools are a known gap shared with pi.
+  but readiness or possession of the bearer alone is not a grant. The gate checks
+  Claude-spelled hosted restrictions, including parameter-specific denies and asks.
 
 ## Usage
 
@@ -377,11 +397,12 @@ ClaudeUI stores the interactive conversation's cumulative counters in its **own*
 observed totals, not inferred spend for children or turns made outside ClaudeUI. The Usage hub
 heads the native account **Google (Antigravity)** even when the selected model is a Claude model.
 
-**Quota.** ACP reports no quota. On 1.5.25, `agy usage --json` (no conversation, no MCP server, about 4-6 s,
-safe beside a live `agy acp`) answers `command.data.groups[]`: per model group (`Gemini Models`,
-`Claude and GPT models`) a 5-hour and a weekly bucket with `remaining_fraction` and `reset_time`
-(`1970-01-01T00:00:00Z` for an untouched bucket). 1.5.29 still takes no `--gemini-dir`;
-with a private macOS `HOME` it requested sign-in, so that probe did not confirm the success schema.
+**Quota.** ACP reports no quota. An authenticated `agy usage --json` on 1.6.1 macOS arm64
+returned `status: SUCCESS` and two `command.data.groups[]` entries. Each had a 5-hour and
+a weekly bucket with `id`, `window` and `remaining_fraction`. Two buckets omitted `reset_time`;
+like the epoch sentinel observed on 1.5.25, that maps to a null reset, not a missing window.
+The production parser accepted all four. This command takes no `--gemini-dir`; a private
+macOS `HOME` requested sign-in.
 `src/core/antigravity/agy-quota.ts` reads it for the usage popup and the dashboard as
 windows `5h:<scope>` / `7d:<scope>`, cached, single-flighted and at most once a minute. They are not
 recorded as window samples: ledger spend cannot be split by model group, and the native key is the same
@@ -410,7 +431,7 @@ id in the target ledger before prompting, and checks every call including child 
   auto/full runs as `default`; plan stays plan. Target asks are forwarded to the parent with
   allow-once or deny and no durable grant. Display ids distinguish different targets' `call_1`.
 - The hosted target profile is restricted to `hand_back` and, when enabled, `session_message`.
-  The root's verified hosted hand-back needs no human card; messaging still checks deny rules.
+  The root's verified hosted hand-back needs no human card; messaging still checks deny and ask rules.
   Interrupting on the hand-back tool's terminal frame normally retains the prompt's usage. If
   agy reports none, a cost-capped run warns that it could not count the turn.
 - Continuing the X-Agent reuses the live runner or resumes the ledger's **same conversation**
@@ -436,8 +457,9 @@ See [the sign-in security model](../architecture/security.md) for flow ids and r
 
 ## Behaviour to allow for on this pin
 
-- ACP ignores agy's native allow/ask/deny rule files (upstream #1785, #1781, #1966). Making
-  every tool strict would also defeat native auto; neither replaces the hook.
+- Since 1.5.30 upstream reports that ACP respects saved `settings.json` permissions
+  (previously ignored). Keep the hook for ClaudeUI's rules and honor stricter native
+  outcomes. Making every tool strict would also defeat native auto.
 - agy's auto mode can re-run a command with `BypassSandbox` (#1964). Upstream also reports
   pre-check HTTP 429s can trigger repeated larger-model reviews and higher quota use (#1886).
   ACP does not provide review verdicts or review costs to the client.

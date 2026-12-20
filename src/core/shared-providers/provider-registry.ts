@@ -534,6 +534,7 @@ function withKeySharing(
   if (entry.origin !== 'opencode-native' && entry.origin !== 'pi-native') return entry
   const vendorId = entry.id.slice(entry.id.indexOf(':') + 1)
   if (!isSharedId(vendorId) || sources.definitions.some((d) => d.id === vendorId)) return entry
+  if (catalog.get(vendorId)?.actions.canSetCredential === false) return entry
   const conflict = sources.keyConflicts?.[vendorId]
   if (conflict) return { ...entry, keyConflict: conflict }
   // The same three facts `adoptNativeKey` checks: this engine holds a PLAIN key
@@ -673,6 +674,8 @@ function opencodeCredential(
   kinds: Readonly<Record<string, 'api' | 'oauth'>>
 ): ProviderCredential {
   if (entry.authState === 'free') return 'free'
+  // An identity overrides even a previous key or OAuth row still in the vendor's slot.
+  if (!entry.actions.canSetCredential) return 'custom'
   const kind = kinds[entry.id]
   if (kind === 'oauth') return 'connected'
   if (kind === 'api') return 'api-key'

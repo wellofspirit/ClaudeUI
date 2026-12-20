@@ -204,6 +204,11 @@ class UsageReconciler {
     // 2.x carries the model as a ref: `{ providerID, id }`.
     const providerID = message.model?.providerID || 'opencode'
     const modelID = message.model?.id || 'unknown'
+    // ModelResolver omits credentialID for identities and environment keys.
+    // The global probe cannot tell us which source a past project turn used.
+    const bypassVendor =
+      !message.credentialID ||
+      !opencodeAuthProvider.matchesActiveCredential(providerID, message.credentialID)
 
     // Disjoint counts (input excludes cache), as in 1.x.
     const tokens = message.tokens
@@ -249,8 +254,9 @@ class UsageReconciler {
       // credential, so a terminal run lands on the same account key as one
       // this app drove (ADR-071 §3).
       ...backfillAttribution({
-        ...opencodeAuthProvider.accountIdentity(providerID),
-        billingType: opencodeAuthProvider.buildAccountRef(providerID)?.billingType ?? 'unknown',
+        ...opencodeAuthProvider.accountIdentity(providerID, bypassVendor),
+        billingType:
+          opencodeAuthProvider.buildAccountRef(providerID, bypassVendor)?.billingType ?? 'unknown',
         equivCostUsd: equiv,
         engineCostUsd: engineCost,
         // opencode's `cost` is what it charged, not an equivalent.

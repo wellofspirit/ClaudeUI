@@ -1,5 +1,5 @@
 /**
- * A typed `/name args` for a shared Claude skill, expanded host-side the way cli.js 2.1.317
+ * A typed `/name args` for a shared Claude skill, expanded host-side the way Claude Code
  * expands it, for engines that do not run Claude skills themselves (opencode, pi).
  * Rules: docs/architecture/skill-catalog.md › Invocation.
  *
@@ -151,7 +151,11 @@ function substituteArguments(text: string, names: string[], args: string): strin
     ...named.map((n) => `(?<n${n.i}>${escapeRe(n.name)})(?![\\[\\w])`),
     'ARGUMENTS\\[(?<idx>\\d+)\\]',
     '(?<all>ARGUMENTS)',
-    '(?<num>\\d+)(?!\\w)'
+    // Claude Code 2.1.353: bare positions are one digit. Exclude currency-like forms
+    // (US$1, $1.50, $1,000); the shared `$` has already been consumed.
+    String.raw`(?<!\b[A-Z]{1,2}\$)(?<num>\d)(?!\w|\.\d|,\d{3}(?!\d))`,
+    // Still recognise literal amounts for backslash removal, e.g. `\$10` → `$10`.
+    String.raw`\d+(?!\w)`
   ].join('|')
   const re = new RegExp(`(?<esc>\\\\)?\\$(?:${alt})`, 'g')
   let matched = false

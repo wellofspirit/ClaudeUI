@@ -16,7 +16,7 @@
  * and connections), `GET /api/provider` (the usable ones) and the credential
  * snapshot (which row each integration uses, never its value). OAuth sign-ins
  * run on opencode's own integration flows (`/api/integration/{id}/connect/oauth`):
- * the row they create is opencode's, not ClaudeUI's.
+ * ClaudeUI owns the vendor row they create. Shared identities are opencode's.
  *
  * Degrades to {} on any failure — opencode is optional.
  */
@@ -25,19 +25,26 @@ import { opencodeServerManager, type ServerConnection } from '../opencode/Openco
 import { READ_LINGER_MS } from '../opencode/read-linger'
 import { OpencodeClient } from '../opencode/OpencodeClient'
 import { opencodeCredentialStore } from '../opencode/opencode-credentials'
+import { identityOnly, vendorAuthMethods, type VendorMethod } from '../opencode/vendor-auth-methods'
 import {
   CHATGPT_INTEGRATION_ID,
   credentialTypes,
   type ClaudeuiTokenCheck,
   type VendedChatgpt
 } from '../opencode/credential-store'
-import type { Integration_Info, Integration_Method } from '../opencode/protocol-v2/openapi'
+import type { Integration_Info } from '../opencode/protocol-v2/openapi'
 import { PERSISTED_SESSIONS_DIR } from '../services/persisted-sessions-dir'
 import { invalidateOpencodeModelCache } from '../opencode/model-discovery'
 import { logger } from '../services/logger'
 import { logSafeError } from '../services/redact-secrets'
 import { removalCaller } from './removal-caller'
-import type { VendorAuthMap, VendorAuthOption, AccountRef, AuthState } from '../../shared/types'
+import type {
+  VendorAuthMap,
+  VendorAuthOption,
+  VendorOAuthAttempt,
+  AccountRef,
+  AuthState
+} from '../../shared/types'
 import { nativeAccountKey, type AccountIdentity } from '../../shared/account-key'
 import type { EngineAuthProvider } from './EngineAuthProvider'
 import { FREE_OPENCODE_VENDOR_IDS } from '../../shared/engine-meta'
@@ -49,12 +56,7 @@ const NO_TURN = { waitForHostedTools: false, lingerMs: READ_LINGER_MS } as const
 /** How often an `auto` OAuth attempt (loopback / device code) is polled. */
 export const OAUTH_POLL_MS = 1000
 
-/** The methods ClaudeUI's sign-in UI offers, in opencode's order (the `method` index). */
-function offeredMethods(integration: Integration_Info): Integration_Method[] {
-  return integration.methods.filter((method) => method.type === 'oauth' || method.type === 'key')
-}
-
-function authOption(method: Integration_Method): VendorAuthOption {
+function authOption(method: VendorMethod): VendorAuthOption {
   if (method.type === 'oauth') {
     const prompts = (method.form ?? [])
       .filter((field) => !(field as { hidden?: boolean }).hidden)
@@ -64,7 +66,7 @@ function authOption(method: Integration_Method): VendorAuthOption {
       })
     return { type: 'oauth', label: method.label, ...(prompts.length > 0 ? { prompts } : {}) }
   }
-  return { type: 'api', label: (method.type === 'key' && method.label) || 'API key' }
+  return { type: 'api', label: method.label || 'API key' }
 }
 
 function errText(err: unknown): string {
@@ -80,6 +82,7 @@ interface OauthHold {
   attemptID: string
   mode: 'auto' | 'code'
   expires: number
+  expiryTimer?: ReturnType<typeof setTimeout>
   released: boolean
   /** The attempt's one-off label and the row active before it (provenance, S7 follow-up). */
   signin: { label: string; previousActive?: string }
@@ -88,6 +91,8 @@ interface OauthHold {
 export class OpencodeAuthProvider implements EngineAuthProvider {
   /** Cached probe result, dropped on every credential change ClaudeUI makes. */
   private cachedVendorMap: VendorAuthMap | null = null
+  /** Global probe only. Live turns supply their own location's answer. */
+  private identityProviders = new Set<string>()
 
   /**
    * The server an OAuth attempt lives in, held from authorize to callback: the
@@ -119,17 +124,21 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
         })),
         opencodeCredentialStore.snapshot().catch(() => opencodeCredentialStore.cachedSnapshot())
       ])
-      const usable = new Map(providers.map((p) => [p.id, p.integrationID ?? p.id]))
+      const usable = new Map(providers.map((p) => [p.id, p]))
+      const identities = new Set<string>()
       const map: VendorAuthMap = {}
       const entry = (vendorId: string, integration: Integration_Info | undefined) => {
         const isFree = FREE_OPENCODE_VENDOR_IDS.has(vendorId)
-        const integrationID = usable.get(vendorId) ?? vendorId
+        const provider = usable.get(vendorId)
+        if (provider?.experimental?.identity !== undefined || identityOnly(integration, provider))
+          identities.add(vendorId)
+        const integrationID = provider?.integrationID ?? vendorId
         const configured = usable.has(vendorId) || (integration?.connections.length ?? 0) > 0
         const state = snapshot?.integrations.get(integrationID)
         const authState: AuthState = isFree || configured ? 'authenticated' : 'unauthenticated'
         let billingType: 'subscription' | 'apiKey' | 'free' | 'unknown'
         if (isFree) billingType = 'free'
-        else if (state?.activeType === 'external')
+        else if (identities.has(vendorId) || state?.activeType === 'external')
           billingType = 'unknown' // an external credential source: neither a key nor a sign-in
         else if (state?.activeType)
           billingType = state.activeType === 'oauth' ? 'subscription' : 'apiKey'
@@ -138,7 +147,8 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
           // Configured without a stored row (an env key, a config key): the
           // methods it offers are the only hint left.
           const methods = integration?.methods ?? []
-          const oauth = methods.some((m) => m.type === 'oauth')
+          const oauth =
+            integration && vendorAuthMethods(integration).some((m) => m.type === 'oauth')
           const key = methods.some((m) => m.type === 'key' || m.type === 'env')
           const external = methods.some((m) => m.type === 'external')
           billingType =
@@ -148,6 +158,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
       }
       for (const integration of integrations) entry(integration.id, integration)
       for (const providerId of usable.keys()) if (!map[providerId]) entry(providerId, undefined)
+      this.identityProviders = identities
       return map
     } catch (err) {
       logger.warn('OpencodeAuth', `probe() failed (opencode optional): ${errText(err)}`)
@@ -160,7 +171,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
       const integrations = await this.withClient((client) => client.integrations())
       const out: Record<string, VendorAuthOption[]> = {}
       for (const integration of integrations) {
-        const options = offeredMethods(integration).map(authOption)
+        const options = vendorAuthMethods(integration).map(authOption)
         if (options.length > 0) out[integration.id] = options
       }
       return out
@@ -193,20 +204,19 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
     vendorId: string,
     method: number,
     inputs?: Record<string, string>
-  ): Promise<{ url: string; method: 'auto' | 'code'; instructions: string }> {
+  ): Promise<VendorOAuthAttempt> {
     await this.cancelVendorOauth()
-    // The row this sign-in creates is ClaudeUI's (owner decision 2026-10-07):
-    // found afterwards by the attempt's one-off label, race-free.
-    const signin = await opencodeCredentialStore.prepareSignin(vendorId)
     const conn = await opencodeServerManager.acquire(PERSISTED_SESSIONS_DIR, NO_TURN)
     const client = new OpencodeClient(conn)
     try {
       const integration = (
         await client.call('integration.get', { params: { integrationID: vendorId } })
       ).data
-      const chosen = offeredMethods(integration)[method]
+      const chosen = vendorAuthMethods(integration)[method]
       if (!chosen || chosen.type !== 'oauth')
         throw new Error(`opencode offers no OAuth method #${method} for ${vendorId}`)
+      // Only a fresh vendor method may write the one-off ownership label.
+      const signin = await opencodeCredentialStore.prepareSignin(vendorId)
       const attempt = (
         await client.call('integration.oauth.connect', {
           params: { integrationID: vendorId },
@@ -218,7 +228,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
         })
       ).data
       const expires = Number(attempt.time.expires)
-      this.oauthHold = {
+      const hold: OauthHold = {
         conn,
         client,
         vendorId,
@@ -228,7 +238,20 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
         released: false,
         signin
       }
-      return { url: attempt.url, method: attempt.mode, instructions: attempt.instructions }
+      this.oauthHold = hold
+      // A notice can be left open without ever starting callback polling.
+      // The attempt expires in opencode; release our process lease too.
+      hold.expiryTimer = setTimeout(
+        () => this.releaseOauthHold(hold),
+        Math.max(0, hold.expires - Date.now())
+      )
+      hold.expiryTimer.unref()
+      return {
+        url: attempt.url,
+        method: attempt.mode,
+        instructions: attempt.instructions,
+        ...(attempt.notice?.trim() ? { notice: attempt.notice, expiresAt: hold.expires } : {})
+      }
     } catch (err) {
       opencodeServerManager.releaseIfCurrent(PERSISTED_SESSIONS_DIR, conn)
       throw err
@@ -245,6 +268,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
     const hold = this.oauthHold
     if (!hold || hold.vendorId !== vendorId) return false
     try {
+      if (Date.now() >= hold.expires) return false
       const params = { integrationID: vendorId, attemptID: hold.attemptID }
       if (code !== undefined && code !== '') {
         await hold.client.call('integration.oauth.complete', { params, body: { code } })
@@ -271,7 +295,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
       await opencodeCredentialStore.snapshot().catch(() => null)
       return true
     } finally {
-      this.releaseOauthHold()
+      this.releaseOauthHold(hold)
     }
   }
 
@@ -284,7 +308,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
         params: { integrationID: hold.vendorId, attemptID: hold.attemptID }
       })
       .catch(() => {})
-    this.releaseOauthHold()
+    this.releaseOauthHold(hold)
   }
 
   /**
@@ -359,8 +383,37 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
 
   // ── Session helpers ───────────────────────────────────────────────────────────
 
-  /** An AccountRef for the vendor from the cached probe; null before the first probe. */
-  buildAccountRef(vendorId: string): AccountRef | null {
+  /** Never charge a past step to a different row that has since become active. */
+  matchesActiveCredential(vendorId: string, credentialID: string): boolean {
+    return (
+      opencodeCredentialStore.cachedSnapshot()?.integrations.get(vendorId)?.activeCredentialID ===
+      credentialID
+    )
+  }
+
+  /** A turn's own credential source takes precedence over the global probe. */
+  buildAccountRef(
+    vendorId: string,
+    bypassVendor = this.identityProviders.has(vendorId)
+  ): AccountRef | null {
+    if (bypassVendor)
+      return {
+        engineId: 'opencode',
+        vendorId,
+        billingType: FREE_OPENCODE_VENDOR_IDS.has(vendorId) ? 'free' : 'unknown',
+        authState: 'unknown'
+      }
+    if (this.identityProviders.has(vendorId)) {
+      // A project may also override a global identity with a vendor credential.
+      const type = opencodeCredentialStore.cachedSnapshot()?.integrations.get(vendorId)?.activeType
+      if (!type) return null
+      return {
+        engineId: 'opencode',
+        vendorId,
+        authState: 'authenticated',
+        billingType: type === 'oauth' ? 'subscription' : type === 'api' ? 'apiKey' : 'unknown'
+      }
+    }
     const entry = this.cachedVendorMap?.[vendorId]
     if (!entry) return null
     return {
@@ -378,13 +431,17 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
    * else `opencode:<vendor>:native`. Synchronous: usage rows are written from
    * synchronous paths.
    */
-  accountIdentity(vendorId: string): AccountIdentity {
-    return (
-      opencodeCredentialStore.cachedSnapshot()?.integrations.get(vendorId)?.identity ?? {
-        accountKey: nativeAccountKey('opencode', vendorId),
-        accountLabel: vendorId
-      }
-    )
+  accountIdentity(
+    vendorId: string,
+    bypassVendor = this.identityProviders.has(vendorId)
+  ): AccountIdentity {
+    if (!bypassVendor) {
+      const identity = opencodeCredentialStore
+        .cachedSnapshot()
+        ?.integrations.get(vendorId)?.identity
+      if (identity) return identity
+    }
+    return { accountKey: nativeAccountKey('opencode', vendorId), accountLabel: vendorId }
   }
 
   /** Warm the probe cache (session start). */
@@ -396,6 +453,7 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
 
   private invalidateCache(): void {
     this.cachedVendorMap = null
+    this.identityProviders.clear()
   }
 
   private async withClient<T>(read: (client: OpencodeClient) => Promise<T>): Promise<T> {
@@ -407,10 +465,10 @@ export class OpencodeAuthProvider implements EngineAuthProvider {
     }
   }
 
-  private releaseOauthHold(): void {
-    const hold = this.oauthHold
-    if (hold && !hold.released) {
+  private releaseOauthHold(hold: OauthHold): void {
+    if (!hold.released) {
       hold.released = true
+      clearTimeout(hold.expiryTimer)
       opencodeServerManager.releaseIfCurrent(PERSISTED_SESSIONS_DIR, hold.conn)
     }
     if (this.oauthHold === hold) this.oauthHold = null

@@ -96,7 +96,7 @@ Binding rulings:
 
 1. Auto mode: allow rules skip the judge with Claude Code parity (strip only cli.js's classifier-bypassing shapes)
    plus the safety checks of §4.
-2. MCP rules skip at tool and server level.
+2. Whole-tool and server MCP allows can skip the judge. Parameter-scoped allows never grant.
 3. **Deny and ask rules are always respected, in every mode.** Deny refuses; ask goes to the human, never the judge.
 4. opencode subagents follow the PARENT session's rules and mode for every gated tool.
 5. Non-auto allow behaviour is otherwise unchanged, except pi's allow tier is operator-aware like the others.
@@ -150,9 +150,18 @@ Order for a shell call: §1 deny refuses with `Denied by your permission rule <r
 card, `source: 'rule'`); §1 ask goes to the human, never the judge; then the engine's own path.
 
 - **pi** (`permission-engine.ts` `decideWithSource`; the dispatcher's pi targets share it): the rungs in order are deny,
-  then the containment fences (ADR-110), plan (§3b), hosted auto-allow, ask, human-only path asks, session allow, the
+  then the containment fences (ADR-110), plan (§3b), ask, hosted auto-allow, human-only path asks, session allow, the
   sensitive-edit ask, allow, and last the mode base. The Bash allow tier is lenient per-segment coverage (every `$(`, backtick, `<(`, `>(` body too).
   `mcp__server__*` is server-level (cli.js). A deny/ask hit on a Bash command with an unanalysable shape asks.
+- **MCP input rules** (2026-12-20, Claude Code 2.1.353). With a whole-tool allow, `mcp__server__tool(text:red)`
+  and `mcp__server__tool(text:r*)` still deny or ask for matching inputs. A scoped allow alone did not grant.
+  The host ladders use `src/core/permissions/mcp-input.ts` after matching the name: split on the first colon,
+  compare an own top-level string field against the entire case-sensitive pattern (`*` spans any text), and
+  never normalize paths. Only a known mismatch lifts the restriction. An unavailable input, missing or non-string
+  field, or unsupported specifier restricts the whole tool. Bare rules and `(*)` remain whole-tool rules.
+  On pi, Claude-spelled restrictions also bind hosted tools before automatic approval. A session tool's policy
+  can still refuse an ask. Hosted execution grants bind the id, tool and exact JSON arguments, including a
+  dispatch target's `session_message`; `hand_back` remains the run's report (ADR-105 §3).
 - **opencode** (`host-precheck.ts` `hostPrecheck`, walked by `OpencodeSession.routePermissionAsk` for own and
   child asks before the auto/human split): §1 deny, then the user's compiled deny by glob (rung 1b), then the plan
   refusal (§3b), then §1 ask and the user's ask rules by glob (the union is deliberate), then the host session-allow
@@ -291,7 +300,9 @@ A reader reporting one of these as a bug is reporting a recorded limit.
 ClaudeUI enforces the user's rules for an `agy` session itself, through a pre-tool hook, and leaves everything the
 rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its own auto mode in `full` (ADR-125).
 
-- **Why not `agy`'s rule files.** Over ACP, `agy` 1.5.22 enforces no allow, ask or deny rule from any of its stores
+- **Why not `agy`'s rule files.** Since 1.5.30 upstream reports that ACP honors saved permissions.
+  The hook still enforces ClaudeUI's own rules, and a stricter native outcome stands.
+  Historically, over ACP, `agy` 1.5.22 enforced no allow, ask or deny rule from any of its stores
   (CLI `settings.json`, the shared `config.json`, project config; upstream issues #1785, #1781, #1966), and
   `agy acp` takes no `--settings` (#1929). Headless `agy -p` honours the same rules, so this is an ACP gap, not the
   grammar. **Why not `toolPermission: strict`.** It makes every call ask, which also overrides the harness's auto
@@ -329,7 +340,7 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   session. `agy` offers only allow-once and deny; "allow for this session" and "always allow" are ClaudeUI's
   (session allows kept on the session object, the shared rule store).
 - **Fail closed (updated 2026-12-05 for 1.5.25).** `agy` now runs the call on hook errors; an empty answer still
-  defers, and `{}` denies without a reason. ClaudeUI's POSIX wrapper (agy runs it with `sh -c`; Windows below) instead drains stdin and exits zero with an
+  defers, and `{}` denied without a reason until 1.5.30, when it became a deferral. ClaudeUI's POSIX wrapper (agy runs it with `sh -c`; Windows below) instead drains stdin and exits zero with an
   explicit decision. The script writes one serialized decision and a completion marker separated by a raw newline (impossible
   inside serialized JSON). The wrapper strips the marker; incomplete, missing or unknown answers become an explicit
   denial. The script answers within 15 s of its process start under normal scheduling, well before the entry's 60 s timeout.
@@ -403,11 +414,13 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   start and suspends MCP approvals in a running session; an empty one means no global servers.
 - **Allow rules in auto.** A second evaluation with the judge off applies the user's allow rules, session allows and
   the hosted auto-allow only to MCP calls that resolve to a ClaudeUI-passed server and to ClaudeUI's own hosted tools
-  (session tools ClaudeUI's policy allows included). It answers `auto_approve` there, because `agy` asks natively for
-  any MCP call it is merely allowed. `agy`'s own tools keep the verdicts above. A session allow on `dispatch_agent`
+  (session tools ClaudeUI's policy allows included). It answers `auto_approve` there. Otherwise a deferral can
+  result in native approval: from 1.6.0 consumer Auto may trust a non-destructive MCP read-only hint. That hint
+  cannot override a ClaudeUI deny or ask, or substitute for a hosted grant. A session allow on `dispatch_agent`
   holds in auto (owner), and `Allow(mcp__*)` covers `dispatch_agent`, as in Claude Code.
-- **A child's MCP call.** `force_ask` is honoured for a child's `mcp_*` in `agy`'s `default`, `accept-edits` and
-  `auto` modes, and not in `plan`.
+- **A child's MCP call.** The gate relies on `force_ask` for a child's `mcp_*` in `agy`'s `default`, `accept-edits`
+  and `auto` modes. A 1.6.1 plan-mode probe also raised a card, but did not distinguish a native ask from
+  one forced by the hook. Keep refusing those asks in `plan`.
 - **ClaudeUI's hosted tools in `agy`.** A per-session stdio MCP shim serves them over loopback. A call runs only with
   a one-shot grant the gate minted for a live root ACP call with the same id, name and arguments hash, approved
   before `agy` is answered; the shim's token alone runs nothing. `dispatch_agent` from `agy` always runs in the
@@ -427,7 +440,7 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   does not offer `auto`), with `DISPATCH_PROMPT_PREAMBLE` ahead of initial dispatch prompts and human-only path
   containment / sensitive-path `force_ask` still enforced in front; plan stays plan.
   Its asks become forwarded cards on the parent (allow once or deny). `hand_back` is answered `auto_approve` only for
-  the root conversation's call to ClaudeUI's hosted server; `session_message` goes through the deny rules first. The
+  the root conversation's call to ClaudeUI's hosted server; `session_message` goes through deny and ask rules first. The
   folder is removed only when the X-Agent ends for good, after its process exit is confirmed; a boot sweep removes
   folders with no row that are over an hour old.
 

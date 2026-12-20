@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { childSessionRuleset } from '../subagent-permissions'
 
 const FILE = join(
   __dirname,
@@ -69,6 +70,7 @@ interface Fake {
 /** Sets the plugin up against a fake context whose session/agent reads are scripted. */
 async function setup(opts: {
   session?: { agent?: string; parentID?: string; permissions?: Rule[] }
+  parents?: Record<string, { agent: string; parentID?: string }>
   agents?: Record<string, Rule[]>
   defaultAgent?: string
   failReads?: boolean
@@ -107,7 +109,9 @@ async function setup(opts: {
       get: async ({ sessionID }: { sessionID: string }) => {
         calls.push(`session.get ${sessionID}`)
         fail()
-        return { data: { id: sessionID, ...opts.session } }
+        const session =
+          sessionID === 'ses_1' ? opts.session : (opts.parents?.[sessionID] ?? { agent: 'build' })
+        return { data: { id: sessionID, ...session } }
       }
     },
     agent: {
@@ -142,6 +146,19 @@ const event = (over: Partial<EvaluateEvent>): EvaluateEvent => ({
 })
 
 describe('saved allows never answer a ClaudeUI ask (permission.evaluate)', () => {
+  it.each(['allow', 'deny'] as const)(
+    'an undiscovered MCP ask beats a saved allow and respects a primary agent %s',
+    async (effect) => {
+      const fake = await setup({
+        session: { permissions: [r('*_*', 'ask', '?')] },
+        agents: { build: [r('late_echo', effect)] }
+      })
+      const e = event({ agent: 'build', action: 'late_echo', resources: ['*'] })
+      await fake.evaluate(e)
+      expect(e.effect).toBe(effect === 'deny' ? 'deny' : 'ask')
+    }
+  )
+
   it('opencode allowed only because of a saved row → back to ask', async () => {
     const fake = await setup({ session: { permissions: [r('shell', 'ask')] } })
     const e = event({ agent: 'build' })
@@ -301,9 +318,63 @@ describe("a subagent child holds its agent's OWN rules (S5 review #1)", () => {
     await fake.evaluate(e)
     expect(e.effect).toBe('ask')
   })
+
+  it('reads every intermediate agent anew; an exception only lifts its own restriction', async () => {
+    const parents = {
+      middle: { agent: 'limited', parentID: 'outer' },
+      outer: { agent: 'reviewer', parentID: 'root' },
+      root: { agent: 'primary' }
+    }
+    const session = { agent: 'general', parentID: 'middle', permissions: [r('shell', 'allow')] }
+    const agents = {
+      general: [r('*', 'allow')],
+      limited: [r('*', 'allow'), r('shell', 'deny', 'git *'), r('shell', 'allow', 'git status*')],
+      reviewer: [r('*', 'allow'), r('shell', 'ask', 'git status -v')],
+      primary: [r('*', 'deny')]
+    }
+    const fake = await setup({ session, parents, agents })
+    const check = async (...resources: string[]) => {
+      const e = event({ agent: 'general', resources })
+      await fake.evaluate(e)
+      return e.effect
+    }
+    expect(await check('git status')).toBe('allow')
+    expect(await check('git status -v')).toBe('ask')
+    expect(await check('git status -v', 'git push')).toBe('deny')
+    // Let the real PATCHes land. They cannot encode this exception or ask.
+    for (const agent of [agents.reviewer, agents.limited, agents.general])
+      session.permissions = childSessionRuleset(session.permissions, agent)
+    expect(await check('git status')).toBe('allow')
+    expect(await check('git status -v')).toBe('ask')
+    expect(await check('git push')).toBe('deny')
+    parents.middle.agent = 'general'
+    expect(await check('git push')).toBe('allow')
+    parents.middle.agent = 'missing'
+    expect(await check('git push')).toBe('deny')
+    expect(fake.calls).not.toContain('agent.get primary')
+  })
+
+  it.each([
+    { agent: 'build', parentID: 'ses_1' },
+    { agent: '', parentID: 'root' }
+  ])('a cycle or missing intermediate agent fails closed: %j', async (parent) => {
+    const fake = await setup({
+      session: { agent: 'build', parentID: 'loop' },
+      parents: { loop: parent }
+    })
+    const e = event({})
+    await fake.evaluate(e)
+    expect(e.effect).toBe('deny')
+  })
 })
 
 describe('evaluateConfigured / wildcardMatch (opencode semantics)', () => {
+  it('macOS folds file paths but not shell commands', async () => {
+    const { evaluateConfigured } = await mod()
+    const rules = [r('*', 'allow'), r('*', 'deny', 'private/*')]
+    expect(evaluateConfigured(rules, 'read', ['Private/x'], 'darwin')).toBe('deny')
+    expect(evaluateConfigured(rules, 'shell', ['Private/x'], 'darwin')).toBe('allow')
+  })
   it('last match wins; no match is ask; a trailing ` *` also matches the bare command', async () => {
     const { evaluateConfigured } = await mod()
     const rules = [r('*', 'allow'), r('shell', 'ask'), r('shell', 'allow', 'ls *')]

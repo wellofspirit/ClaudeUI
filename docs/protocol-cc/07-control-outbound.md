@@ -1033,8 +1033,10 @@ error when it fails.
 - **2.1.334** (the last JS build, and ClaudeUI's floor): `if(!BE()){…fw(ee,"dictate");continue}` with
   `BE(){return _s()&&S("tengu_binary_reef",!1)}`, i.e. the `claude-vscode` entrypoint **and** the
   `tengu_binary_reef` flag. External builds compile out flag overrides, so no environment variable opens it.
-- **2.1.339+ (AOT):** the gate is inlined into the case: a call (the flag lookup), a compare with a constant
+- **2.1.339, 2.1.341 and 2.1.346 (AOT):** the gate is inlined into the case: a call (the flag lookup), a compare with a constant
   cell, an `=== "off"` string test, then a call returning a boolean, all branching to one reject block.
+- **2.1.353 (AOT):** the first call returns the boolean directly. Zero branches to the rejection; the
+  handler follows the test immediately. Later branches in the handler are unrelated to this check.
 
 Anthropic's binary answers ClaudeUI (entrypoint `claude-desktop`) with an error whose message is
 `Unsupported control request subtype: dictate` and whose `error_code` is `unsupported_request`. ClaudeUI's

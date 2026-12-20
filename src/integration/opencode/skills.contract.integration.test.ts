@@ -36,7 +36,7 @@ import type { FixtureProvider } from './harness/fixture-provider'
 
 const PLUGIN_SRC = join(__dirname, '..', '..', '..', 'resources', 'opencode', 'claudeui-xeng')
 
-describeV2('opencode 2.5.1: versioned skill permissions', () => {
+describeV2('opencode: versioned skill permissions', () => {
   const rig = useRig('skill-permissions', { config: (fixture) => fixtureConfig(fixture) })
   // A missing agent fails closed while the location's plugins are still loading.
   beforeAll(async () => {
@@ -72,7 +72,7 @@ describeV2('opencode 2.5.1: versioned skill permissions', () => {
     return rig().createSession({ permissions: rules, ...(agent ? { agent } : {}) })
   }
 
-  it('control: the bare 2.5.1 agent allows a versioned skill', async () => {
+  it('control: the bare agent allows a versioned skill', async () => {
     expect(await check(await rig().createSession({}), versioned)).toBe('allow')
   })
 

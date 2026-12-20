@@ -10,10 +10,9 @@
  * "dict" at +0 and "tate" at +3 (WebKit `codegen/AOTStringEmitterComparisons.cpp`,
  * `packStringIntoRegister`). The fall-through after the second compare is the
  * `dictate` case of the control-request dispatch, and it opens with the gate:
- * a call, then checks that each branch to one reject block (the
- * `Unsupported control request subtype` answer). The patch replaces that call
- * with an unconditional branch to the first instruction after the last branch
- * to the reject block.
+ * a call, then either an immediate boolean test or several inlined checks
+ * branching to one reject block (`Unsupported control request subtype`).
+ * The patch replaces only the call with a branch to the handler.
  *
  * The contract is fail-closed: exactly one anchor with that shape, or no patch.
  * The installer's differential quick test (`claude-quick-test.ts`) is what
@@ -52,7 +51,7 @@ export type GateMatch =
     }
 
 /** Bump when the matching rules change: recorded in `version.json` (ADR-127). */
-export const GATE_MATCHER_REVISION = 1
+export const GATE_MATCHER_REVISION = 2
 
 const MAGIC = Buffer.from('BUNAOT01', 'latin1')
 const HEADER_BYTES = 512
@@ -108,8 +107,13 @@ function sx(value: number, bits: number): number {
   return value & (1 << (bits - 1)) ? value - 2 ** bits : value
 }
 
-/** The most common forward target with at least two hits, and the end after its last hit. */
-function gateOf(start: number, hits: Array<{ after: number; target: number }>): Shaped | null {
+/** Window-relative targets may lie beyond this read, but must stay in the image's code. */
+function booleanTargets(start: number, reject: number, nextCase: number, codeEnd: number): boolean {
+  return start + REJECT_MIN < reject && reject < nextCase && nextCase < codeEnd
+}
+
+/** Legacy inlined gate: the most common forward target with at least two hits. */
+function legacyGate(start: number, hits: Array<{ after: number; target: number }>): Shaped | null {
   const counts = new Map<number, number>()
   for (const h of hits) counts.set(h.target, (counts.get(h.target) ?? 0) + 1)
   let reject = -1
@@ -133,7 +137,13 @@ function gateOf(start: number, hits: Array<{ after: number; target: number }>): 
  * immediate, gives every anchor exactly one window: an immediate at `step` or
  * `step + 1` belongs to an instruction that starts before `step`.
  */
-export function x64GatesIn(buf: Buffer, base: number, from: number, to: number): Shaped[] {
+export function x64GatesIn(
+  buf: Buffer,
+  base: number,
+  from: number,
+  to: number,
+  codeSize = base + buf.length
+): Shaped[] {
   const out: Shaped[] = []
   const dict = Buffer.alloc(4)
   dict.writeUInt32LE(DICT)
@@ -160,7 +170,36 @@ export function x64GatesIn(buf: Buffer, base: number, from: number, to: number):
       continue
     }
     const start = jne + 6
-    if (start + X64_SCAN_BYTES + 6 > buf.length || buf[start] !== 0xe8) {
+    if (start + 13 > buf.length || buf[start] !== 0xe8) {
+      i = next()
+      continue
+    }
+    // A test of the call result owns this anchor, even if malformed. Never
+    // reinterpret branches inside the handler as an inlined gate.
+    const test = start + 5
+    const opcode = (buf[test] & 0xf0) === 0x40 ? test + 1 : test // also reject prefixed tests
+    const hasJcc = (buf.readUInt16BE(test + 2) & 0xfff0) === 0x0f80
+    if ((buf[opcode] & 0xfe) === 0x84 || hasJcc) {
+      const end = start + 13
+      const nextCase = start + buf.readInt32LE(jne + 2)
+      const reg = buf[i - 1] & 7
+      if (
+        j === i + 12 && // exactly one jne rel32 between the compares
+        // Same base register; neither a SIB byte nor RIP-relative addressing.
+        reg !== 4 &&
+        reg !== 5 &&
+        buf[j - 1] === (0x78 | reg) &&
+        buf.readUInt16BE(i + 4) === 0x0f85 &&
+        i + 10 + buf.readInt32LE(i + 6) === nextCase &&
+        buf.readUInt32BE(test) === 0x85c00f84 && // test eax,eax; je rel32
+        booleanTargets(start, end + buf.readInt32LE(test + 4), nextCase, codeSize - base)
+      ) {
+        out.push({ start: base + start, end: base + end })
+      }
+      i = next()
+      continue
+    }
+    if (start + X64_SCAN_BYTES + 6 > buf.length) {
       i = next()
       continue
     }
@@ -171,7 +210,7 @@ export function x64GatesIn(buf: Buffer, base: number, from: number, to: number):
       const target = after + buf.readInt32LE(k + 2)
       if (target > start + REJECT_MIN) hits.push({ after: base + after, target: base + target })
     }
-    const gate = gateOf(base + start, hits)
+    const gate = legacyGate(base + start, hits)
     if (gate) out.push(gate)
     i = next()
   }
@@ -193,16 +232,35 @@ const isMovzW = (w: number, imm: number): boolean =>
 const isMovkW16 = (w: number, imm: number): boolean =>
   (w & 0xffffffe0) >>> 0 === (MOVK_W_LSL16 | (imm << 5)) >>> 0
 
+/** Both halves build one constant in Wm, consumed by cmp Wn, Wm. */
+function armCompare(lo: number, hi: number, cmp: number): boolean {
+  const reg = lo & 31
+  const input = (cmp >>> 5) & 31
+  return (
+    reg !== 31 &&
+    input !== 31 &&
+    input !== reg &&
+    (hi & 31) === reg &&
+    (cmp & 0xfffffc1f) === (0x6b00001f | (reg << 16))
+  )
+}
+
 /**
  * arm64 shapes in `buf` (code from code offset `base`, word-aligned), for
  * anchors whose first `movz` word lies in `[from, to)` of `buf`.
  */
-export function arm64GatesIn(buf: Buffer, base: number, from: number, to: number): Shaped[] {
+export function arm64GatesIn(
+  buf: Buffer,
+  base: number,
+  from: number,
+  to: number,
+  codeSize = base + buf.length
+): Shaped[] {
   const out: Shaped[] = []
   const words = Math.floor(buf.length / 4)
   const word = (n: number): number => buf.readUInt32LE(n * 4)
   const first = Math.ceil(from / 4)
-  const last = Math.min(Math.ceil(to / 4), words - (ARM_SCAN_WORDS + 14))
+  const last = Math.min(Math.ceil(to / 4), words - 13) // through the instruction following bl
   for (let i = first; i < last; i++) {
     if (!isMovzW(word(i), 0x6964) || !isMovkW16(word(i + 1), 0x7463)) continue
     for (let k = i + 3; k < i + 10; k++) {
@@ -211,6 +269,29 @@ export function arm64GatesIn(buf: Buffer, base: number, from: number, to: number
       if ((word(k + 2) & 0xff00001f) >>> 0 !== 0x54000001) break
       const s = k + 3
       if ((word(s) & 0xfc000000) >>> 0 !== 0x94000000) break // the gate opens with bl
+      // On 2.1.353 a later pair of branches shares a slow path. Scanning
+      // through the immediate test would jump into the handler at +68.
+      const test = word(s + 1)
+      const reject = armBranchTarget(test, (s + 1) * 4)
+      if (reject !== null) {
+        const nextCase = armBranchTarget(word(k + 2), (k + 2) * 4)
+        if (
+          (test & 0xff00001f) === 0x34000000 && // cbz w0
+          k === i + 6 &&
+          armCompare(word(i), word(i + 1), word(i + 2)) &&
+          (word(i + 3) & 0xff00001f) === 0x54000001 && // b.ne
+          (word(i + 4) & 0xfffffc00) >>> 0 === 0xb8403000 && // ldur Wn, [Xm, #3]
+          (word(i + 4) & 31) === ((word(k + 1) >>> 5) & 31) &&
+          armCompare(word(k - 1), word(k), word(k + 1)) &&
+          nextCase !== null &&
+          armBranchTarget(word(i + 3), (i + 3) * 4) === nextCase &&
+          booleanTargets(s * 4, reject, nextCase, codeSize - base)
+        ) {
+          out.push({ start: base + s * 4, end: base + (s + 2) * 4 })
+        }
+        break
+      }
+      if (i + ARM_SCAN_WORDS + 14 >= words) break
       const hits: Array<{ after: number; target: number }> = []
       for (let n = s + 1; n < s + ARM_SCAN_WORDS; n++) {
         const target = armBranchTarget(word(n), n * 4)
@@ -218,7 +299,7 @@ export function arm64GatesIn(buf: Buffer, base: number, from: number, to: number
           hits.push({ after: base + (n + 1) * 4, target: base + target })
         }
       }
-      const gate = gateOf(base + s * 4, hits)
+      const gate = legacyGate(base + s * 4, hits)
       if (gate) out.push(gate)
       break
     }
@@ -366,7 +447,7 @@ export async function findDictateGate(
       const win = await readCode(image.codeStart + off, len)
       const isLast = off + len >= image.codeSize
       // Each anchor is claimed by exactly one window: the one whose first `step` bytes hold its start.
-      gates.push(...scan(win, off, 0, isLast ? win.length : step))
+      gates.push(...scan(win, off, 0, isLast ? win.length : step, image.codeSize))
       if (isLast) break
       await yieldToLoop()
     }

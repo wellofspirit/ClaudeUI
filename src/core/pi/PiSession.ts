@@ -539,7 +539,7 @@ export class PiSession extends BaseSession {
   private mermaidServer: ReturnType<typeof createMermaidServer> | null = null
   /**
    * SECURITY (A1): one-shot `/hosted-tool` execution grants, `toolCallId ->
-   * toolName`, minted by gateToolCall's wrapper (below) the instant `/tool-
+   * toolName + input digest`, minted by gateToolCall's wrapper (below) the instant `/tool-
    * call` decides 'allow' for a name in PI_HOSTED_TOOL_NAMES, and consumed
    * by handleHostedTool on first use. Without this, the bearer token alone
    * gated `/hosted-tool` — and that token sits in the pi child's env,
@@ -2872,7 +2872,7 @@ export class PiSession extends BaseSession {
    *
    * SECURITY (A1): wraps gateToolCallInner's decision and, iff it allowed a
    * name in PI_HOSTED_TOOL_NAMES, mints a one-shot `/hosted-tool` execution
-   * grant for this EXACT `toolCallId` + `toolName` — the ONLY seam that ever
+   * grant for this EXACT `toolCallId` + `toolName` + input — the ONLY seam that ever
    * populates hostedGrants, covering both the immediate-allow path and the
    * human-approved 'ask' path (resolveApproval's `pending.resolve()` below
    * resumes the awaited promise gateToolCallInner returned, which resolves
@@ -2896,7 +2896,7 @@ export class PiSession extends BaseSession {
       // the allow is authority for a call pi will never make. A LATER
       // exchange that legitimately reuses the id is unaffected. The decision
       // itself is still returned unchanged — only the grant is withheld.
-      if (!this.hostedGrants.mint(payload.toolCallId, payload.toolName)) {
+      if (!this.hostedGrants.mint(payload)) {
         logger.debug(
           'PiSession',
           `withholding the hosted-tool grant for ${payload.toolName} (${payload.toolCallId}) — pi abandoned that exchange before the gate resolved`
@@ -3502,7 +3502,7 @@ export class PiSession extends BaseSession {
    * arg — invoked once per `POST /hosted-tool`.
    *
    * SECURITY (A1): the FIRST thing this does is require a matching one-shot
-   * grant in `hostedGrants` — `toolCallId -> toolName` minted by gateToolCall
+   * grant in `hostedGrants` — `toolCallId -> toolName + input digest` minted by gateToolCall
    * ONLY when `/tool-call` (permission-engine.ts's PI_AUTO_ALLOW_HOSTED_TOOLS
    * / mode-base ladder) already decided 'allow' for this exact call. Without
    * this check, the bearer token alone gated `/hosted-tool` — and that token
@@ -3530,7 +3530,7 @@ export class PiSession extends BaseSession {
     const { toolName, input, toolCallId } = payload
 
     // One-shot — consumed on first (matching) use. The grant also says whose call it was.
-    const owner = this.hostedGrants.consumeOwner(toolCallId, toolName)
+    const owner = this.hostedGrants.consumeOwner(payload)
     if (owner === null) return notApprovedHostedTool()
 
     switch (toolName) {

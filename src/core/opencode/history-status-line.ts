@@ -16,6 +16,7 @@
 
 import type { ModelCostEntry, StatusLineData } from '../../shared/types'
 import { totalCosts } from '../../shared/cost-rule'
+import { opencodeAuthProvider } from '../auth/OpencodeAuthProvider'
 import {
   opencodeCostInputs,
   resolveOpencodeCosts,
@@ -55,6 +56,7 @@ export interface OpencodeHistorySeed {
  */
 export interface OpencodeUsageRow {
   providerID?: string
+  credentialID?: string
   modelID?: string
   cost?: number
   tokens?: MessageTokens
@@ -102,6 +104,7 @@ export function opencodeHistorySeed(
       if (row.type === 'assistant')
         rows.push({
           providerID: row.model.providerID,
+          credentialID: row.credentialID,
           modelID: row.model.id,
           cost: row.cost,
           tokens: row.tokens,
@@ -110,6 +113,7 @@ export function opencodeHistorySeed(
       else if (row.type === 'compaction' && row.status !== 'running')
         rows.push({
           providerID: row.status === 'completed' ? row.model?.providerID : undefined,
+          credentialID: row.status === 'completed' ? row.credentialID : undefined,
           modelID: row.status === 'completed' ? row.model?.id : undefined,
           cost: row.cost,
           tokens: row.tokens,
@@ -191,11 +195,14 @@ function seedFromUsageRows(
     const engineCost = typeof info.cost === 'number' ? info.cost : null
     engineReportedCostUsd += engineCost ?? 0
     const modelId = info.modelID ?? fallbackModel.modelID
+    const providerID = info.providerID ?? fallbackModel.providerID
     const inputs = opencodeCostInputs(
-      info.providerID ?? fallbackModel.providerID,
+      providerID,
       modelId,
       info.tokens,
-      engineCost
+      engineCost,
+      !info.credentialID ||
+        !opencodeAuthProvider.matchesActiveCredential(providerID, info.credentialID)
     )
     costInputs.push(inputs)
     const displayCostUsd = resolveOpencodeCosts(inputs).displayCostUsd

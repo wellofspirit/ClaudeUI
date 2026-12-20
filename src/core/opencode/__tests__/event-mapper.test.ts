@@ -1746,6 +1746,34 @@ describe('subagents', () => {
 })
 
 describe('steps, usage, turn ends', () => {
+  it('keeps credential IDs on their own steps, including when a later step has none', () => {
+    const end = (assistantMessageID: string) =>
+      ev('session.step.ended', {
+        sessionID: SID,
+        assistantMessageID,
+        finish: 'stop',
+        cost: 0.01,
+        tokens: TOKENS
+      })
+    const out = map(
+      ev('session.step.started', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        agent: 'build',
+        model: MODEL,
+        started: clock + 1,
+        credentialID: 'cred_vendor'
+      }),
+      end(MSG),
+      step('msg_company'),
+      end('msg_company')
+    )
+    expect(of(out, 'step-usage').map(({ usage }) => usage.credentialID)).toEqual([
+      'cred_vendor',
+      undefined
+    ])
+  })
+
   it('a step is metered once, with its model', () => {
     const ended = ev('session.step.ended', {
       sessionID: SID,
@@ -2374,6 +2402,12 @@ describe('reconnect', () => {
     expect(of(after, 'message')[0].message.content).toEqual([
       { type: 'text', text: 'partial answer' }
     ])
+  })
+
+  it('recovers the step credential when the feed missed its start', () => {
+    const row = { ...assistant(MSG, 101, []), credentialID: 'cred_recovered' }
+    const rec = mapper.reconcile(snapshot([row]))
+    expect(of(rec, 'step-usage')[0]?.usage.credentialID).toBe('cred_recovered')
   })
 
   it('a turn that ended in the gap: the rest of its content, its result and its end, once', () => {

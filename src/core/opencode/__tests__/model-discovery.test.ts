@@ -423,6 +423,50 @@ describe('generations', () => {
 // ── The provider manager’s catalog ────────────────────────────────────────────
 
 describe('discoverOpencodeProviderCatalog', () => {
+  it('does not offer shared identity sign-in or synthesize a key for identity-only providers', async () => {
+    const identity = { type: 'oauth', id: 'identity:acme', label: 'Acme SSO' } as const
+    serve(
+      fakeClient({
+        integrations: [
+          {
+            id: 'company',
+            name: 'Company',
+            methods: [identity],
+            connections: [
+              {
+                type: 'credential',
+                id: 'cred_shared',
+                label: 'Acme',
+                method: 'oauth',
+                experimental: { identity: 'Acme' }
+              }
+            ]
+          },
+          { id: 'mixed', name: 'Mixed', methods: [identity, { type: 'key' }], connections: [] },
+          { id: 'disabled', name: 'Disabled', methods: [identity], connections: [] }
+        ],
+        providers: ['company', 'command'].map((id) => ({
+          id,
+          name: id,
+          activation: 'enabled',
+          package: 'fixture',
+          experimental: { identity: 'acme' }
+        }))
+      })
+    )
+    nativeConfig.mockReturnValue({ disabledProviders: ['disabled'] })
+    const byId = Object.fromEntries((await discoverOpencodeProviderCatalog()).map((e) => [e.id, e]))
+    for (const id of ['company', 'command', 'disabled']) {
+      expect(byId[id]).toMatchObject({ authMethods: [], actions: { canSetCredential: false } })
+    }
+    expect(byId.company).toMatchObject({
+      authState: 'authenticated',
+      source: 'custom',
+      actions: { canRemove: false }
+    })
+    expect(byId.mixed.authMethods).toEqual(['api'])
+  })
+
   it('lists every integration, with auth state, add methods, model counts and provenance', async () => {
     serve(fakeClient({}))
     const entries = await discoverOpencodeProviderCatalog()

@@ -3,6 +3,7 @@ import type {
   AuthFlowState,
   VendorAuthMap,
   VendorAuthOption,
+  VendorOAuthAttempt,
   VendorDeviceCodeStart,
   VendorDeviceCodeStatus
 } from '../auth'
@@ -41,7 +42,7 @@ export interface VendorAuthAPI {
     vendorId: string,
     method: number,
     inputs?: Record<string, string>
-  ): Promise<{ url: string; method: 'auto' | 'code'; instructions: string }>
+  ): Promise<VendorOAuthAttempt>
   /**
    * Start a DEVICE-CODE sign-in for a vendor (ADR-068 §3, Slice 7 — ChatGPT via
    * pi's `openai-codex` today). This ALSO starts the host-side wait; the caller

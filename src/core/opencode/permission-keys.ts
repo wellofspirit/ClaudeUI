@@ -15,13 +15,13 @@
  * | WebSearch                       | websearch             | websearch           | the search query                                                          |
  * | Task, Agent                     | subagent              | subagent            | the agent id                                                              |
  * | Skill                           | skill                 | skill               | the skill id, plus `id@sha256:digest` for MCP skills |
- * | (none)                          | classify, cancel, request_secret (2.5.1) | same | wholly denied by exact id |
+ * | (none)                          | classify, cancel, request_secret (2.5.1), wait (2.6.5) | same | wholly denied by exact id |
  * | mcp__s__t / mcp__s / mcp__s__*  | s_t                   | s_t / s_*           | `*` (sanitized `[^a-zA-Z0-9_-]` → `_`, `tool/mcp.ts`)                    |
  * | additionalDirectories           | (any file tool)       | external_directory  | `<dir>/*` of the target's directory, absolute (`file-access.ts`)         |
  * | (none)                          | question              | question            | `*`                                                                       |
  * | (none)                          | opencode.<session\|worktree\|artifact\|automation\|schedule>.* | opencode_<tool> | `*` — wholly denied and hidden (`permission-v2.ts` `DIRECT_TOOL_DENY_RULES`); `worktree_remove` asks `edit`; `automation` is 2.3.2's rename of `schedule`, moved out of the namespace in 2.4.0 |
  * | (none)                          | experimental_image_generate (≤2.3.x), generate_image, generate_video (2.4.0+) | same | `providerID/modelID` (the model the call will bill); both also ask `webfetch` / `edit` for their URL / path inputs |
- * | (none)                          | automation_{create,list,pause,resume,delete}, opencode_list_mcp_events (2.4.0+); the flagged machine_{list,copy,move,forward,unforward} and cd (flag `machines`) | same | `*` — wholly denied and hidden by EXACT id (`DIRECT_TOOL_DENY_RULES`), never a glob |
+ * | (none)                          | automation_{create,update,list,pause,resume,delete}, opencode_list_mcp_events (2.4.0+); the flagged machine_{list,copy,move,forward,unforward} and cd (flag `machines`) | same | `*` — wholly denied and hidden by EXACT id (`DIRECT_TOOL_DENY_RULES`), never a glob |
  * | (none)                          | execute (Code Mode)   | (never asserted)    | visibility only — `whollyDisabled("execute")`                             |
  * | (none)                          | list/read_mcp_resource| opencode_list_mcp_resources / opencode_read_mcp_resource | server names / `server:uri` |
  *
@@ -71,6 +71,15 @@ export const CLAUDE_TOOL_TO_V2_ACTION: Readonly<Record<string, V2Action>> = {
 
 /** Actions whose resource is a file path (Claude path specifiers are translated for them). */
 export const V2_PATH_ACTIONS: ReadonlySet<string> = new Set(['read', 'edit'])
+
+/**
+ * 2.6.5 `plugin/mcp-skill.ts` uses the configured server name, escaping only
+ * path separators. Match the second resource of `Skill.approval` so a local
+ * plugin skill with the same `server:name` id is not restricted too.
+ */
+export function mcpSkillResource(server: string): string {
+  return `${server.replace(/[/\\]/g, encodeURIComponent)}:*@sha256:*`
+}
 
 /** 1.x permission keys with no 2.x tool behind them. */
 export const V1_DEAD_KEYS: readonly string[] = [
@@ -130,11 +139,14 @@ export const V2_BUILTIN_ACTIONS: readonly string[] = [
   'execute',
   'classify',
   'cancel',
+  'wait',
   'request_secret',
   'opencode_list_mcp_resources',
   'opencode_read_mcp_resource',
   'opencode_session_rename',
   'opencode_session_move',
+  'opencode_session_create',
+  'opencode_session_prompt',
   'opencode_worktree_create',
   'opencode_worktree_list',
   'opencode_worktree_remove',
@@ -161,6 +173,7 @@ export const V2_BUILTIN_ACTIONS: readonly string[] = [
   'generate_image',
   'generate_video',
   'automation_create',
+  'automation_update',
   'automation_list',
   'automation_pause',
   'automation_resume',

@@ -117,6 +117,27 @@ describe('submitVendorOAuthCode', () => {
     ;(window.api.vendorAuthOauthCallback as ReturnType<typeof vi.fn>).mockClear()
   })
 
+  it('a late paste completion leaves a newer opencode notice in place', async () => {
+    let finish!: (ok: boolean) => void
+    vi.mocked(window.api.vendorAuthOauthCallback).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const store = useSessionStore.getState()
+    const pending = store.submitVendorOAuthCode('old')
+    vi.mocked(window.api.vendorAuthOauthAuthorize).mockResolvedValueOnce({
+      method: 'code',
+      instructions: 'Open',
+      url: 'https://example.invalid',
+      notice: 'Terms'
+    })
+    await store.authorizeVendorOAuth('opencode', 'openai')
+    finish(true)
+    expect(await pending).toEqual({ ok: false })
+    expect(useSessionStore.getState().vendorOAuth?.stage).toBe('notice')
+  })
+
   it('posts the pasted string VERBATIM against the parked method, exactly once', async () => {
     const pasted = 'http://localhost:1455/auth/callback?code=abc&state=xyz'
     const result = await useSessionStore.getState().submitVendorOAuthCode(pasted)

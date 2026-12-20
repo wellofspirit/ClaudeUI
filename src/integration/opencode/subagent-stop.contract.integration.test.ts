@@ -20,6 +20,7 @@
  *     plan stops grandchild then child, and nothing of the stopped subtree keeps
  *     running or is woken to run again.
  */
+import { execFileSync } from 'node:child_process'
 import { expect, it } from 'vitest'
 import { OpencodeClient } from '../../core/opencode/OpencodeClient'
 import { OpencodeEventMapper, type OpencodeMapperOutput } from '../../core/opencode/event-mapper'
@@ -111,12 +112,52 @@ async function untilIdle(m: ReturnType<typeof driven>, sessionID: string, timeou
   }
 }
 
+/** Each generation tries to launch another. At the limit opencode hides the tool. */
+async function checkDepth(r: Rig, limit: number) {
+  const root = await r.createSession({ permissions: [] })
+  const from = await prompt(r, root, `[subas:general:subas:general:sub] ${nonce('depth')}`)
+  let parent = root
+  for (let depth = 0; depth < limit; depth++) {
+    const child = await r.feed.waitFor('session.created', {
+      after: from,
+      where: (e) => e.data.parentID === parent
+    })
+    expect(child.data.agent).toBe('general')
+    parent = child.data.sessionID
+  }
+  await r.feed.waitForTurnEnd(parent, from)
+  const scope = { sessionID: parent, after: from }
+  expect(r.feed.select('session.text.ended', scope)[0]?.data.text).toMatch(
+    /^FIXTURE_NO_TOOL .*"agent":"general"/
+  )
+  expect(r.feed.select('session.tool.called', scope)).toHaveLength(0)
+  expect(
+    r.feed.select('session.created', { after: from, where: (e) => e.data.parentID === parent })
+  ).toHaveLength(0)
+}
+
+describeV2('opencode 2.x contract: an explicit subagent_depth', () => {
+  const rig = useRig('subagent-depth-one', {
+    config: (fixture, home) => {
+      execFileSync('git', ['init', '-q'], { cwd: home.workspace('main') })
+      return { ...fixtureConfig(fixture), experimental: { subagent_depth: 1 } }
+    }
+  })
+  it('1 blocks the first child from nesting', () => checkDepth(rig(), 1))
+})
+
 describeV2('opencode 2.x contract: a per-subagent Stop', () => {
-  // Slow children stream for 30 × 150 ms: a window to stop them. Depth 2 for the nested case.
+  // Slow children stream for 30 × 150 ms: a window to stop them. Use the native default.
   const rig = useRig('subagent-stop', {
     slowChunkMs: 150,
-    config: (fixture) => ({ ...fixtureConfig(fixture), experimental: { subagent_depth: 2 } })
+    config: (fixture, home) => {
+      execFileSync('git', ['init', '-q'], { cwd: home.workspace('main') })
+      return fixtureConfig(fixture)
+    }
   })
+
+  it('general can spawn a grandchild by default, but no third generation', () =>
+    checkDepth(rig(), 2))
 
   /** The child has said something: it is really running. */
   const streaming = (m: ReturnType<typeof driven>, callId: string) =>

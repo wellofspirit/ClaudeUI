@@ -24,10 +24,17 @@ vi.mock('../model-discovery', () => ({
 }))
 
 vi.mock('../../auth/OpencodeAuthProvider', () => ({
-  opencodeAuthProvider: { buildAccountRef: mockBuildAccountRef }
+  opencodeAuthProvider: {
+    buildAccountRef: mockBuildAccountRef,
+    matchesActiveCredential: (_provider: string, id: string) => id === 'active'
+  }
 }))
 
-import { lastOpencodeModel, opencodeHistoryStatusLine } from '../history-status-line'
+import {
+  lastOpencodeModel,
+  opencodeHistorySeed,
+  opencodeHistoryStatusLine
+} from '../history-status-line'
 import type { Session_Message_Info } from '../protocol-v2/openapi'
 
 type Assistant = Extract<Session_Message_Info, { type: 'assistant' }>
@@ -76,6 +83,20 @@ function assistantMessage(
     time: { created, completed: overrides.completed ?? created }
   }
 }
+
+it('prices stored child steps against the active account only on a credential match', () => {
+  const step = assistantMessage('child', { cost: 0.1 }) as Assistant
+  const seed = opencodeHistorySeed([], SONNET, {
+    children: [
+      [
+        step,
+        { ...step, id: 'old', credentialID: 'old' },
+        { ...step, id: 'new', credentialID: 'active' }
+      ]
+    ]
+  })
+  expect(seed.costInputs.map((row) => row.bypassVendor)).toEqual([true, true, false])
+})
 
 function idle(id: string, createdMs: number): Session_Message_Info {
   return { id, type: 'idle', outcome: 'succeeded', time: { created: createdMs } }

@@ -48,6 +48,7 @@ import type {
 } from '../../shared/types'
 import type { ItemStreamOpen, ItemStreamSeal, ItemStreamTarget } from '../shared/sync/item-stream'
 import type {
+  Credential_ID,
   Form_Info,
   Model_Ref,
   Permission_Request,
@@ -95,6 +96,8 @@ export interface OpencodeStepUsage {
   /** Set on a child step: the parent call it runs under. */
   readonly ownerToolUseId?: string
   readonly model?: Model_Ref
+  /** The stored row this step used. Absent for a provider identity or environment key. */
+  readonly credentialID?: Credential_ID
   readonly cost: number
   /** Per step, disjoint (opencode subtracts cache from input; reasoning sits beside output). */
   readonly tokens: TokenUsage_Info
@@ -337,6 +340,7 @@ interface MessageState {
   readonly owner?: string
   timestamp: number
   model?: Model_Ref
+  credentialID?: Credential_ID
   readonly items: ItemState[]
   readonly blocks: ContentBlock[]
   metered: boolean
@@ -707,6 +711,7 @@ export class OpencodeEventMapper {
         const message = this.messageOf(s, assistantMessageID, started)
         message.timestamp = started
         message.model = model
+        message.credentialID = event.data.credentialID
         s.model = model
         return
       }
@@ -2034,6 +2039,7 @@ export class OpencodeEventMapper {
       sessionId: s.id,
       ...this.ownerOf(message),
       ...((message.model ?? s.model) ? { model: message.model ?? s.model } : {}),
+      ...(message.credentialID !== undefined ? { credentialID: message.credentialID } : {}),
       cost,
       tokens,
       ...(finish ? { finish } : {})
@@ -2202,6 +2208,7 @@ export class OpencodeEventMapper {
     )
     message.timestamp = row.time.created
     message.model = row.model
+    message.credentialID = row.credentialID
     this.at = row.time.completed ?? row.time.created
     let changed = false
     const seen = { text: 0, reasoning: 0 }

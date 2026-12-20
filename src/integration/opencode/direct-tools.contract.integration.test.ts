@@ -18,6 +18,7 @@
 import { expect, it } from 'vitest'
 import type { ClaudePermissions } from '../../shared/types'
 import type { Permission_Rule } from '../../core/opencode/protocol-v2/openapi'
+import { buildServerEnv } from '../../core/opencode/opencode-server-spawn'
 import { buildSessionRuleset } from '../../core/opencode/permission-v2'
 import { describeV2, fixtureConfig, nonce, useRig, type Rig } from './harness/host'
 
@@ -43,11 +44,13 @@ function offered(rig: Rig, tag: string): readonly string[] {
 }
 
 /**
- * The tools `tool/plugin/opencode.ts` registers with no permission check of their own — visible
+ * Session and worktree tools (`tool/plugin/opencode.ts`, `cross-session.ts`, `session-interrupt.ts`) visible
  * as direct tools only while Code Mode is hidden. (`opencode_worktree_remove` is not here: it
  * asks `edit`. `opencode_models` and the MCP resource tools stay available to ClaudeUI.)
  */
 const UNCHECKED = [
+  'opencode_session_create',
+  'opencode_session_prompt',
   'opencode_session_interrupt',
   'opencode_session_rename',
   'opencode_session_move',
@@ -58,10 +61,11 @@ const UNCHECKED = [
 /**
  * 2.4.0's automations (`tool/plugin/automation.ts`, top-level ids, on by default), and the
  * MCP-event lister (`opencode_list_mcp_events`, always registered; its only use is an
- * automation's MCP-event trigger). None asks a permission of its own.
+ * automation's MCP-event trigger). 2.6.5 also lets the model update automations.
  */
 const AUTOMATION = [
   'automation_create',
+  'automation_update',
   'automation_list',
   'automation_pause',
   'automation_resume',
@@ -121,17 +125,60 @@ describeV2('opencode 2.x contract: the direct opencode_* tools', () => {
     }
   )
 
-  it('a user MCP server deny covers that server’s RESOURCES (the engine’s own verdict)', async () => {
+  it.each(['ask', 'deny'] as const)(
+    'auto: the engine enforces a user %s over the hosted allow',
+    async (effect) => {
+      const r = rig()
+      for (const restrictions of [
+        [
+          'mcp__claude-ui-mockup__create_mockup(html:*)',
+          'mcp__claude-ui__*',
+          'mcp__github__create_issue(title:red'
+        ],
+        ['mcp__*']
+      ]) {
+        const { rules } = buildSessionRuleset({
+          mode: 'auto',
+          autoMode: true,
+          permissions: perms({ [effect]: restrictions }),
+          mcpServers: ['github']
+        })
+        const sessionID = await r.createSession({ permissions: rules })
+        for (const action of [
+          'claudeui_create_mockup',
+          'claudeui_render_mermaid',
+          'github_create_issue',
+          'claudeui_show_mockup'
+        ]) {
+          const { data } = await r.api.ok('session.permission.create', {
+            params: { sessionID },
+            body: { action, resources: ['*'] }
+          })
+          if (data.effect === 'ask') {
+            await r.api.ok('session.permission.reply', {
+              params: { sessionID, requestID: data.id },
+              body: { decision: 'reject' }
+            })
+          }
+          const sibling = action === 'claudeui_show_mockup' && !restrictions.includes('mcp__*')
+          expect(data.effect, action).toBe(sibling ? 'allow' : effect)
+        }
+      }
+    }
+  )
+
+  it('a user MCP server deny covers its resources and versioned skills (the engine’s own verdict)', async () => {
     const r = rig()
     // The 2.2.0 fact these two tools live on: `opencode_list_mcp_resources` asks with the
     // RAW server name and `opencode_read_mcp_resource` with `<server>:<uri>`
     // (`tool/plugin/mcp-resource.ts` at v2.2.5). A server-level user deny must reach both,
     // or the model could read the resources of a server the user denied.
-    const { rules } = session('default', { deny: ['mcp__fx'] })
+    const { rules } = session('default', { allow: ['Skill'], deny: ['mcp__fx'] })
     const id = await r.createSession({ permissions: rules })
     for (const [action, resources] of [
       ['opencode_list_mcp_resources', ['fx']],
-      ['opencode_read_mcp_resource', ['fx:file:///notes.txt']]
+      ['opencode_read_mcp_resource', ['fx:file:///notes.txt']],
+      ['skill', ['fx:guide', `fx:guide@sha256:${'a'.repeat(64)}`]]
     ] as const) {
       // `session.permission.create` is the engine's evaluation, without a model turn:
       // a deny comes back as the verdict, an ask would park a request.
@@ -164,14 +211,22 @@ describeV2('opencode 2.x contract: the direct opencode_* tools', () => {
   })
 })
 
-describeV2('opencode 2.5.1: decision models, full Code Mode and environment secrets', () => {
-  const rig = useRig('direct-tools-251', {
+// waitOffered requires full Code Mode, explicit wait opt-in AND subagent_join off.
+const experimental = {
+  full_codemode: true,
+  env_secrets: true,
+  codemode_wait: true,
+  subagent_join: false
+}
+
+describeV2('opencode 2.6.5: decision models, full Code Mode, wait and environment secrets', () => {
+  const rig = useRig('direct-tools-265', {
     config: (fixture) => {
       const base = fixtureConfig(fixture)
       const provider = base.providers!.fixture
       return {
         ...base,
-        experimental: { full_codemode: true, env_secrets: true },
+        experimental,
         providers: {
           fixture: {
             ...provider,
@@ -184,9 +239,9 @@ describeV2('opencode 2.5.1: decision models, full Code Mode and environment secr
       }
     }
   })
-  const gated = ['classify', 'cancel', 'request_secret']
+  const gated = ['classify', 'cancel', 'wait', 'request_secret']
 
-  it('positive control: hiding execute alone exposes all three', async () => {
+  it('positive control: hiding execute alone exposes all four', async () => {
     const r = rig()
     const id = await r.createSession({ permissions: [...HIDE_CODE_MODE] })
     const tag = nonce('decision-control')
@@ -194,7 +249,7 @@ describeV2('opencode 2.5.1: decision models, full Code Mode and environment secr
     expect(offered(r, tag)).toEqual(expect.arrayContaining(gated))
   })
 
-  it.each(['default', 'acceptEdits', 'plan', 'auto'])('%s hides all three', async (mode) => {
+  it.each(['default', 'acceptEdits', 'plan', 'auto'])('%s hides all four', async (mode) => {
     const r = rig()
     const { rules, agent } = session(mode)
     const id = await r.createSession({ permissions: rules, ...(agent ? { agent } : {}) })
@@ -203,6 +258,38 @@ describeV2('opencode 2.5.1: decision models, full Code Mode and environment secr
     const tools = offered(r, tag)
     expect(tools).toContain('opencode_models')
     for (const tool of gated) expect(tools).not.toContain(tool)
+  })
+})
+
+describeV2('opencode 2.6.5: managed server flags override experimental config', () => {
+  const rig = useRig('managed-flags', {
+    config: (fixture) => ({
+      ...fixtureConfig(fixture),
+      experimental: { ...experimental, subagent_join: true }
+    }),
+    env: () => ({ OPENCODE_FLAGS: buildServerEnv({}, 'fixture', '{}').OPENCODE_FLAGS! })
+  })
+
+  it('keeps both child reports on the inbox and offers neither wait nor secret injection', async () => {
+    const r = rig()
+    // Only hide execute: the production deny rules must not mask a broken flag.
+    const id = await r.createSession({ permissions: [...HIDE_CODE_MODE] })
+    const tag = nonce('managed')
+    const { from } = await r.turn(id, `[subshellbg] ${tag}`)
+    const tools = offered(r, tag)
+    expect(tools).toContain('cancel') // full_codemode is actually on
+    expect(tools).not.toContain('wait')
+    expect(tools).not.toContain('request_secret')
+    // join suppresses the first report and would itself hide wait.
+    const child = await r.feed.waitFor('session.created', {
+      after: from,
+      where: (event) => event.data.parentID === id
+    })
+    const childID = child.data.sessionID
+    const running = await r.feed.waitForReport(id, childID, { after: from, read: false })
+    expect(running.state).toBe('running')
+    const done = await r.feed.waitForReport(id, childID, { after: running.at + 1 })
+    expect(done.state).toBe('completed')
   })
 })
 

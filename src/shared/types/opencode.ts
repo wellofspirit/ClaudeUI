@@ -235,7 +235,7 @@ export type ProviderRemoveKind = 'credential' | 'declaration' | 'both' | 'settin
  * derive a provider into existence.
  */
 export interface ProviderActions {
-  /** Every non-free provider — the generic /auth path accepts a plain key. */
+  /** Non-free providers except those authenticated only by a shared identity. */
   canSetCredential: boolean
   /** Only a declaration in the single global config file ClaudeUI writes. */
   canEditDeclaration: boolean
@@ -257,7 +257,7 @@ export interface OpencodeProviderCatalogEntry {
   /**
    * Auth methods the provider supports. 'oauth' when its integration offers an
    * OAuth method (`GET /api/integration`); 'api' for a plain API key. Providers absent from the
-   * auth catalog still accept a generic API key, so this defaults to ['api'].
+   * auth catalog default to ['api'] unless they use a shared identity.
    */
   authMethods: ('api' | 'oauth')[]
   /** Number of models the provider exposes in the catalog (for the picker hint). */

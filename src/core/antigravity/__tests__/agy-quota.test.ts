@@ -17,11 +17,11 @@ vi.mock('../model-discovery', () => ({ peekAgyTier: mockTier }))
 import { PERSISTED_SESSIONS_DIR } from '../../services/persisted-sessions-dir'
 import { AGY_QUOTA_ARGS, AGY_QUOTA_REFRESH_FLOOR_MS, AgyQuota, parseAgyUsage } from '../agy-quota'
 
-/** A real `agy usage --json` answer from agy 1.5.25. */
-const CAPTURE = readFileSync(path.join(__dirname, 'fixtures', 'agy-usage-1.5.25.json'), 'utf-8')
+/** 1.6.1 wire shape with the previous fixture's sample usage, not live account values. */
+const CAPTURE = readFileSync(path.join(__dirname, 'fixtures', 'agy-usage-1.6.1.json'), 'utf-8')
 
 const ok = (stdout: string): RunResult => ({ stdout, code: 0, timedOut: false })
-const location = { launch: { command: '/bin/agy', args: [] }, version: '1.5.25' }
+const location = { launch: { command: '/bin/agy', args: [] }, version: '1.6.1' }
 
 function reader(
   run: RunFn,
@@ -40,7 +40,7 @@ function reader(
 }
 
 describe('parseAgyUsage', () => {
-  it('maps every group bucket to a scoped window, shortest first, epoch resets as none', () => {
+  it('maps every group bucket to a scoped window, shortest first, even without reset_time', () => {
     const parsed = parseAgyUsage(CAPTURE)
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
@@ -54,8 +54,24 @@ describe('parseAgyUsage', () => {
     expect(gemini5h.usedPercent).toBeCloseTo(43.35, 1)
     expect(gemini5h.resetsAt).toBe('2026-12-08T12:48:44.000Z')
     expect(gemini7d.usedPercent).toBeCloseTo(13.83, 1)
-    // `1970-01-01` is agy's "no window running", not a reset date.
     expect(thirdParty5h).toMatchObject({ usedPercent: 0, resetsAt: null })
+    expect(parsed.windows[3]).toMatchObject({ usedPercent: 0, resetsAt: null })
+  })
+
+  it('also treats the older epoch sentinel as no reset', () => {
+    const bucket = {
+      id: '3p-5h',
+      window: '5h',
+      remaining_fraction: 1,
+      reset_time: '1970-01-01T00:00:00Z'
+    }
+    const parsed = parseAgyUsage(
+      JSON.stringify({
+        status: 'SUCCESS',
+        command: { data: { groups: [{ buckets: [bucket] }] } }
+      })
+    )
+    expect(parsed.ok && parsed.windows).toMatchObject([{ kind: '5h:3p', resetsAt: null }])
   })
 
   it('keeps a window agy names but ClaudeUI cannot measure, under its own name', () => {

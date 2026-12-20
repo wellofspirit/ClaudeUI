@@ -6,6 +6,10 @@ because it's reverse-engineered cli.js behavior that drifts with Claude Code's
 tested version (`src/shared/harness-manifests/claude.json#tested`) and ClaudeUI
 replicates it independently.
 
+**2.1.353 (2026-12-20):** `initialize.models` matched 2.1.346 on the official and patched
+macOS binaries. No model ID or context-anchor drift was found in the arm64 string pool.
+The AOT image does not expose a full source-level pricing or capability table.
+
 Verified against cli.js **2.1.268**. The 2.1.268 catalog is byte-identical to
 2.1.261's except for `effort_cost_index` on fable-5-1/mythos-5-1 (which we do
 not mirror) and a new `CLAUDE_CODE_MODEL_CAPABILITIES` env override — same 30

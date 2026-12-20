@@ -89,7 +89,13 @@ const deny = (action: string): { action: string; resource: string; effect: 'deny
   effect: 'deny'
 })
 
-/** What a server denied wholesale costs: its tools and its two MCP resource actions (raw server name). */
+const denySkills = (label: string) => ({
+  action: 'skill',
+  resource: `${label}:*@sha256:*`,
+  effect: 'deny'
+})
+
+/** The tools and resource denies shared by agents with and without Skill. */
 const denyServer = (
   raw: string,
   id = raw
@@ -124,9 +130,9 @@ describe('claudeAgentDenyRules', () => {
     ])
     // The order is fixed (V2_TOOL_ACTIONS, question, MCP ids), whatever the file's order.
     expect(rules(['Skill', 'Read'])).toEqual([
-      ...['shell', 'edit', 'glob', 'grep', 'webfetch', 'websearch', 'subagent', 'question'].map(
-        deny
-      ),
+      ...['shell', 'edit', 'glob', 'grep', 'webfetch', 'websearch', 'subagent'].map(deny),
+      denySkills('claudeui'),
+      deny('question'),
       ...hostedDenies()
     ])
   })
@@ -227,6 +233,7 @@ describe('claudeAgentDenyRules', () => {
     expect(rules('inherit', [], servers)).toEqual([])
     // disallowedTools names a server or one tool.
     expect(rules('inherit', ['mcp__github', 'mcp__lsphub__find'])).toEqual([
+      denySkills('github'),
       deny('github_*'),
       deny('lsphub_find'),
       ...denyServer('github').slice(1)
@@ -253,12 +260,17 @@ describe('claudeAgentDenyRules', () => {
       false
     )
     // disallowedTools naming a server: its tools and both resource rules, no tools list needed.
-    expect(rules('inherit', ['mcp__kept'])).toEqual(denyServer('kept'))
-    expect(rules('inherit', ['mcp__kept__*'])).toEqual(denyServer('kept'))
+    expect(rules('inherit', ['mcp__kept'])).toEqual([denySkills('kept'), ...denyServer('kept')])
+    expect(rules('inherit', ['mcp__kept__*'])).toEqual([denySkills('kept'), ...denyServer('kept')])
     // The raw segment of the entry is the resource, not its sanitized form.
-    expect(rules('inherit', ['mcp__my.docs'])).toEqual(denyServer('my.docs', 'my_docs'))
+    expect(rules('inherit', ['mcp__my.docs'])).toEqual([
+      denySkills('my.docs'),
+      ...denyServer('my.docs', 'my_docs')
+    ])
     // Claude's normalized spelling of a live `my.docs`: its configured name is denied too.
     expect(rules('inherit', ['mcp__my_docs'], ['my.docs'])).toEqual([
+      denySkills('my.docs'),
+      denySkills('my_docs'),
       deny('my_docs_*'),
       { action: 'opencode_list_mcp_resources', resource: 'my.docs', effect: 'deny' },
       { action: 'opencode_list_mcp_resources', resource: 'my_docs', effect: 'deny' },
@@ -267,6 +279,17 @@ describe('claudeAgentDenyRules', () => {
     ])
     // One denied tool adds only that tool.
     expect(rules('inherit', ['mcp__kept__t'])).toEqual([deny('kept_t')])
+  })
+
+  it('keeps Skill but denies versioned skills from omitted servers under their upstream labels', () => {
+    const out = rules(['Skill', 'mcp__kept', 'mcp__claudeui'], [], ['my/docs', 'kept'])
+    expect(out.filter((rule) => rule.action === 'skill')).toEqual([denySkills('my%2Fdocs')])
+    for (const entries of [
+      ['mcp__docs', 'Skill'],
+      ['Skill', 'mcp__docs']
+    ]) {
+      expect(rules('inherit', entries)).toEqual([deny('skill'), ...denyServer('docs')])
+    }
   })
 
   it('never emits an allow, a bare *, or *_*; never touches external_directory', () => {

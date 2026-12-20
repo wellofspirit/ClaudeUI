@@ -125,6 +125,7 @@ import { isCreatedWorktree } from '../../shared/linked-worktree'
 import { emitEvent, syncSubscriberCount } from '../services/sync-host'
 import { authErrorTranscriptMessage } from '../services/api-error'
 import { opencodeAuthHooks } from './opencode-auth-hooks'
+import { providerAuthSource } from './vendor-auth-methods'
 import type { ItemStreamTarget } from '../shared/sync/item-stream'
 import { BashStreamGate } from './bash-stream-gate'
 import { discoverOpencodeSkills } from './command-skill-discovery'
@@ -188,7 +189,10 @@ import { recordToolOutcome, shellCommandOf, type ToolOutcome } from '../automode
 import { loadSessionConfig } from '../services/ui-config'
 import type { ClaudePermissions, PermissionScope } from '../../shared/types'
 import { blockUsageService } from '../services/block-usage'
-import { opencodeAuthRequiredProviderId } from '../shared-providers/chatgpt-route'
+import {
+  authRequiredProviderId,
+  opencodeAuthRequiredProviderId
+} from '../shared-providers/chatgpt-route'
 import {
   crossEngineDispatcher,
   crossEngineDispatchAvailable
@@ -506,6 +510,14 @@ export class OpencodeSession extends BaseSession {
   private resumeSessionId: string | undefined
   /** The last turn was held before sending for a ChatGPT sign-in (ADR-097 §5). */
   private authHeld = false
+  /** Location-scoped credential decision for this turn, including its terminal events. */
+  private turnAuth?: {
+    providerID: string
+    modelKey: string
+    directory: string
+    bypassVendor: boolean
+  }
+
   /** Construction time: redirect mtimes at or after it are `modifiedSinceSessionStart`.
    *  A resumed session restarts the clock — deliberately conservative. */
   private readonly sessionStartMs = Date.now()
@@ -611,7 +623,10 @@ export class OpencodeSession extends BaseSession {
 
   get status(): SessionStatus {
     const parsed = parseModelString(this._model)
-    const account: AccountRef | null = opencodeAuthProvider.buildAccountRef(parsed.providerID)
+    const account: AccountRef | null = opencodeAuthProvider.buildAccountRef(
+      parsed.providerID,
+      this.bypassVendor(parsed.providerID)
+    )
     return {
       state: this.disconnected ? 'disconnected' : this.isProcessing ? 'running' : 'idle',
       sessionId: this.openSessionId,
@@ -664,6 +679,36 @@ export class OpencodeSession extends BaseSession {
 
   // ── Model ──────────────────────────────────────────────────────────────────
 
+  private bypassVendor(providerID: string): boolean | undefined {
+    return this.turnAuth?.providerID === providerID && this.turnAuth.directory === this.location
+      ? this.turnAuth.bypassVendor
+      : undefined
+  }
+
+  /** Recheck on each new turn and before a post switches the running session's model. */
+  private async checkTurnAuth(client: OpencodeClient, ref: Model_Ref): Promise<string | null> {
+    const { providerID } = ref
+    const directory = this.location
+    const source = await providerAuthSource(client, directory, providerID)
+    if (client !== this.client || this._cancelled) return null
+    // Keep the pre-turn freshness gate on lookup failure, but don't attribute
+    // a later failure to a personal account without a positive vendor read.
+    if (source !== 'identity') {
+      const notice = await opencodeAuthHooks()
+        .beforeTurn(providerID)
+        .catch(() => null)
+      if (notice !== null) return notice
+    }
+    if (client !== this.client || this._cancelled) return null
+    if (directory !== this.location)
+      throw new Error('opencode location changed during authentication')
+    const bypassVendor = source !== 'vendor'
+    const wasBypassed = this.bypassVendor(providerID)
+    this.turnAuth = { providerID, modelKey: this.modelKey(ref), directory, bypassVendor }
+    if (bypassVendor || wasBypassed) this.sendStatus()
+    return null
+  }
+
   private modelRef(): Model_Ref {
     const { providerID, modelID } = parseModelString(this._model)
     return {
@@ -678,9 +723,8 @@ export class OpencodeSession extends BaseSession {
   }
 
   /** Put the chat's model (and reasoning variant) on the opencode session before a request. */
-  private async syncModel(): Promise<void> {
+  private async syncModel(ref = this.modelRef()): Promise<void> {
     if (!this.client || !this.openSessionId) return
-    const ref = this.modelRef()
     const key = this.modelKey(ref)
     if (this.appliedModelKey === key) return
     await this.client.switchModel(this.openSessionId, ref)
@@ -781,9 +825,7 @@ export class OpencodeSession extends BaseSession {
     const gate: { notice: string | null } = { notice: null }
     const establishing = this.establishSession().then(async () => {
       if (!this.client || this._cancelled || !this.openSessionId) return
-      gate.notice = await opencodeAuthHooks()
-        .beforeTurn(this.modelRef().providerID)
-        .catch(() => null)
+      gate.notice = await this.checkTurnAuth(this.client, this.modelRef())
       if (gate.notice !== null) this.authHeld = true
     })
     this.establishingPromise = establishing
@@ -912,7 +954,20 @@ export class OpencodeSession extends BaseSession {
     const client = this.client
     const sessionID = this.openSessionId
     if (!client || !sessionID) throw new Error('opencode session is not connected')
-    await this.syncModel()
+    // Queue and steer posts skip establishSession. Check the exact model we
+    // are about to apply, before switchModel can emit events for it. A held
+    // switch leaves the running turn alone and the queued item unforwarded.
+    const ref = this.modelRef()
+    if (
+      this.turnAuth?.modelKey !== this.modelKey(ref) ||
+      this.turnAuth.directory !== this.location
+    ) {
+      const notice = await this.checkTurnAuth(client, ref)
+      if (notice !== null) throw new Error(notice)
+      if (client !== this.client || sessionID !== this.openSessionId || this._cancelled)
+        throw new Error('opencode session is not connected')
+    }
+    await this.syncModel(ref)
     const files = (attachments ?? []).map((att) => ({
       uri: `data:${att.mediaType};base64,${att.base64Data}`,
       ...(att.fileName ? { name: att.fileName } : {})
@@ -1655,6 +1710,7 @@ export class OpencodeSession extends BaseSession {
         return
       case 'model-selected':
         this.appliedModelKey = this.modelKey(o.model)
+        if (this.turnAuth?.modelKey !== this.appliedModelKey) this.turnAuth = undefined
         return
       case 'session-renamed':
         return
@@ -1680,10 +1736,15 @@ export class OpencodeSession extends BaseSession {
       case 'auth-required': {
         // ADR-068 §4 / ADR-070 §1: one event naming the provider, BEFORE the
         // status leaves `running` (the reducer captures the retry while running).
-        const providerId = opencodeAuthRequiredProviderId(o.vendorId)
+        // A model selected outside our post path may have no ownership decision.
+        // Only a known vendor route can trigger personal ChatGPT recovery.
+        const vendorAuth = this.bypassVendor(o.vendorId) === false
+        const providerId = vendorAuth
+          ? opencodeAuthRequiredProviderId(o.vendorId)
+          : authRequiredProviderId(o.vendorId, undefined, 'opencode')
         this.send('session:auth-required', { providerId, message: o.message })
         // §5 rule 3: refresh and rotate now (the vault decides whether it is ours).
-        opencodeAuthHooks().authFailed(o.vendorId)
+        if (vendorAuth) opencodeAuthHooks().authFailed(o.vendorId)
         this.rememberAndSend(authErrorTranscriptMessage(uuid(), o.message, providerId))
         this.endTurn(o.durationMs, o.sessionId)
         return
@@ -3235,12 +3296,15 @@ export class OpencodeSession extends BaseSession {
       if (approval.toolUseId && !approval.subagent)
         this.sendDenial(approval.toolUseId, 'rule', message)
     }
-    // The user's rules in Claude's spelling, raw (the compiled opencode rules drop a server-form
-    // allow and widen a specifier rule): deny first, the gate's deny, then ask, then allow.
-    const permissions = this.mergedUserPermissions(location)
-    const userRule = sessionToolUserRule(tool, input, permissions, location)
-    if (userRule?.tier === 'deny') {
-      reject(`Denied by permission rule: ${userRule.rule}`)
+    // Only the raw rule can grant (the compiler drops server allows). Keep the
+    // pre-check's restrictions on both aliases: opencode asserts only `*` for MCP.
+    const ctx = this.precheckContext(location)
+    const userRule = sessionToolUserRule(tool, input, ctx.rules, location)
+    const verdict = hostPrecheck(approval, ctx)
+    const denial =
+      userRule?.tier === 'deny' ? userRule.rule : verdict.kind === 'deny' ? verdict.rule : undefined
+    if (denial !== undefined) {
+      reject(`Denied by permission rule: ${denial}`)
       return
     }
     const unscoped =
@@ -3254,7 +3318,7 @@ export class OpencodeSession extends BaseSession {
     }
     // `required` (managed policy) always goes to the human; so does a user ask rule.
     const free =
-      !approval.required &&
+      verdict.kind === 'continue' &&
       userRule?.tier !== 'ask' &&
       (userRule?.tier === 'allow' || decision.behavior === 'allow')
     if (free) {
@@ -3271,18 +3335,18 @@ export class OpencodeSession extends BaseSession {
     )
   }
 
-  private precheckContext(location: string): HostPrecheckContext {
+  private precheckContext(location: string) {
     const permissions = this.mergedUserPermissions(location)
     return {
       mode: this.permissionMode,
-      rules: { deny: permissions.deny, ask: permissions.ask, allow: permissions.allow },
+      rules: permissions,
       cwd: location,
       additionalDirectories: permissions.additionalDirectories,
       userRules: this.userOriginRules(location),
       sessionAllows: this.sessionAllows,
       onError: (err) =>
         logger.warn('OpencodeSession', `host pre-check failed — asking the human: ${errText(err)}`)
-    }
+    } satisfies HostPrecheckContext
   }
 
   /** The subagent call that spawned a child (its 2.x input: `agent`, `description`, `prompt`). */
@@ -3626,10 +3690,11 @@ export class OpencodeSession extends BaseSession {
     modelID: string,
     cost: number,
     tokens: OpencodeStepUsage['tokens'],
-    context: boolean
+    context: boolean,
+    bypassVendor = this.bypassVendor(providerID)
   ): void {
     this.liveUsage.push({
-      inputs: opencodeCostInputs(providerID, modelID, tokens, cost),
+      inputs: opencodeCostInputs(providerID, modelID, tokens, cost, bypassVendor),
       modelId: modelID,
       engineCostUsd: cost,
       tokens: tokensOf(tokens)
@@ -3649,9 +3714,13 @@ export class OpencodeSession extends BaseSession {
     const providerID = u.model?.providerID ?? fallback.providerID
     const modelID = u.model?.id ?? fallback.modelID
     const child = u.ownerToolUseId !== undefined
-    this.addLiveUsage(providerID, modelID, u.cost, u.tokens, !child)
-    const account = opencodeAuthProvider.buildAccountRef(providerID)
-    const identity: AccountIdentity = opencodeAuthProvider.accountIdentity(providerID)
+    // A child may use a different provider or location; even the parent can
+    // switch models while a step is running. The step's own row is authoritative.
+    const bypassVendor =
+      !u.credentialID || !opencodeAuthProvider.matchesActiveCredential(providerID, u.credentialID)
+    this.addLiveUsage(providerID, modelID, u.cost, u.tokens, !child, bypassVendor)
+    const account = opencodeAuthProvider.buildAccountRef(providerID, bypassVendor)
+    const identity: AccountIdentity = opencodeAuthProvider.accountIdentity(providerID, bypassVendor)
     const t = tokensOf(u.tokens)
     recordUsageEvent({
       engineId: 'opencode',
@@ -3766,7 +3835,10 @@ export class OpencodeSession extends BaseSession {
   private sendMetering(): void {
     try {
       const parsed = parseModelString(this._model)
-      const account = opencodeAuthProvider.buildAccountRef(parsed.providerID)
+      const account = opencodeAuthProvider.buildAccountRef(
+        parsed.providerID,
+        this.bypassVendor(parsed.providerID)
+      )
       const { input, output, cacheWrite, cacheRead } = this.sumLiveTokens()
       const snapshot: MeteringSnapshot = {
         engineId: 'opencode',

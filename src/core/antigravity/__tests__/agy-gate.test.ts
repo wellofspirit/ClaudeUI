@@ -53,6 +53,7 @@ import {
   agyHooksEntry
 } from '../agy-hook-source'
 import { agyMcpConfigPath } from '../agy-mcp-config'
+import { argsHash } from '../agy-hosted-records'
 import { AGY_REC_COMMAND, AGY_REC_KEY, agyRecordEntry } from '../agy-record-source'
 import { agyHooksPath } from '../agy-hooks-file'
 import { rules } from './agy-gate-fixture'
@@ -507,6 +508,36 @@ describe('AgyGate', () => {
   function hostedCall(name = 'mcp_claudeui_render_mermaid') {
     return { ...payload(''), stepIdx: 2, toolCall: { id: 'call_1', name, args: {} } }
   }
+  it('a scoped dispatch ask under Auto requires a human grant for that live call, once', async () => {
+    const rule = 'mcp__claude-ui-collab__dispatch_agent(engine:p*)'
+    const { gate } = make(
+      { ...hostedLive, mode: 'auto', agyAuto: true, agyMode: 'auto' },
+      vi.fn(),
+      gem,
+      rules({ allow: ['mcp__claudeui'], ask: [rule] })
+    )
+    const call = hostedCall('mcp_claudeui_dispatch_agent')
+    const { name, id } = call.toolCall
+    const args = { engine: 'pi', prompt: 'review', description: 'Review changes' }
+    call.toolCall.args = args
+    expect(gate.decide(call).decision).toBe('force_ask')
+    expect(gate.cardFor({ name, toolCallId: id, rawInput: args })).toMatchObject({
+      ours: true,
+      decision: 'force_ask',
+      decisionReason: expect.stringContaining(rule)
+    })
+    const query = {
+      conversationId: ROOT,
+      stepIdx: call.stepIdx,
+      bare: 'dispatch_agent',
+      argsHash: argsHash(args)
+    }
+    const acp = { get: () => ({ name, rawInput: args, terminal: false }), waitFor: vi.fn() }
+    expect(await gate.records.consume(query, acp)).toBeNull()
+    expect(gate.approveHosted(id)).toBe(true)
+    expect(await gate.records.consume(query, acp)).toEqual({ toolCallId: id })
+    expect(await gate.records.consume(query, acp)).toBeNull()
+  })
   it('a second hook request for a hosted id (even another tool) denies and trips', () => {
     const { gate, onTrip } = make(hostedLive)
     expect(gate.decide(hostedCall()).decision).toBe('auto_approve')

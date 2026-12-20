@@ -53,6 +53,7 @@ import type {
 } from './protocol-v2/openapi'
 import { logger } from '../services/logger'
 import { OpencodeCredentialCleanupError } from './credential-cleanup-error'
+import { isSharedIdentity } from './vendor-auth-methods'
 import { writeJsonAtomic } from '../services/write-json-atomic'
 import { logSafeError } from '../services/redact-secrets'
 import { accountIdentityFromAuthEntry } from '../auth/account-identity'
@@ -173,6 +174,8 @@ export type ClaudeuiTokenCheck = (refreshToken: string) => boolean | Promise<boo
 
 /** What one integration looks like from ClaudeUI — never a secret. */
 export interface IntegrationCredentialState {
+  /** Non-secret row id for matching a step to this snapshot's account. */
+  readonly activeCredentialID?: string
   /**
    * The type of the row opencode uses (its active row), when there is one.
    * `external` is a reference to a credential source managed outside the store
@@ -283,6 +286,16 @@ export function chatgptRealExpiry(access: string, fallback: number): number {
 
 const slotKey = (integrationID: string, kind: CredentialKind): string => `${integrationID}:${kind}`
 
+// The global credential list also holds company identities. Keep those out of
+// vendor snapshots, adoption (including late labels), cleanup and every Remove.
+async function vendorRows(api: CredentialApi): Promise<readonly Credential_Entry[]> {
+  return (await api.list()).filter((row) => !isSharedIdentity(row.integrationID))
+}
+
+function requireVendor(integrationID: string): void {
+  if (isSharedIdentity(integrationID)) throw new Error('Shared identities are managed by opencode.')
+}
+
 /**
  * The slot a value could fill. An `external` reference fills none: ClaudeUI
  * only ever writes keys and ChatGPT sign-ins, so such a row is always the user's.
@@ -358,7 +371,7 @@ export function snapshotOf(
   for (const [integrationID, list] of byIntegration) {
     const active = list.find((row) => row.active)
     integrations.set(integrationID, {
-      ...(active ? { activeType: activeTypeOf(active.value) } : {}),
+      ...(active ? { activeCredentialID: active.id, activeType: activeTypeOf(active.value) } : {}),
       activeOwned: !!active && owned(active.id),
       ownKey: list.some((row) => inSlot(row, integrationID, 'key')),
       ownOauth: list.some((row) => inSlot(row, integrationID, 'oauth')),
@@ -578,13 +591,14 @@ export class OpencodeCredentialStore {
    * row active before it — the one to give the slot back to.
    */
   async prepareSignin(integrationID: string): Promise<{ label: string; previousActive?: string }> {
+    requireVendor(integrationID)
     const hex = randomBytes(8).toString('hex')
     const label = `${SIGNIN_LABEL_PREFIX}${hex}`
     let previousActive: string | undefined
     if (this.available())
       previousActive = await this.exclusive(async (api) => {
         const owned = this.ownedBy()
-        const active = (await api.list()).find(
+        const active = (await vendorRows(api)).find(
           (row) => row.integrationID === integrationID && row.active
         )
         return active && !owned(active.id) ? active.id : undefined
@@ -617,7 +631,7 @@ export class OpencodeCredentialStore {
       const known = this.readLabels().find(
         (entry) => entry.integrationID === integrationID && entry.hex === hex
       )
-      return this.adoptRow(api, await api.list(), {
+      return this.adoptRow(api, await vendorRows(api), {
         integrationID,
         hex,
         at: known?.at ?? this.now(),
@@ -690,7 +704,7 @@ export class OpencodeCredentialStore {
     if (fresh.length !== pending.length)
       this.writeLabels(labels.filter((entry) => entry.id || fresh.includes(entry)))
     if (fresh.length === 0) return
-    const rows = await api.list()
+    const rows = await vendorRows(api)
     let adopted = false
     for (const entry of fresh) if (await this.adoptRow(api, rows, entry)) adopted = true
     if (adopted) this.notify()
@@ -709,7 +723,7 @@ export class OpencodeCredentialStore {
   async deleteProvenCopies(api: CredentialApi, context: string): Promise<number> {
     const check = this.isClaudeuiToken
     if (!check) return 0
-    const rows = await api.list()
+    const rows = await vendorRows(api)
     const copies: Credential_Entry[] = []
     for (const row of rows) if (await this.isCopy(row, check)) copies.push(row)
     // Inactive first: deleting an active one promotes another, maybe a copy.
@@ -728,7 +742,7 @@ export class OpencodeCredentialStore {
         count: copies.length,
         ids: copies.map((r) => r.id)
       })
-      this.cached = snapshotOf(await api.list(), this.now(), this.ownedBy())
+      this.cached = snapshotOf(await vendorRows(api), this.now(), this.ownedBy())
       this.notify()
     }
     // The deletions went through: the cleanup HAS succeeded in this process, whichever
@@ -745,7 +759,7 @@ export class OpencodeCredentialStore {
   async readActiveKeys(): Promise<Map<string, string>> {
     if (!this.available()) return new Map()
     return this.exclusive(async (api) => {
-      const rows = await api.list()
+      const rows = await vendorRows(api)
       this.cached = snapshotOf(rows, this.now(), this.ownedBy())
       const keys = new Map<string, string>()
       for (const row of rows)
@@ -792,7 +806,7 @@ export class OpencodeCredentialStore {
   async snapshot(): Promise<CredentialSnapshot | null> {
     if (!this.available()) return this.cached
     return this.exclusive(async (api) => {
-      this.cached = snapshotOf(await api.list(), this.now(), this.ownedBy())
+      this.cached = snapshotOf(await vendorRows(api), this.now(), this.ownedBy())
       return this.cached
     })
   }
@@ -813,6 +827,7 @@ export class OpencodeCredentialStore {
    * took the slot meanwhile). Resolves whether anything changed.
    */
   async vendKey(integrationID: string, key: string): Promise<boolean> {
+    requireVendor(integrationID)
     return this.vend(integrationID, 'key', credentialStem(integrationID), {
       matches: (value) => value.type === 'key' && value.key === key,
       value: () => ({ type: 'key', key }),
@@ -942,6 +957,7 @@ export class OpencodeCredentialStore {
    * Resolves the deleted ids.
    */
   async removeIntegration(integrationID: string, context: string): Promise<string[]> {
+    requireVendor(integrationID)
     if (!this.available()) throw new Error('opencode is not installed — nothing to remove.')
     const deleted: string[] = []
     // A zero-row Remove still corrects a stale view (the rows went elsewhere),
@@ -954,7 +970,7 @@ export class OpencodeCredentialStore {
       await this.exclusive(async (api) => {
         if (await this.claimedBySharedRoute?.(integrationID))
           throw new Error(SHARED_ROUTE_CLAIM_MESSAGE)
-        const all = await api.list()
+        const all = await vendorRows(api)
         const rows = all
           .filter((row) => row.integrationID === integrationID)
           .sort((a, b) => Number(a.active) - Number(b.active))
@@ -986,7 +1002,11 @@ export class OpencodeCredentialStore {
             // ChatGPT token this process vended may be gone with its row.
             if (integrationID === CHATGPT_INTEGRATION_ID) this.vended = null
             const left = all.filter((row) => !deleted.includes(row.id))
-            this.cached = snapshotOf(await api.list().catch(() => left), this.now(), this.ownedBy())
+            this.cached = snapshotOf(
+              await vendorRows(api).catch(() => left),
+              this.now(),
+              this.ownedBy()
+            )
           }
         }
         // Only a removal that went all the way forgets ClaudeUI's records.
@@ -1119,7 +1139,7 @@ export class OpencodeCredentialStore {
   /** After a corrupt record file: every slot holding a `cred_claudeui_*` row is ClaudeUI's again. */
   private async rebuildRecords(api: CredentialApi): Promise<void> {
     const records = this.memory.read()
-    const rows = await api.list()
+    const rows = await vendorRows(api)
     for (const row of rows) {
       if (!isClaudeuiCredentialId(row.id)) continue
       const kind = kindOf(row.value)
@@ -1185,7 +1205,7 @@ export class OpencodeCredentialStore {
         current?.previousActive ? { previousActive: current.previousActive } : {}
       )
     const changed = await this.exclusive(async (api) => {
-      const rows = await api.list()
+      const rows = await vendorRows(api)
       const slot = this.slotRows(rows, integrationID, kind)
       if (spec.stale?.(slot)) return false
       const active = rows.find((row) => row.integrationID === integrationID && row.active)
@@ -1214,7 +1234,7 @@ export class OpencodeCredentialStore {
         await api.remove(stale.id)
         changed = true
       }
-      this.cached = snapshotOf(changed ? await api.list() : rows, this.now(), this.ownedBy())
+      this.cached = snapshotOf(changed ? await vendorRows(api) : rows, this.now(), this.ownedBy())
       return changed
     }, record)
     if (changed) this.notify()
@@ -1260,7 +1280,7 @@ export class OpencodeCredentialStore {
   ): Promise<boolean> {
     const key = slotKey(integrationID, kind)
     const record = this.memory.read()[key]
-    const rows = await api.list()
+    const rows = await vendorRows(api)
     const slot = this.slotRows(rows, integrationID, kind)
     if (slot.length === 0) {
       this.updateRecord(key, () => null)
@@ -1329,7 +1349,7 @@ export class OpencodeCredentialStore {
       const removed = new Set(slot.map((row) => row.id))
       this.writeLabels(this.readLabels().filter((entry) => !entry.id || !removed.has(entry.id)))
     }
-    this.cached = snapshotOf(await api.list(), this.now(), this.ownedBy())
+    this.cached = snapshotOf(await vendorRows(api), this.now(), this.ownedBy())
     return true
   }
 }

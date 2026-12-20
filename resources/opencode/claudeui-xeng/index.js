@@ -27,9 +27,8 @@
 //    PATCHed), read from opencode itself by session id, and keeps the
 //    STRICTER of the two. It only ever tightens: allow → ask/deny, never back.
 //    opencode runs the hook only when its own deny check found no deny. For a
-//    subagent child it also holds the child's agent's OWN rules alone, so a
-//    parent allow can never outrank the agent's deny (the create → PATCH
-//    window, and denies the agent carves itself).
+//    subagent it also holds each subagent's OWN rules on the path to the
+//    root, including during the create → PATCH window.
 // 4. MCP servers from the user's own opencode config are declared directly
 //    (`codemode: false`), not behind Code Mode's `execute`, which ClaudeUI
 //    hides (its runtime has an ungated `fetch`). A config overlay cannot do it:
@@ -87,12 +86,13 @@ const DISPATCH_TOOL = 'claudeui_dispatch_agent'
 const STAMPED_TOOLS = new Set([DISPATCH_TOOL, 'claudeui_generate_image', 'claudeui_generate_video'])
 const SUBAGENT_TOOL = 'subagent'
 const LIST_MODELS_TOOL = 'claudeui_list_models'
+const NATIVE_MODELS_TOOL = 'opencode_models'
 const WORKTREE_REMOVE_TOOL = 'opencode_worktree_remove'
 const WORKTREE_REMOVE_MESSAGE =
   'ClaudeUI manages worktrees; opencode_worktree_remove is disabled in ClaudeUI sessions.'
 
 /** opencode's `Wildcard.match` (core/src/util/wildcard.ts), verbatim in behaviour. */
-export function wildcardMatch(input, pattern, platform = process.platform) {
+export function wildcardMatch(input, pattern, platform = process.platform, ignoreCase = false) {
   const normalized = String(input).replaceAll('\\', '/')
   let escaped = String(pattern)
     .replaceAll('\\', '/')
@@ -100,7 +100,9 @@ export function wildcardMatch(input, pattern, platform = process.platform) {
     .replace(/\*/g, '.*')
     .replace(/\?/g, '.')
   if (escaped.endsWith(' .*')) escaped = escaped.slice(0, -3) + '( .*)?'
-  return new RegExp('^' + escaped + '$', platform === 'win32' ? 'si' : 's').test(normalized)
+  return new RegExp('^' + escaped + '$', platform === 'win32' || ignoreCase ? 'si' : 's').test(
+    normalized
+  )
 }
 
 const STRICTNESS = { allow: 0, ask: 1, deny: 2 }
@@ -118,6 +120,9 @@ export function stricter(a, b) {
  */
 export function evaluateConfigured(rules, action, resources, platform = process.platform) {
   const list = Array.isArray(resources) && resources.length > 0 ? resources : ['*']
+  // As in the host's foldsResourceCase: on macOS local path resources
+  // ignore case, including a deny absent from the child's session snapshot.
+  const fold = platform === 'darwin' && ['external_directory', 'read', 'edit'].includes(action)
   let verdict = 'allow'
   for (const resource of list) {
     let effect = 'ask'
@@ -126,7 +131,7 @@ export function evaluateConfigured(rules, action, resources, platform = process.
       if (
         rule &&
         wildcardMatch(action, rule.action, platform) &&
-        wildcardMatch(resource, rule.resource, platform)
+        wildcardMatch(resource, rule.resource, platform, fold)
       ) {
         effect = rule.effect
         break
@@ -144,48 +149,62 @@ const MISSING_AGENT = [{ action: '*', resource: '*', effect: 'deny' }]
 const unwrap = (response) =>
   response && typeof response === 'object' && 'data' in response ? response.data : response
 
-/**
- * The configured ruleset of a permission check: the agent's rules (the event's
- * agent, else the session's, else opencode's default agent — `Agent.list`
- * puts it first), then the session's. Read from opencode by id — never from
- * anything the model wrote. `child` = the session is a subagent's
- * (`parentID`), whose agent's own rules are evaluated alone as well.
- */
-async function configuredRules(ctx, event) {
-  const session = unwrap(await ctx.session.get({ sessionID: event.sessionID }))
-  const agentID = event.agent ?? session?.agent
+/** Agent.list puts opencode's default agent first. */
+async function agentPermissions(ctx, agentID) {
   const agent = agentID
     ? unwrap(await ctx.agent.get({ agentID }))
     : (unwrap(await ctx.agent.list({})) ?? [])[0]
-  const agentRules = Array.isArray(agent?.permissions) ? agent.permissions : MISSING_AGENT
-  const sessionRules = Array.isArray(session?.permissions) ? session.permissions : []
-  return { agentRules, sessionRules, child: typeof session?.parentID === 'string' }
+  return Array.isArray(agent?.permissions) ? agent.permissions : MISSING_AGENT
 }
 
 /**
  * The `permission.evaluate` hook: keep the stricter of opencode's effect and
- * the configured-rules verdict. A failure to read the rules answers `ask`
+ * the configured-rules verdict. A failed initial read answers `ask`
  * (fail toward the human), still never looser than opencode's own effect.
  *
- * A subagent child (ADR-097 §3, S5 review #1): a child is created with the
- * PARENT's whole session ruleset, which comes after its agent's rules, so a
- * parent allow outranks the agent's own deny until ClaudeUI PATCHes the
- * child — and for a deny the agent carves itself (`git *` deny, then
- * `git status*` allow), the child ruleset cannot restore it at all. So for a
- * child the agent's OWN rules are evaluated alone on every call, allows
- * included: their `deny` is a deny, their `ask` turns an allow into an ask.
- * The agent's own verdict is the floor; it never loosens anything.
+ * A child inherits only a snapshot of its parent's SESSION rules. Neither
+ * before nor after PATCH does it encode all the agent's asks and carved
+ * denies. Walk real parentIDs on every check (including resumes and agent
+ * switches), evaluating each subagent independently: `git status` may carve
+ * its own agent's `git *` deny but never another agent's. The primary
+ * agent's rules are not inherited. A broken ancestry fails closed.
  */
 export async function tightenToConfigured(ctx, event) {
   if (!event || event.effect === 'deny') return
+  const evaluate = (rules) => evaluateConfigured(rules, event.action, event.resources)
+  let session
   let verdict
   try {
-    const { agentRules, sessionRules, child } = await configuredRules(ctx, event)
-    verdict = evaluateConfigured([...agentRules, ...sessionRules], event.action, event.resources)
-    if (child)
-      verdict = stricter(verdict, evaluateConfigured(agentRules, event.action, event.resources))
+    session = unwrap(await ctx.session.get({ sessionID: event.sessionID }))
+    const rules = await agentPermissions(ctx, event.agent ?? session.agent)
+    verdict = evaluate([...rules, ...(session.permissions ?? [])])
+    // The wildcard MCP fallback (permission-v2.ts) reaches servers absent
+    // from discovery. Its session ask must not reopen a primary agent deny.
+    const fallbackAsk =
+      verdict === 'ask' &&
+      event.resources?.includes('*') &&
+      session.permissions?.some(
+        (r) => r.resource === '?' && r.effect === 'ask' && wildcardMatch(event.action, r.action)
+      )
+    if (session.parentID || event.action === NATIVE_MODELS_TOOL || fallbackAsk) {
+      verdict = stricter(verdict, evaluate(rules))
+    }
+    if (session.parentID) {
+      const seen = new Set([event.sessionID])
+      while (session.parentID && verdict !== 'deny') {
+        const sessionID = session.parentID
+        if (seen.has(sessionID)) throw new Error('Cyclic session ancestry')
+        seen.add(sessionID)
+        const parent = unwrap(await ctx.session.get({ sessionID }))
+        if (parent?.id !== sessionID) throw new Error('Missing parent session')
+        if (!parent.parentID) break
+        if (!parent.agent) throw new Error('Missing parent subagent')
+        verdict = stricter(verdict, evaluate(await agentPermissions(ctx, parent.agent)))
+        session = parent
+      }
+    }
   } catch {
-    verdict = 'ask'
+    verdict = session?.parentID || event.action === NATIVE_MODELS_TOOL ? 'deny' : 'ask'
   }
   event.effect = stricter(event.effect, verdict)
 }
@@ -370,6 +389,21 @@ export default {
     await ctx.tool.hook('execute.before', async (event) => {
       if (!event) return
       if (event.tool === WORKTREE_REMOVE_TOOL) throw new Error(WORKTREE_REMOVE_MESSAGE)
+      // A resource-scoped MCP ask can make this direct lookup visible again.
+      // Unlike an MCP tool it never calls permission.assert. Enforce configured
+      // denies here; ordinary model listings still need no approval.
+      if (event.tool === NATIVE_MODELS_TOOL) {
+        const check = {
+          sessionID: event.sessionID,
+          agent: event.agent,
+          action: event.tool,
+          resources: ['*'],
+          effect: 'allow'
+        }
+        await tightenToConfigured(ctx, check)
+        if (check.effect === 'deny') throw new Error('Permission denied for opencode_models')
+        return
+      }
       if (event.tool === SUBAGENT_TOOL) return gateSubagentModel(ctx, event, allowlist)
       if (!STAMPED_TOOLS.has(event.tool)) return
       const input = event.input && typeof event.input === 'object' ? event.input : {}

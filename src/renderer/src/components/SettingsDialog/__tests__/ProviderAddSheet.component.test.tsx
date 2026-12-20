@@ -217,6 +217,15 @@ const catalogRow = (id: string): HTMLElement =>
 // ── Opening ──────────────────────────────────────────────────────────
 
 describe('opening', () => {
+  it('does not turn a shared identity into an API-key candidate', async () => {
+    const company = catalogEntry({ id: 'company', name: 'Company', authMethods: [] })
+    company.actions.canSetCredential = false
+    catalog.push(company)
+    await openAddSheet()
+    expect(catalogIds()).toContain('groq')
+    expect(catalogIds()).not.toContain('company')
+  })
+
   it('opens on the header action’s window event', async () => {
     render(<ProviderList />)
     await screen.findAllByTestId('ProviderList.row')

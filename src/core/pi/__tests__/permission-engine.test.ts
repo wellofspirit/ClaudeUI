@@ -39,7 +39,6 @@ import {
   PLAN_MODE_DENY_REASON,
   PLAN_MODE_DENY_REASON_NO_EXIT_TOOL,
   PLAN_EXIT_OUTSIDE_PLAN_REASON,
-  sessionToolDenyRule,
   sessionToolUserRule
 } from '../permission-engine'
 import { piMcpRuleKey } from '../pi-mcp-bridge'
@@ -500,22 +499,76 @@ describe('decide — PI_AUTO_ALLOW_HOSTED_TOOLS (M4a)', () => {
     ).toBe('deny')
   })
 
-  it('checks deny rules BEFORE the hosted-tool auto-allow short-circuit (source-order guard)', () => {
-    // No CLAUDE_TOOL_TO_KIND entry maps to diagram/mockup/task today, so a
-    // REAL conflicting deny rule can't be constructed through the public
-    // rules() shape to exercise "deny still wins" behaviorally — assert the
-    // source ordering directly instead (mirrors pi-bridge-source.test.ts's
-    // skillEnvIdx/earlyReturnIdx technique for the identical "can't observe
-    // through the public API yet" situation).
-    // The ladder itself lives in decideWithSource now (decide() is its
-    // provenance-free projection) — read the source that actually orders it.
-    const src = decideWithSource.toString()
-    const denyIdx = src.indexOf('ctx.rules.deny')
-    const autoAllowIdx = src.indexOf('PI_AUTO_ALLOW_HOSTED_TOOLS')
-    expect(denyIdx).toBeGreaterThan(-1)
-    expect(autoAllowIdx).toBeGreaterThan(-1)
-    expect(denyIdx).toBeLessThan(autoAllowIdx)
+  it.each([
+    ['render_mermaid', 'claude-ui'],
+    ['create_mockup', 'claude-ui-mockup'],
+    ['show_mockup', 'claude-ui-mockup'],
+    ['dispatch_agent', 'claude-ui-collab'],
+    ['generate_video', 'claude-ui-media']
+  ])('honors explicit MCP deny and ask before shortcuts for %s', (name, server) => {
+    const deny = `mcp__${server}__${name}(title:red)`
+    const ask = `mcp__${server}__*(title:r*)`
+    const ctx = {
+      mode: 'bypassPermissions',
+      rules: rules({ deny: [deny], ask: [ask] }),
+      sessionAllows: new Set([name]),
+      mcpRuleKey: piMcpRuleKey
+    }
+    expect(decideWithSource(name, { title: 'red' }, ctx)).toEqual({
+      decision: 'deny',
+      source: 'deny-rule',
+      rule: deny
+    })
+    expect(decideWithSource(name, { title: 'rose' }, ctx)).toEqual({
+      decision: 'ask',
+      source: 'ask-rule',
+      rule: ask
+    })
+    expect(decide(name, { title: 'blue' }, ctx)).toBe('allow')
   })
+
+  it.each([
+    'session_message',
+    'render_mermaid',
+    'create_mockup',
+    'dispatch_agent',
+    'generate_image'
+  ])('applies global MCP restrictions to bare %s, including input scopes', (name) => {
+    const ctx = {
+      mode: 'bypassPermissions',
+      sessionAllows: new Set([name]),
+      mcpRuleKey: piMcpRuleKey
+    }
+    for (const tier of ['deny', 'ask'] as const) {
+      for (const rule of ['mcp__*', 'mcp__*(text:r*)']) {
+        const restricted = { ...ctx, rules: rules({ [tier]: [rule] }) }
+        expect(decideWithSource(name, { text: 'red' }, restricted)).toEqual({
+          decision: tier,
+          source: `${tier}-rule`,
+          rule
+        })
+        expect(decide(name, { text: 'blue' }, restricted)).toBe(rule === 'mcp__*' ? tier : 'allow')
+        expect(decide('list_models', {}, restricted)).toBe('allow')
+      }
+    }
+  })
+
+  it.each(['mcp__claude-ui-collab', 'mcp__*', 'mcp__*(prompt:r*)'])(
+    'does not turn %s into an allow for dispatch',
+    (rule) => {
+      expect(
+        decide(
+          'dispatch_agent',
+          { prompt: 'red' },
+          {
+            mode: 'default',
+            rules: rules({ allow: [rule] }),
+            sessionAllows: NO_SESSION_ALLOWS
+          }
+        )
+      ).toBe('ask')
+    }
+  )
 })
 
 describe('decide — deny > ask > allow precedence', () => {
@@ -1505,8 +1558,8 @@ describe('withoutAllowRules — the auto-mode allow filter', () => {
 
 /**
  * Slice 4b guard. Claude's MCP rule vocabulary is `mcp__<server>` (every tool
- * on one server) and `mcp__<server>__<tool>` (one tool); neither takes a
- * specifier. Before this slice `ruleMatchesTool` mapped a rule's tool name
+ * on one server) and `mcp__<server>__<tool>` (one tool). Before this
+ * slice `ruleMatchesTool` mapped a rule's tool name
  * through CLAUDE_TOOL_TO_KIND, which lists only Bash/Edit/Write/Read/Grep/
  * Glob/LS — so every `mcp__…` rule a user wrote was inert on this engine, in
  * every tier, and an MCP tool call fell straight through to the mode base.
@@ -1558,14 +1611,35 @@ describe('decide — MCP rules in Claude vocabulary (Slice 4b)', () => {
     expect(decide('mcp__probe__pong', {}, ctx({ allow: ['mcp__probe__ping'] }))).toBe('ask')
   })
 
-  it('leaves non-MCP tool names and specifier forms exactly as they were', () => {
+  it('never grants a parameter-scoped MCP allow', () => {
     // A bare `Bash` rule still matches bash and only bash.
     expect(decide('mcp__probe__ping', {}, ctx({ allow: ['Bash'] }))).toBe('ask')
-    // Claude has no specifier form for MCP rules; one is not invented here.
+    expect(
+      decide('mcp__probe__ping', { text: 'red' }, ctx({ allow: ['mcp__probe__ping(text:r*)'] }))
+    ).toBe('ask')
     expect(decide('mcp__probe__ping', {}, ctx({ allow: ['mcp__probe__ping(x)'] }))).toBe('ask')
     // …but `(*)`/`()` collapse to a whole-tool rule in parseClaudeRule, so they
     // keep the meaning a user reading Claude's own syntax would expect.
     expect(decide('mcp__probe__ping', {}, ctx({ allow: ['mcp__probe__ping(*)'] }))).toBe('allow')
+  })
+
+  it('sanitizes only the name; deny > ask > whole-tool allow, with an unknown field restricted', () => {
+    const name = 'mcp__my_server__ping'
+    const rule = 'mcp__my-server__ping'
+    const deny = `${rule}(text:r-d)`
+    const ask = `${rule}(text:r*)`
+    const check = (input: Record<string, unknown>) =>
+      decideWithSource(name, input, {
+        ...ctx({ allow: [rule], deny: [deny], ask: [ask] }),
+        mcpRuleKey: piMcpRuleKey
+      })
+    expect(check({ text: 'r-d' })).toEqual({ decision: 'deny', source: 'deny-rule', rule: deny })
+    expect(check({ text: 'r_d' })).toEqual({ decision: 'ask', source: 'ask-rule', rule: ask })
+    expect(check({ text: 'blue' })).toEqual({ decision: 'allow', source: 'allow-rule', rule })
+    expect(check({})).toEqual({ decision: 'deny', source: 'deny-rule', rule: deny })
+    expect(decide('mcp__probe__ping', {}, ctx({ deny: ['mcp__probe__ping(text:red'] }))).toBe(
+      'deny'
+    )
   })
 
   it('scopes "allow for this session" to the full mcp tool name', () => {
@@ -2129,35 +2203,22 @@ describe('the session tools in the pi ladder', () => {
     expect(piToolKind('claudeui_session_start')).toBe('unknown')
   })
 
-  describe('sessionToolDenyRule — the user deny written in the Claude spelling holds on pi', () => {
-    it.each([
-      ['the tool', 'mcp__claude-ui-sessions__session_start'],
-      ['the server', 'mcp__claude-ui-sessions'],
-      ['the server, star form', 'mcp__claude-ui-sessions__*']
-    ])('a deny for %s names the rule', (_label, rule) => {
-      expect(sessionToolDenyRule('session_start', {}, rules({ deny: [rule] }))).toBe(rule)
-    })
-
-    it('only a deny counts: ask and allow rules, other tools and other servers do not', () => {
-      expect(
-        sessionToolDenyRule(
-          'session_start',
-          {},
-          rules({
-            ask: ['mcp__claude-ui-sessions'],
-            allow: ['mcp__claude-ui-sessions__session_start'],
-            deny: ['mcp__claude-ui-sessions__session_stop', 'mcp__other', 'Bash']
-          })
-        )
-      ).toBeUndefined()
-    })
-
-    it('is blind to the mode and to a plan-mode base: it reports user rules, nothing else', () => {
-      expect(sessionToolDenyRule('session_list', {}, rules())).toBeUndefined()
-    })
-  })
-
   describe('sessionToolUserRule — the user rules for a session tool, by tier', () => {
+    it('a scoped rule can restrict a session call but cannot lift the gate, even on an exact hit', () => {
+      const rule = 'mcp__claude-ui-sessions__session_message(session:s-a)'
+      const input = { session: 's-a', message: 'hi' }
+      expect(
+        sessionToolUserRule('session_message', input, rules({ allow: [rule] }))
+      ).toBeUndefined()
+      for (const tier of ['deny', 'ask'] as const) {
+        const policy = rules({ [tier]: [rule], allow: ['mcp__claude-ui-sessions'] })
+        expect(sessionToolUserRule('session_message', input, policy)).toEqual({ tier, rule })
+        expect(sessionToolUserRule('session_message', { session: 's-b' }, policy)?.tier).toBe(
+          'allow'
+        )
+      }
+    })
+
     it.each([
       ['the tool', 'mcp__claude-ui-sessions__session_message'],
       ['the server', 'mcp__claude-ui-sessions'],

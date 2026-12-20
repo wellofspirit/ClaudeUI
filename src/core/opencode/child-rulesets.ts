@@ -8,7 +8,7 @@
  * PATCHes `childSessionRuleset(parent, agent)` onto it — on
  * `session.created{parentID}`, on the child's `session.agent.selected` and on
  * every parent re-apply (the child's copy is a snapshot). The `claudeui-xeng`
- * plugin holds the agent's own rules meanwhile; {@link
+ * plugin holds every subagent's own rules on the path to the root; {@link
  * ChildRulesetKeeper.refusal} is the host's backstop for an ask that comes
  * before the PATCH (or that the agent carves itself).
  *
@@ -342,17 +342,26 @@ export class ChildRulesetKeeper {
   }
 
   /**
-   * S6 backstop: the reject message for a child's ask its OWN agent denies
-   * (the window before the child's ruleset PATCH lands, or a deny the agent
-   * carves itself), or for any ask of a child whose PATCH failed; undefined
-   * when the keeper has nothing to say.
+   * Backstop for an ask before PATCH or a deny carved by the agent itself.
+   * A descendant cannot escape an intermediate agent's refusal.
    */
   refusal(
     approval: { toolName: string; patterns?: readonly string[] },
     childID: string
   ): string | undefined {
-    const child = this.children.get(childID)
-    if (!child) return undefined
+    let child = this.children.get(childID)
+    while (child) {
+      const reason = this.refusalAt(approval, child)
+      if (reason) return reason
+      child = this.children.get(child.parentID)
+    }
+    return undefined
+  }
+
+  private refusalAt(
+    approval: { toolName: string; patterns?: readonly string[] },
+    child: ChildSession
+  ): string | undefined {
     if (this.offLocation(child, false)) {
       logger.info(
         this.host.logSource,

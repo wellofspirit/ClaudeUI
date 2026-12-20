@@ -97,7 +97,7 @@ describe('buildServerEnv', () => {
 
   it('replaces inherited flag overrides with the managed server exclusions', () => {
     const env = buildServerEnv({ PATH: '/bin', OPENCODE_FLAGS: 'all' }, 'pw', '{}')
-    expect(env.OPENCODE_FLAGS).toBe('-home_memory,-identities,-env_secrets')
+    expect(env.OPENCODE_FLAGS).toBe('-home_memory,-env_secrets,-subagent_join,-codemode_wait')
   })
 
   it('never overrides the data dir (ADR-097 §6: shared with the user)', () => {

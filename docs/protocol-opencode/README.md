@@ -14,14 +14,14 @@ imported from `auth.json` (`credential-store.ts`).
 
 ## Pin
 
-- opencode **2.5.1**, tag `v2.5.1`, commit `d98c6c183c72d0f9aa66108721b2a27c04936df2` (verified
-  against upstream's tag). The wire types come from the spec the 2.5.1 binary
+- opencode **2.6.5**, tag `v2.6.5`, commit `224ee6e2b793f63aec5e52a31f3a96ae7349a738` (verified
+  against upstream's tag). The wire types come from the spec the 2.6.5 binary
   SERVES, not from upstream's committed `packages/protocol/openapi.json` (see Generated types;
-  at 2.5.1, the served spec differs from the committed one in 16 added, 2 removed and 53 changed
-  components, plus 100 changed operations: informational —
+  at 2.6.5, the served spec differs from the committed one in 16 added, 2 removed and 53 changed
+  components, plus 102 changed operations: informational —
   upstream's committed spec names the encoded `Event.Version` literals by a hash of their shape,
   the served one by Effect's encounter order, `Event.VersionEncoded_<n>`, so every durable event
-  that references one differs). The served spec is 626 schemas / 212 operations (2.4.3: 575 / 195; 2.4.1: 542 / 178;
+  that references one differs). The served spec is 647 schemas / 217 operations (2.5.1: 626 / 212; 2.4.3: 575 / 195; 2.4.1: 542 / 178;
   2.3.2: 532 / 173; 2.3.0: 515 / 170; 2.2.6: 511 / 170; 2.2.5: 363 / 169). At 2.2.6 it began naming every event
   payload as its own schema (`V2Event` and the `session_*` family; the events ClaudeUI consumes
   are still the hand-curated `events.ts`), added `Job` (`experimental.job.list`) and
@@ -373,7 +373,7 @@ ended`, `session.reasoning.started/ended`, `session.tool.input.started/ended`,
   `worktree_create`, `worktree_list`, `models`; `worktree_remove` asks `edit`; `session_move`
   asks `external_directory` for a destination outside the project). So in EVERY mode
   ClaudeUI wholly denies `opencode_session_*`, `opencode_worktree_*`, `opencode_artifact_*`,
-  `opencode_automation_*` and `opencode_schedule_*`, plus (2.4.0) the EXACT ids `automation_create|list|pause|resume|delete`,
+  `opencode_automation_*` and `opencode_schedule_*`, plus the EXACT ids `automation_create|list|pause|resume|delete|update`, `wait`,
   `opencode_list_mcp_events` and the flagged tools (`experimental.machines`; 2.4.3 `tool/plugin/machine.ts`, `cd.ts`) `cd`
   (moves the session's cwd, which ClaudeUI's path rules resolve against; its id has no `_`, so auto
   mode's `*_*` ask misses it), `machine_list`, `machine_copy`, `machine_move`, `machine_forward` and
@@ -453,22 +453,55 @@ shell scanner cannot analyze command: <reason>"}`. 2.4.0 (`shell/permissions.ts`
 - `subagent` asks with `resources:[agent id]`, `save:[agent id]`, no `metadata`: the call's input
   (`agent`, `description`, `prompt`, `model`, `sessionID`; 2.3.0 dropped `background`) comes from its
   `tool.called`, which is published before the ask. The depth check (`experimental.subagent_depth`,
-  default 1) runs before the ask. `websearch` asks with `resources:[query]`, `metadata` = input;
-  `skill` with `resources:[id, id@version]` and `save:[id@version]` (2.4.3, flag `mcp_skills`: a versioned skill,
+  default 2) runs before the ask. `general` can delegate; `explore` cannot. Intermediate
+  agent restrictions must hold even before the child's permission PATCH lands (ADR-111 §6).
+  `websearch` asks with `resources:[query]`, `metadata` = input;
+  `skill` with `resources:[id, id@version]` and `save:[id@version]` (MCP skills are no longer opt-in: a versioned skill,
   e.g. from an MCP server, is approved per version; since 2.4.4 ClaudeUI restores the removed baseline
   `{skill, *@sha256:*, ask}` before user rules, without translating it to other engines, `caller-restriction.ts`),
   after the skill lookup. Auto mode asks for all three
   (ADR-111 §2).
 
-### Managed policy in 2.5.1
+### Managed policy in 2.6.5
 
 `permission.asked.metadata.required` requires a fresh human decision even when a local
 allow or the auto judge would approve. A local denial still wins. Missing `save` alone
 means the decision cannot be saved; it does not imply `required`. The managed server
-disables cross-project memory jobs, command-backed identities and shell secret injection
-with `OPENCODE_FLAGS=-home_memory,-identities,-env_secrets`. These overrides outrank
-native config. The hosted `claudeui` MCP server uses `pool:false` to keep connections
+disables cross-project memory jobs, shell secret injection and experimental join/wait
+with `OPENCODE_FLAGS=-home_memory,-env_secrets,-subagent_join,-codemode_wait`. Join
+can hold back the running reports used to rearm child cards. Disabling wait guidance
+also keeps the model from being instructed to use a hidden tool. The hosted `claudeui` MCP server uses `pool:false` to keep connections
 local to their location. Deny `classify`, `cancel` and `request_secret` by exact ID.
+
+**Native config trust changed.** The `identities` flag is gone. A provider or MCP server can
+resolve a command identity defined in project config even during model discovery, before any
+tool request. This runs with the server's authority, outside tool approvals (`identity.ts`).
+`identity_status` controls reporting only. Shared sign-ins belong to the identity, not to
+ClaudeUI's vendor slot: exclude `identity:` methods from vendor sign-in and leave their
+credentials to opencode. For ordinary OAuth, display an attempt's `notice` before launching
+the browser or polling the callback.
+
+Resolve the provider at the session's location before a turn or a queued model switch.
+Only a confirmed identity skips the personal freshness check; only a confirmed vendor
+route can request personal credential recovery. `session.step.started` and stored
+assistant rows identify the credential used by a step. Identity tokens and environment
+keys omit `credentialID`. For live chat steps, cold reload and backfill, only a match
+with the current vendor row establishes personal ownership, including for a child
+whose provider differs from its parent's.
+
+Native MCP tools assert `*` as the permission resource. A parameter-specific deny or ask
+therefore restricts the entire tool here; a scoped allow grants nothing. The existing
+`opencode_session_*` deny includes the new session create and prompt tools.
+
+For `mcp__*` restrictions, expand known server names and also match `*_*` against the
+one-character resource `?`. This blocks calls from servers missing during discovery
+without denying ordinary `external_directory` paths. An undiscovered tool can still be
+offered, but its call is checked. A flattened action name or one-character resource can
+collide; ambiguity narrows access. The plugin preserves a primary agent's deny when
+the fallback would ask. Because `opencode_models` has no native execution check, the
+plugin enforces denies at `execute.before` even if an ask restores visibility.
+An ambiguous wildcard server prefix in a native agent rule
+restricts every MCP server on dispatch rather than guessing the first underscore.
 
 ## Forms
 

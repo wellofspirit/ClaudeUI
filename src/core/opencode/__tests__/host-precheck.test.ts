@@ -42,6 +42,36 @@ function bash(command: string, patterns: string[] = [command]): PendingApproval 
 }
 
 describe('hostPrecheck (ADR-085 S2)', () => {
+  it('hosted dispatch checks the Claude alias before native grants, never a similarly named server', () => {
+    const allows = new OpencodeSessionAllows()
+    allows.add('claudeui_dispatch_agent', ['*'])
+    const approval = {
+      requestId: 'per_dispatch',
+      toolName: 'claudeui_dispatch_agent',
+      input: { engine: 'pi', prompt: 'review' },
+      patterns: ['*']
+    }
+    const ctx = ctxWith({
+      allows,
+      allow: ['mcp__claudeui__dispatch_agent'],
+      ask: ['mcp__claude-ui-collab__dispatch_agent(engine:pi)']
+    })
+    expect(hostPrecheck(approval, ctx)).toEqual({ kind: 'user-ask' })
+    expect(hostPrecheck({ ...approval, toolName: 'other_dispatch_agent' }, ctx)).toEqual({
+      kind: 'continue'
+    })
+    expect(
+      hostPrecheck(
+        approval,
+        ctxWith({
+          allows,
+          ask: ['mcp__claudeui__dispatch_agent'],
+          deny: ['mcp__claude-ui-collab__*']
+        })
+      ).kind
+    ).toBe('deny')
+  })
+
   it('managed asks lose to deny and plan refusal but beat session and plan allows', () => {
     const allows = new OpencodeSessionAllows()
     allows.add('shell', ['*'])

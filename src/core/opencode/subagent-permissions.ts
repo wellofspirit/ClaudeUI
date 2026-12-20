@@ -83,8 +83,10 @@ export function agentWhollyDenies(
  * it does not count (its whole-category denies are found per action by
  * {@link agentWhollyDenies}); a custom agent's `shell "git push*": deny` after
  * `{*: allow}` does. A narrow deny that the agent itself carves (`git *` deny,
- * then `git status` allow) is not restored — the host backstop
- * ({@link evaluateChildCall}) covers it on the ask.
+ * then `git status` allow) is not restored. Neither it nor an ask can safely
+ * be appended unconditionally (an ask could reopen a parent deny). The
+ * plugin evaluates every subagent's own rules on every descendant check,
+ * with {@link evaluateChildCall} as the host backstop on asks.
  */
 function agentDenyRulesThatHold(
   agentRules: Permission_Ruleset,

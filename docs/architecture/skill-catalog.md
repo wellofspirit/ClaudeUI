@@ -100,8 +100,11 @@ matches) is expanded the way cli.js's `getPromptForCommand` does, for engines th
 3. Variables: `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` (the session cwd), `${CLAUDE_SESSION_ID}` (when given).
    `${CLAUDE_EFFORT}` is left as written.
 4. Arguments, in one pass: `\$` before a placeholder makes it literal; `$name` (declared `arguments`, longest first, not
-   followed by `[` or a word char); `$ARGUMENTS[n]`; `$n` (zero-based); `$ARGUMENTS` (the whole string). A missing
-   index is left as written. When nothing matched and `args` is non-empty, `\n\nARGUMENTS: <args>` is appended. Every
+   followed by `[` or a word char); `$ARGUMENTS[n]` (zero-based); `$0` through `$9`; `$ARGUMENTS` (the whole string).
+   Claude Code 2.1.353 leaves bare positions literal before a word character, a decimal point followed by a digit,
+   or a comma followed by exactly three digits, and after a one- or two-letter uppercase word (`US$1`, but `USD$1`
+   expands). Use `$ARGUMENTS[1]` in those contexts and `$ARGUMENTS[10]` for a multi-digit index. A missing index
+   is left as written. When nothing matched and `args` is non-empty, `\n\nARGUMENTS: <args>` is appended. Every
    substituted value is escaped so it cannot form a `!` shell marker (`` `! `` to `` ` ! ``, `` !` `` to `` ! ` ``, a
    leading `!` to `\!`).
 5. Shell commands are **not run** (owner ruling R4): each inline `` !`cmd` `` and each ` ```! ` block becomes

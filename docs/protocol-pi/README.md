@@ -220,7 +220,9 @@ So each exchange is now a sequence of BOUNDED requests (`pi-bridge-source.ts`'s 
 
 - `POST /tool-call` and `POST /hosted-tool` START the work and hold the response for at most
   `holdMs` (**45 s** default). Settled in time → the decision / tool result inline, unchanged.
-  Otherwise → `200 {"pending": true}`.
+  Otherwise → `200 {"pending": true}`. An allowed hosted call grants one execution for that
+  call id, tool name and exact serialized arguments. Changing the arguments after a parameter
+  check cannot reuse the grant (`hosted-grants.ts`).
 - `POST /tool-call/wait` and `POST /hosted-tool/wait`, body `{toolCallId}`, re-park on the same
   exchange under the same rules. Keys are `${route}:${toolCallId}` — the route MUST be part of the
   key, since a hosted tool passes through both routes carrying the same `toolCallId`. An unknown

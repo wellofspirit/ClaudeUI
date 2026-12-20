@@ -43,6 +43,9 @@
  * `env_secret.updated` (environment secret changes) stay uncurated. `Model.Info` gains optional
  * `experimental.promotion`, `Provider.Info` optional `experimental.identity`, and the agent
  * example drops the versioned skill rule. All three catalog update events still carry no data.
+ * Reviewed at 2.6.5: step start and compaction end can name the credential used. The optional
+ * session asset index events stay uncurated. Speech, realtime transport, default model variants
+ * and plugin GUI manifests change catalog entries, not their update notifications.
  * Behaviour that is not in the shapes: a background compaction summary (2.3.2's
  * default) is billed as `session.usage.recorded {source:'compaction'}` when it
  * finishes, often while the session is idle, and `session.compaction.ended`
@@ -187,6 +190,7 @@ export interface DurableEventData {
   'session.step.started': Assistant & {
     readonly agent: string
     readonly model: Model_Ref
+    readonly credentialID?: string
     readonly snapshot?: string
     /** Request dispatch time. */
     readonly started: number
@@ -249,6 +253,7 @@ export interface DurableEventData {
   'session.compaction.ended': Session & {
     readonly reason: 'auto' | 'manual'
     readonly model?: Model_Ref
+    readonly credentialID?: string
     readonly native?: Session_Message_Native
     readonly text: string
     readonly cost?: Money_USD

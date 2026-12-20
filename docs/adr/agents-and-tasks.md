@@ -177,8 +177,8 @@ unlike an entry's own close button (`removeTaskFromPanel`), which closes the pan
   rows without lifecycle events are best-effort.
 - **History.** `loadSessionHistory` reads every sidecar in `subagents/` and attributes each nested agent that names
   a `parentAgentId`; agents without a sidecar (older CLIs) stay unlisted; historical rows never read running.
-- **Per engine.** opencode: a subagent may call the `subagent` tool when `experimental.subagent_depth` > 1 (default 1) and its
-  agent's permissions allow. pi: ClaudeUI's child processes load no `-e` extension, so pi's `subagent` cannot recurse; an
+- **Per engine.** opencode: `experimental.subagent_depth` defaults to 2 (2026-12-20, ADR-111 §6). `general` can launch
+  a grandchild by default; `explore` cannot. pi: ClaudeUI's child processes load no `-e` extension, so pi's `subagent` cannot recurse; an
   extension-spawned grandchild stays inside that extension's tool result and its row settles by the rule above.
 
 ### §8 An opencode run's end

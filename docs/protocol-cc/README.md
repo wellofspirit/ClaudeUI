@@ -10,6 +10,9 @@ Reference documentation for the complete wire protocol between ClaudeUI's SDK ha
 
 ## Verified against
 
+**Tested binary: 2.1.353 (2026-12-20); compatibility floor: 2.1.334.** The version below
+identifies the last readable JavaScript, not the managed install.
+
 ```
 cli.js version: 2.1.334
 upstream SDK:   @anthropic-ai/claude-code 2.1.334 (Bun 1.4.x standalone binary, chunked ESM graph)
@@ -30,6 +33,17 @@ upstream SDK:   @anthropic-ai/claude-code 2.1.334 (Bun 1.4.x standalone binary, 
 > bundle — re-locate by string literal.
 
 The doc should be re-verified each time Claude Code's tested version (`src/shared/harness-manifests/claude.json#tested`) bumps. See `12-maintenance.md` for the drift check workflow.
+
+**2.1.353 (2026-12-20, ADR-127).** The official macOS binaries still reject `dictate`.
+The new boolean gate has one match per platform; the patched arm64 and x64 copies answer
+offline. The managed arm64 copy also transcribed a spoken test phrase through `dictate`.
+The public flag names and `initialize.models` match 2.1.346. The skill argument
+shorthand now consumes one digit; use `$ARGUMENTS[10]` for higher indices. In isolated
+stream-json probes of both arm64 copies, MCP rules such as `mcp__fixture__echo(text:r*)`
+restricted matching calls for deny and ask, even alongside a whole-tool allow. Scoped
+allows did not grant access. In native Auto, upstream now includes settings block rules
+(`permissions.deny`, `autoMode.soft_deny`, `autoMode.hard_deny`) in model context on
+every provider. This includes any sensitive strings embedded in those rules.
 
 **2.1.346 (2026-12-12, ADR-127): first AOT pin.** Tested is 2.1.346 and the floor 2.1.334, the last JS build. Claude Code is no longer bundled: it installs into ClaudeUI's managed store from `downloads.claude.ai`, size- and SHA-256-checked, with the Tested build's digest pinned for six platform keys, and the `dictate` gate patched at install time (01 §1.12). The three JS patches are gone: `voice-server` (replaced by upstream `dictate`), and `subagent-streaming` and `bash-output-streaming` (subagent text still arrives through `--forward-subagent-text`; token deltas and unbuffered Bash output do not). The gate pattern was found exactly once in the 2.1.346 binaries of all six keys. On darwin-arm64 the official binary answers `dictate` with `Unsupported control request subtype: dictate` (`error_code: 'unsupported_request'`), the patched one answers it, offline and with ClaudeUI's spawn flags, and a live capture returned the exact transcript. Probed: 2.1.346 accepts `--allow-account-switch` and reads `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`, which ClaudeUI now sets on every spawn (01 §1.5); 2.1.334 rejects the flag and ignores the variable. Changelog items for ClaudeUI: since 2.1.341 a run whose auto mode could not check an action ends with `is_error: true`; AOT builds ignore `BUN_OPTIONS` / `BUN_INSPECT`. The message, flag and control-subtype catalogs were not re-diffed (there is no JS to diff), so the "Verified against" block stays at 2.1.334.
 

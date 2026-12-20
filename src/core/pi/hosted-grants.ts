@@ -3,11 +3,11 @@
  * PiSession's own bridge and every host-run subagent's bridge (ADR-089), so
  * the mint / consume / withhold-after-abandon rules exist once.
  *
- *  - `mint` records `toolCallId -> toolName` the instant `/tool-call` decided
+ *  - `mint` records `toolCallId -> toolName + input digest` the instant `/tool-call` decided
  *    'allow' for a hosted tool. Without a grant, the bearer token alone would
  *    gate `/hosted-tool` — and that token sits in the pi child's env, reachable
  *    from any already-approved bash command.
- *  - `consume` requires a grant for this EXACT id AND name and deletes it on
+ *  - `consume` requires a grant for this EXACT id, name and input and deletes it on
  *    the first matching lookup; a mismatched or second use fails closed.
  *  - `abandon` (PiBridgeHost's "Long-poll protocol"): pi stopped waiting for
  *    this exchange. A grant already minted is dropped, and one NOT minted yet
@@ -25,13 +25,25 @@
  * without limit. Evicting an old abandonment is safe: the worst case is the
  * pre-fix behaviour for a gate in flight past 256 later abandonments.
  */
+import { createHash } from 'node:crypto'
+import type { PiHostedToolPayload, PiToolCallPayload } from './PiBridgeHost'
+
 export const MAX_HOSTED_GRANTS = 256
 
 /** Whose call a grant was minted for. */
 export type GrantOwner = 'root' | 'subagent'
 
+// Both bridge requests serialize the same pi arguments. Bind the exact JSON,
+// without retaining up to 256 2 MiB bodies between gate and execution.
+function inputDigest(input: Record<string, unknown>): string {
+  return createHash('sha256').update(JSON.stringify(input)).digest('hex')
+}
+
 export class HostedGrants {
-  private readonly grants = new Map<string, { toolName: string; owner: GrantOwner }>()
+  private readonly grants = new Map<
+    string,
+    { toolName: string; digest: string; owner: GrantOwner }
+  >()
   private readonly abandoned = new Set<string>()
 
   /**
@@ -40,9 +52,9 @@ export class HostedGrants {
    * allow is then authority for a call pi will never make. The withhold is
    * consumed one-shot, so a LATER exchange reusing the id is unaffected.
    */
-  mint(toolCallId: string, toolName: string, owner: GrantOwner = 'root'): boolean {
+  mint({ toolCallId, toolName, input }: PiToolCallPayload, owner: GrantOwner = 'root'): boolean {
     if (this.abandoned.delete(toolCallId)) return false
-    this.grants.set(toolCallId, { toolName, owner })
+    this.grants.set(toolCallId, { toolName, digest: inputDigest(input), owner })
     if (this.grants.size > MAX_HOSTED_GRANTS) {
       const oldest = this.grants.keys().next().value
       if (oldest !== undefined) this.grants.delete(oldest)
@@ -50,15 +62,20 @@ export class HostedGrants {
     return true
   }
 
-  /** True (and the grant is gone) iff a grant exists for exactly this id and name. */
-  consume(toolCallId: string, toolName: string): boolean {
-    return this.consumeOwner(toolCallId, toolName) !== null
+  /** True (and the grant is gone) iff a grant exists for exactly this call. */
+  consume(payload: PiHostedToolPayload): boolean {
+    return this.consumeOwner(payload) !== null
   }
 
   /** As {@link consume}, and says whose call the grant was minted for (null: no grant). */
-  consumeOwner(toolCallId: string, toolName: string): GrantOwner | null {
+  consumeOwner({ toolCallId, toolName, input }: PiHostedToolPayload): GrantOwner | null {
     const granted = this.grants.get(toolCallId)
-    if (granted === undefined || granted.toolName !== toolName) return null
+    if (
+      granted === undefined ||
+      granted.toolName !== toolName ||
+      granted.digest !== inputDigest(input)
+    )
+      return null
     this.grants.delete(toolCallId)
     return granted.owner
   }

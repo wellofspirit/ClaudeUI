@@ -62,6 +62,38 @@ describe('ChildRulesetKeeper follows a child through a root move (opencode 2.4.2
     expect(lastPatch(A)).toEqual({ id: A, deny: false })
   })
 
+  it('before PATCH the host backstop checks carved denies through the grandchild’s ancestry', () => {
+    const keeper = new ChildRulesetKeeper({
+      client: () => null,
+      rootSessionId: () => ROOT,
+      rootRules: () => ROOT_RULES,
+      loadAgents: async () => [],
+      agentInfo: (id = 'general') => ({
+        id,
+        name: id,
+        mode: 'subagent',
+        request: { settings: {}, headers: {}, body: {} },
+        hidden: false,
+        permissions:
+          id === 'limited'
+            ? [
+                ...ROOT_RULES,
+                { action: 'read', resource: 'private/*', effect: 'deny' },
+                { action: 'read', resource: 'private/example', effect: 'allow' }
+              ]
+            : ROOT_RULES
+      }),
+      logSource: 'test'
+    })
+    keeper.onSessionCreated({ sessionID: A, parentID: ROOT, agent: 'limited' })
+    keeper.onSessionCreated({ sessionID: A1, parentID: A, agent: 'general' })
+    const read = (path: string) => keeper.refusal({ toolName: 'read', patterns: [path] }, A1)
+    expect(read('private/notes')).toContain('limited')
+    expect(read('private/example')).toBeUndefined()
+    keeper.onAgentSelected({ sessionID: A, agent: 'general' })
+    expect(read('private/notes')).toBeUndefined()
+  })
+
   it('root moved first: deny-all until the child’s own session.moved, then normal rules', async () => {
     await settle()
     rootLocation = WORKTREE

@@ -34,6 +34,16 @@ export interface VendorAuthOption {
   prompts?: Array<{ type: string; key: string; message: string; secret?: boolean }>
 }
 
+export interface VendorOAuthAttempt {
+  url: string
+  method: 'auto' | 'code'
+  instructions: string
+  /** Plain text to show before opening this attempt's URL or waiting for its callback. */
+  notice?: string
+  /** Host clock, epoch milliseconds. Never reopen an expired notice's URL. */
+  expiresAt?: number
+}
+
 /**
  * Read-only snapshot of the M6a/M6b auth vault's ChatGPT credential —
  * CredentialSync.getStatus(). Drives PiVendors.tsx's (M6c) "Connect ChatGPT"

@@ -52,6 +52,8 @@ export interface ProviderActionInput {
   disabled?: boolean
   /** True for credential-free bundled gateways (FREE_OPENCODE_VENDOR_IDS). */
   isFree: boolean
+  /** A company identity supplies the credential; a vendor key would go unused. */
+  identityOnly?: boolean
   /** opencode's credential table holds at least one row for this id — anyone's, any type. */
   hasStoredCredential: boolean
   /** Declared in the `provider` object of the ONE global file ClaudeUI writes. */
@@ -79,7 +81,7 @@ export interface ProviderActionInput {
 }
 
 export function resolveProviderActions(input: ProviderActionInput): ProviderActions {
-  const canSetCredential = !input.isFree
+  const canSetCredential = !input.isFree && !input.identityOnly
   const canEditDeclaration = input.declaredInOurFile
 
   const removeKind: ProviderRemoveKind | null =

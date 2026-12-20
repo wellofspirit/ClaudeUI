@@ -70,6 +70,7 @@ vi.mock('../persisted-sessions-dir', () => ({
 vi.mock('../../auth/OpencodeAuthProvider', () => ({
   opencodeAuthProvider: {
     probe: mockOpencodeProbe,
+    matchesActiveCredential: (_provider: string, id: string) => id === 'cred_personal',
     buildAccountRef: mockBuildAccountRef,
     accountIdentity: mockAccountIdentity
   }
@@ -356,6 +357,27 @@ describe('reconcileOpencode', () => {
     expect(mockRelease).not.toHaveBeenCalled()
   })
 
+  it('does not assign a different credential’s past usage to the active account', async () => {
+    mockAcquire.mockResolvedValue({ baseUrl: 'http://127.0.0.1:1', authHeader: 'Basic x' })
+    mockListSessionsGlobal.mockResolvedValue([{ sessionId: 'ses_past' }])
+    mockListMessages.mockResolvedValue([
+      {
+        id: 'msg_old',
+        credentialID: 'cred_previous',
+        type: 'assistant',
+        agent: 'build',
+        model: { providerID: 'openai', id: 'gpt-4o' },
+        content: [],
+        cost: 0.01,
+        tokens: { input: 2000, output: 500, cache: { read: 0, write: 0 } },
+        time: { created: 8888 }
+      }
+    ])
+    await usageReconciler.reconcileOpencode()
+    expect(mockAccountIdentity).toHaveBeenCalledWith('openai', true)
+    expect(mockBuildAccountRef).toHaveBeenCalledWith('openai', true)
+  })
+
   it('attributes each row to the account and billing type the auth provider reports', async () => {
     mockAcquire.mockResolvedValue({ baseUrl: 'http://127.0.0.1:1', authHeader: 'Basic x' })
     mockRelease.mockReturnValue(undefined)
@@ -368,6 +390,7 @@ describe('reconcileOpencode', () => {
     mockListMessages.mockResolvedValue([
       {
         id: 'msg_oc_attr',
+        credentialID: 'cred_personal',
         type: 'assistant',
         agent: 'build',
         model: { providerID: 'openai', id: 'gpt-4o' },
@@ -381,7 +404,7 @@ describe('reconcileOpencode', () => {
     await usageReconciler.reconcileOpencode()
 
     const row = getUsageEventByMessageId('msg_oc_attr')!
-    expect(mockAccountIdentity).toHaveBeenCalledWith('openai')
+    expect(mockAccountIdentity).toHaveBeenCalledWith('openai', false)
     expect(row.accountKey).toBe('chatgpt:acct_1:user_1')
     expect(row.accountLabel).toBe('someone@example.test (pro)')
     expect(row.billingType).toBe('subscription')
@@ -429,7 +452,7 @@ describe('reconcileOpencode', () => {
     expect(mockListMessages).toHaveBeenCalledWith('ses_oc_human', { type: 'assistant' })
   })
 
-  it('falls back to an unknown account when the provider knows nothing', async () => {
+  it('bypasses the global vendor account when the message used no stored credential', async () => {
     mockAcquire.mockResolvedValue({ baseUrl: 'http://127.0.0.1:1', authHeader: 'Basic x' })
     mockRelease.mockReturnValue(undefined)
     mockListSessionsGlobal.mockResolvedValue([{ sessionId: 'ses_oc_unk' }])
@@ -453,6 +476,8 @@ describe('reconcileOpencode', () => {
     await usageReconciler.reconcileOpencode()
 
     const row = getUsageEventByMessageId('msg_oc_unk')!
+    expect(mockAccountIdentity).toHaveBeenCalledWith('openai', true)
+    expect(mockBuildAccountRef).toHaveBeenCalledWith('openai', true)
     expect(row.accountKey).toBe('opencode:openai:native')
     expect(row.billingType).toBe('unknown')
     // opencode's figure is a charge, so a positive one counts even unknown.
