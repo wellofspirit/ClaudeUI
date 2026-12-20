@@ -629,6 +629,12 @@ describe('S8 vetted MCP and hosted calls', () => {
         ).toBe('force_ask')
       }
     )
+    it('an unreadable MCP config still reads an ask rule in Claude spelling for the inferred name', () => {
+      for (const mode of ['default', 'bypassPermissions'])
+        expect(
+          hosted('session_message', { mode, mcpGlobalsUnknown: true, rules: { ask: [tool] } })
+        ).toMatchObject({ decision: 'force_ask', source: 'ask-rule', rule: tool })
+    })
     it('a deny rule wins over an allow rule and the gate; the gate deny wins over an allow rule', () => {
       expect(
         hosted('session_message', {

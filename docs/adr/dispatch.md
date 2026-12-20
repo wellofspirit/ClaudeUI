@@ -616,14 +616,14 @@ auto-mode judge treats as the user's instruction.
 - Every acting call is audited with the calling session as actor.
 - **Where enforced.** Deny rules (root agent only, plan mode, the start gate, the caps) are re-checked by the tool
   service itself, so they hold in every permission mode. The rules that only ask first (reads outside group and project,
-  messages and stops outside the group or into a higher class) go through the engine's approval step, so a session in
-  `bypassPermissions` skips them as it skips every prompt; these tools offer no "always allow" rule that would remove
-  them silently.
-- **The user's rules hold on every engine** (changed 2026-12-20: only Claude Code honoured an allow rule, and
-  Claude's gate answered over an ask rule). In Claude's spelling (the tool, the server, `mcp__*`), in every mode:
-  a deny rule, the gate's refusals, an ask rule (to the user, in `bypassPermissions` too, as Claude Code does), an
-  allow rule, then the gate. opencode's `required` ask stays with the user. Claude Code applies rules before the
-  gate, so an allow rule there skips its refusals too (the service re-checks).
+  messages outside group and project, stops outside the group, either into a higher class) go through the engine's
+  approval step, so a session in `bypassPermissions` skips them as it skips every prompt; these tools offer no
+  "always allow" rule that would remove them silently.
+- **The user's rules hold on every engine** for a session's own calls (an X-Agent's message: ADR-105 §4; changed
+  2026-12-20). In Claude's spelling (the tool, the server, `mcp__*`), in every mode: a deny rule, the gate's
+  refusals, an ask rule (to the user, even in `bypassPermissions`), an allow rule, then the gate. opencode's
+  `required` ask stays with the user. Claude Code applies rules before the gate, so an allow rule there skips its
+  refusals too (the service re-checks).
 - The caller is identified from the engine's own record of the tool call (on Claude, the frame carrying the tool use;
   subagent frames carry a parent tool-use id or agent id); a call that cannot be attributed within a short wait is
   refused. In-process teammates write no frames and are refused in bypass mode for that reason.
