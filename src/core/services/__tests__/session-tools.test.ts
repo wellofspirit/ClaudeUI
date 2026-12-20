@@ -432,7 +432,7 @@ describe('sessionToolsGate', () => {
     const lower = born('gate-msg-lower', { mode: 'default' })
     const equal = born('gate-msg-equal', { mode: 'acceptEdits' })
     const higher = born('gate-msg-higher', { mode: 'bypassPermissions' })
-    const stranger = born('gate-msg-stranger', { mode: 'default' })
+    const stranger = born('gate-msg-stranger', { mode: 'default', cwd: dir('gate-msg-other') })
     for (const other of [lower, equal, higher]) linkFamily(p, other)
     for (const name of ['session_message', 'session_stop'] as const) {
       const decide = (ref: string): string =>
@@ -442,6 +442,29 @@ describe('sessionToolsGate', () => {
       expect(decide(higher.ref), 'higher class asks').toBe('ask')
       expect(decide(stranger.ref), 'outside the group asks').toBe('ask')
     }
+  })
+
+  it("a message is also free to the caller's project, up to its mode class; a stop is not", () => {
+    const p = born('gate-proj', { mode: 'acceptEdits', cwd: dir('gate-proj') })
+    const lower = born('gate-proj-lower', { mode: 'default', cwd: dir('gate-proj') })
+    const higher = born('gate-proj-higher', { mode: 'bypassPermissions', cwd: dir('gate-proj') })
+    const elsewhere = born('gate-proj-else', { mode: 'default', cwd: dir('gate-proj-other') })
+    // A session in a subfolder of the caller's directory is another sidebar project: a caller
+    // at the home folder or a drive root must not reach every repo below it.
+    const below = born('gate-proj-below', {
+      mode: 'default',
+      cwd: path.join(dir('gate-proj'), 'nested')
+    })
+    const decide = (name: SessionToolName, ref: string): string =>
+      sessionToolsGate(p.caller, name, { session: ref, message: 'hi' }, {}).behavior
+    expect(decide('session_message', lower.ref), 'same project, lower class').toBe('allow')
+    expect(decide('session_message', higher.ref), 'same project, higher class').toBe('ask')
+    expect(decide('session_message', elsewhere.ref), 'another project').toBe('ask')
+    expect(decide('session_message', below.ref), 'a folder below is not the project').toBe('ask')
+    expect(sessionToolsGate(p.caller, 'session_read', { session: below.ref }, {}).behavior).toBe(
+      'allow'
+    )
+    expect(decide('session_stop', lower.ref), 'a stop keeps the group scope').toBe('ask')
   })
 
   it('a closed group member has no known mode, so a message or stop to it asks', () => {

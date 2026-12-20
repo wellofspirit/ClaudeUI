@@ -602,9 +602,11 @@ auto-mode judge treats as the user's instruction.
 - A started session's permission mode is capped at the starter's (it inherits it as is and may only request a mode at or
   below); a working directory outside the starter's tree turns the start into a proposal.
 - Reads are automatic within the group (or between a session and the one that directly started it) and the project;
-  other projects need approval. Messages and stops are automatic within the group (or that direct pair) when the
-  target's mode class is not above the sender's, otherwise they need approval. Mode classes: `plan` < `default`/`dontAsk`
-  < `acceptEdits` < `auto` < `bypassPermissions`. The scope is the whole flat group: the last session of a hand-off
+  other projects need approval. Messages are automatic within the group (or that direct pair) and the same project key
+  (not a folder below: a session at the home folder would reach every repository), stops within the
+  group (or that pair), both when the target's mode class is not above the sender's, otherwise they need approval
+  (changed 2026-12-20). Mode classes: `plan` < `default`/`dontAsk` < `acceptEdits` <
+  `auto` < `bypassPermissions`. The scope is the whole flat group: the last session of a hand-off
   chain reaches the first without asking, and the user's "Add to group" is also a grant. A group spans projects only
   through the user.
 - Turns started by other sessions are bounded (the `sessionToolsAgentTurnBudget` setting, default 10 since the last
@@ -617,6 +619,11 @@ auto-mode judge treats as the user's instruction.
   messages and stops outside the group or into a higher class) go through the engine's approval step, so a session in
   `bypassPermissions` skips them as it skips every prompt; these tools offer no "always allow" rule that would remove
   them silently.
+- **The user's rules hold on every engine** (changed 2026-12-20: only Claude Code honoured an allow rule, and
+  Claude's gate answered over an ask rule). In Claude's spelling (the tool, the server, `mcp__*`), in every mode:
+  a deny rule, the gate's refusals, an ask rule (to the user, in `bypassPermissions` too, as Claude Code does), an
+  allow rule, then the gate. opencode's `required` ask stays with the user. Claude Code applies rules before the
+  gate, so an allow rule there skips its refusals too (the service re-checks).
 - The caller is identified from the engine's own record of the tool call (on Claude, the frame carrying the tool use;
   subagent frames carry a parent tool-use id or agent id); a call that cannot be attributed within a short wait is
   refused. In-process teammates write no frames and are refused in bypass mode for that reason.

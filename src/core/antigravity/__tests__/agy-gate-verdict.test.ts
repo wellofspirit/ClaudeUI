@@ -595,6 +595,55 @@ describe('S8 vetted MCP and hosted calls', () => {
         ).toBe(tier === 'deny' ? 'deny' : 'force_ask')
     }
   )
+  describe("the user's rules in Claude's spelling for a session tool", () => {
+    const ask = { sessionToolsGate: () => ({ behavior: 'ask' as const }) }
+    const allow = { sessionToolsGate: () => ({ behavior: 'allow' as const }) }
+    const tool = 'mcp__claude-ui-sessions__session_message'
+    it.each(['default', 'acceptEdits', 'auto'])(
+      'an allow rule (tool, server, mcp__*) replaces the gate ask in %s mode',
+      (mode) => {
+        for (const rule of [tool, 'mcp__claude-ui-sessions', 'mcp__*'])
+          expect(
+            hosted('session_message', { ...ask, mode, rules: { allow: [rule] } })
+          ).toMatchObject({ decision: 'auto_approve', source: 'allow-rule', rule })
+        // Without it the gate's ask stands (a human in auto too).
+        expect(hosted('session_message', { ...ask, mode }).decision).toBe('force_ask')
+      }
+    )
+    it.each(['default', 'auto'])(
+      'an ask rule beats a gate allow in %s mode, and an allow rule beside it',
+      (mode) => {
+        expect(hosted('session_message', { ...allow, mode, rules: { ask: [tool] } })).toMatchObject(
+          { decision: 'force_ask', source: 'ask-rule', rule: tool }
+        )
+        expect(
+          hosted('session_message', {
+            ...allow,
+            mode,
+            rules: { ask: [tool], allow: ['mcp__claude-ui-sessions'] }
+          }).decision
+        ).toBe('force_ask')
+        expect(
+          hosted('session_message', { ...ask, mode, rules: { ask: [tool], allow: ['mcp__*'] } })
+            .decision
+        ).toBe('force_ask')
+      }
+    )
+    it('a deny rule wins over an allow rule and the gate; the gate deny wins over an allow rule', () => {
+      expect(
+        hosted('session_message', {
+          ...allow,
+          rules: { deny: [tool], allow: ['mcp__claude-ui-sessions'] }
+        })
+      ).toMatchObject({ decision: 'deny', source: 'deny-rule', rule: tool })
+      expect(
+        hosted('session_message', {
+          sessionToolsGate: () => ({ behavior: 'deny' as const, message: 'plan mode refuses' }),
+          rules: { allow: [tool] }
+        })
+      ).toMatchObject({ decision: 'deny', reason: 'plan mode refuses' })
+    })
+  })
   it.each(['mcp__*', 'mcp__claudeui'])(
     'a broad Claude MCP allow (%s) includes verified hosted dispatch_agent',
     (rule) => {

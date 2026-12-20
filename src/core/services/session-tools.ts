@@ -530,9 +530,13 @@ function pathInside(root: string, candidate: string): boolean {
  * caller's project: counting it would let any session read it without asking.
  */
 export function sameProject(callerId: string, targetId: string): boolean {
+  return sameProjectKey(callerId, targetId) || pathInside(cwdOfId(callerId), cwdOfId(targetId))
+}
+
+/** Are both sessions in one sidebar project (the same project key)? */
+function sameProjectKey(callerId: string, targetId: string): boolean {
   const key = projectKeyOf(callerId)
-  if (key !== '' && key === projectKeyOf(targetId)) return true
-  return pathInside(cwdOfId(callerId), cwdOfId(targetId))
+  return key !== '' && key === projectKeyOf(targetId)
 }
 
 function stateOf(id: string): SessionState {
@@ -1126,8 +1130,10 @@ export interface GateContext {
  *  - `session_get` / `session_read`: allowed within the caller's group, with the
  *    session that directly started it or one it directly started, or within the same
  *    project, otherwise ask;
- *  - `session_message` / `session_stop`: allowed within that same scope (group or
- *    direct origin) when the target's mode class is not above the caller's, otherwise ask;
+ *  - `session_message`: allowed within the group, direct origin or the same project key
+ *    (not a target merely inside the caller's folder) when the target's mode class is not
+ *    above the caller's, otherwise ask;
+ *  - `session_stop`: the same, but within the group or direct origin only;
  *  - `session_start`: allowed — a start the gate or the cwd cap would refuse is
  *    turned into a proposal by the service; refused here only for what stays a
  *    refusal (plan mode, a mode above the caller's, an unreadable turn), and a
@@ -1180,7 +1186,14 @@ export function sessionToolsGate(
       // An X-Agent the caller launched: the resolver has established ownership, and it runs in
       // the caller's own mode, so there is nothing to ask the user about.
       if (target.xAgent) return { behavior: 'allow' }
-      if (!scopeRefs(callerRef(caller)).has(target.ref)) return { behavior: 'ask' }
+      // A message also reaches the caller's sidebar project without asking (changed 2026-12-20); a
+      // stop keeps the group scope. The project key only, not `sameProject`'s folder containment: a
+      // caller at the home folder or a drive root would contain every repo. The mode class below
+      // holds either way.
+      const inScope =
+        scopeRefs(callerRef(caller)).has(target.ref) ||
+        (toolName === 'session_message' && sameProjectKey(caller.routingId, target.id))
+      if (!inScope) return { behavior: 'ask' }
       const theirs = modeClass(syncCore.getCanonicalState().sessions[target.id]?.permissionMode)
       return theirs !== null && theirs <= callerClass(caller)
         ? { behavior: 'allow' }

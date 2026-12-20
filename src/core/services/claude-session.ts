@@ -1205,14 +1205,16 @@ ${sessionToolsGuidance({ toolPrefix: SESSION_TOOLS_PREFIX })}`
               return { behavior: 'deny' as const, message: MEDIA_PLAN_MODE_REFUSAL }
             }
 
-            // The session tools: the gate decides allow / ask / deny. 'ask' falls
-            // through to the ordinary approval card below.
+            // The session tools: the gate decides allow / ask / deny. 'ask' (and an allow
+            // under a user ask rule) falls through to the ordinary approval card below.
             if (toolName.startsWith(SESSION_TOOLS_PREFIX)) {
               const bare = toolName.slice(SESSION_TOOLS_PREFIX.length)
               if (isSessionToolName(bare)) {
                 const caller = sessionCaller()
                 const decision = sessionToolsGate(caller, bare, input, { agentId: opts.agentId })
-                if (decision.behavior === 'allow') {
+                // cli.js asks because a user ask rule matched (`decision_reason_type: 'rule'`; a call
+                // with no rule carries none): the gate's allow must not answer for the human.
+                if (decision.behavior === 'allow' && opts.decisionReasonType !== 'rule') {
                   return { behavior: 'allow' as const, updatedInput: input }
                 }
                 if (decision.behavior === 'deny') {
