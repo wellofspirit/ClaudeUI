@@ -3401,6 +3401,132 @@ describe('session tool asks (claudeui_session_*)', () => {
     expect(payloads('session:approval-request')).toHaveLength(0)
   })
 
+  describe("the user's allow and ask rules in the Claude spelling", () => {
+    it.each([
+      ['mcp__claude-ui-sessions__session_message(session:s-a)', []],
+      ['mcp__claude-ui-sessions', ['mcp__claudeui__session_message(session:s-b)']]
+    ] as const)(
+      'a scoped allow or a native restriction keeps the gate ask: %s',
+      async (allow, ask) => {
+        h.permissions.allow = [allow]
+        h.permissions.ask = [...ask]
+        h.sessionGate = () => ({ behavior: 'ask' })
+        session = makeSession()
+        await startTurn()
+        h.feed.push(
+          ...sessionAsk('per_scope', 'session_message', { session: 's-a', message: 'hi' })
+        )
+        await flush()
+        expect(replies()).toEqual([])
+        expect(payloads('session:approval-request')).toMatchObject([{ requestId: 'per_scope' }])
+      }
+    )
+
+    it.each([
+      ['the tool', 'mcp__claude-ui-sessions__session_message'],
+      ['the server', 'mcp__claude-ui-sessions']
+    ])('an allow rule for %s lifts a gate ask: answered once, no card', async (_label, rule) => {
+      h.permissions.allow = [rule]
+      h.sessionGate = () => ({ behavior: 'ask' })
+      session = makeSession()
+      await startTurn()
+      h.feed.push(...sessionAsk('per_al', 'session_message', { session: 's-a', message: 'hi' }))
+      await flush()
+      expect(replies()).toEqual([['per_al', { decision: 'once' }]])
+      expect(payloads('session:approval-request')).toHaveLength(0)
+    })
+
+    it('an allow rule lifts a gate ask in auto mode too, and the judge is not asked', async () => {
+      h.permissions.allow = ['mcp__claude-ui-sessions__session_message']
+      h.sessionGate = () => ({ behavior: 'ask' })
+      session = makeSession({ permissionMode: 'auto' })
+      await startTurn()
+      h.feed.push(...sessionAsk('per_aa', 'session_message', { session: 's-a', message: 'hi' }))
+      await flush(60)
+      expect(replies()).toEqual([['per_aa', { decision: 'once' }]])
+      expect(h.judge).not.toHaveBeenCalled()
+    })
+
+    it.each(['default', 'auto', 'bypassPermissions'])(
+      'an ask rule turns a gate allow into a card in %s mode, never the judge',
+      async (permissionMode) => {
+        h.permissions.ask = ['mcp__claude-ui-sessions__session_list']
+        h.sessionGate = () => ({ behavior: 'allow' })
+        session = makeSession({ permissionMode })
+        await startTurn()
+        h.feed.push(...sessionAsk('per_k', 'session_list', { scope: 'linked' }))
+        await flush(60)
+        expect(replies()).toEqual([])
+        expect(payloads('session:approval-request').map((card) => card.requestId)).toEqual([
+          'per_k'
+        ])
+        expect(h.judge).not.toHaveBeenCalled()
+      }
+    )
+
+    it("the gate's deny beats an allow rule; a deny rule beats an allow rule", async () => {
+      h.permissions.allow = ['mcp__claude-ui-sessions']
+      session = makeSession()
+      await startTurn()
+      await session.setPermissionMode('plan')
+      h.feed.push(...sessionAsk('per_gd', 'session_start', { prompt: 'x', background: 'y' }))
+      await flush()
+      expect(replies()).toEqual([
+        ['per_gd', { decision: 'reject', message: expect.stringContaining('plan mode') }]
+      ])
+      h.permissions.deny = ['mcp__claude-ui-sessions__session_stop']
+      h.sessionGate = () => ({ behavior: 'allow' })
+      h.feed.push(...sessionAsk('per_ud', 'session_stop', { session: 's-a' }))
+      await flush()
+      expect(replies()[1]).toEqual([
+        'per_ud',
+        {
+          decision: 'reject',
+          message: 'Denied by permission rule: mcp__claude-ui-sessions__session_stop'
+        }
+      ])
+    })
+
+    it('a managed-policy `required` ask still goes to the human with an allow rule', async () => {
+      h.permissions.allow = ['mcp__claude-ui-sessions']
+      h.sessionGate = () => ({ behavior: 'allow' })
+      session = makeSession()
+      await startTurn()
+      h.feed.push(
+        ...sessionAsk('per_rq', 'session_list', { scope: 'linked' }).slice(0, 2),
+        event('permission.asked', {
+          id: 'per_rq',
+          sessionID: SID,
+          action: 'claudeui_session_list',
+          resources: ['*'],
+          save: ['*'],
+          metadata: { required: true },
+          source: { type: 'tool', messageID: MSG, id: 'call_per_rq' }
+        })
+      )
+      await flush()
+      expect(replies()).toEqual([])
+      expect(payloads('session:approval-request').map((card) => card.requestId)).toEqual(['per_rq'])
+    })
+
+    it('an unscoped ask (input not seen yet) is allowed by an allow rule, but an ask rule still asks', async () => {
+      h.permissions.allow = ['mcp__claude-ui-sessions']
+      h.sessionGate = () => {
+        throw new Error('an unscoped ask never reaches the gate')
+      }
+      session = makeSession()
+      await startTurn()
+      h.feed.push(...sessionAsk('per_un', 'session_message', null))
+      await flush()
+      expect(replies()).toEqual([['per_un', { decision: 'once' }]])
+      h.permissions.ask = ['mcp__claude-ui-sessions__session_message']
+      h.feed.push(...sessionAsk('per_ua', 'session_message', null))
+      await flush()
+      expect(replies()).toHaveLength(1)
+      expect(payloads('session:approval-request').map((card) => card.requestId)).toEqual(['per_ua'])
+    })
+  })
+
   it('auto mode: the judge is never asked about a session tool (an ask goes to the user, a deny is refused)', async () => {
     h.sessionGate = () => ({ behavior: 'ask' })
     session = makeSession({ permissionMode: 'auto' })

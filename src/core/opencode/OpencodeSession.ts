@@ -199,7 +199,7 @@ import {
 } from '../services/cross-engine-dispatcher'
 import { editClearsAgentControl } from './agent-control-gate'
 import { collectClaudeMcpForOpencode } from './claude-mcp-bridge'
-import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../pi/permission-engine'
+import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL, sessionToolUserRule } from '../pi/permission-engine'
 import { OPENCODE_SIDE_QUESTION_TITLE } from '../../shared/dispatch-session'
 
 /** `/goal <arg>` that starts no turn when it succeeds (the other forms kick off a synthetic one). */
@@ -3277,9 +3277,11 @@ export class OpencodeSession extends BaseSession {
    * An ask for one of the session tools (`claudeui_session_*`, `SESSION_TOOLS_ASK_RULE`
    * makes every call ask in every mode): ClaudeUI's own gate decides, never the
    * judge. allow → once; deny → rejected with the gate's reason and audited (acting
-   * tools); ask → the approval card. A user deny holds first; a user or managed
-   * ask overrides only a gate allow. An ask without the call's input (the tool
-   * part not seen yet) cannot be scoped, so it goes to the user.
+   * tools); ask → the approval card. The user's rules written for Claude's spelling
+   * of the tool: deny holds first and the gate's deny next, then an ask rule asks the
+   * human and an allow rule lifts the gate's ask (`required` still asks). An ask that
+   * arrives without the call's input (the tool part not seen yet) cannot be scoped, so
+   * only an allow rule frees it; otherwise it goes to the user.
    */
   private routeSessionToolAsk(
     approval: PendingApproval,
@@ -3294,9 +3296,15 @@ export class OpencodeSession extends BaseSession {
       if (approval.toolUseId && !approval.subagent)
         this.sendDenial(approval.toolUseId, 'rule', message)
     }
-    const verdict = hostPrecheck(approval, this.precheckContext(location))
-    if (verdict.kind === 'deny') {
-      reject(`Denied by permission rule: ${verdict.rule}`)
+    // Only the raw rule can grant (the compiler drops server allows). Keep the
+    // pre-check's restrictions on both aliases: opencode asserts only `*` for MCP.
+    const ctx = this.precheckContext(location)
+    const userRule = sessionToolUserRule(tool, input, ctx.rules, location)
+    const verdict = hostPrecheck(approval, ctx)
+    const denial =
+      userRule?.tier === 'deny' ? userRule.rule : verdict.kind === 'deny' ? verdict.rule : undefined
+    if (denial !== undefined) {
+      reject(`Denied by permission rule: ${denial}`)
       return
     }
     const unscoped =
@@ -3304,34 +3312,41 @@ export class OpencodeSession extends BaseSession {
     const decision = unscoped
       ? ({ behavior: 'ask' } as const)
       : sessionToolsGate(caller, tool, input, { agentId: approval.subagent?.sessionId })
-    if (decision.behavior === 'allow' && verdict.kind === 'continue') {
-      this.autoReply(approval.requestId, { decision: 'once' })
-    } else if (decision.behavior === 'deny') {
+    if (decision.behavior === 'deny') {
       reject(decision.message)
-    } else {
-      if (this.rejectUnattended(approval)) return
-      const pending = this.pendingApprovals.get(approval.requestId)
-      if (pending) pending.sweepable = false
-      // An ask without the call's input must not read as an approval of a blank: say so on the card.
-      this.send(
-        'session:approval-request',
-        unscoped ? { ...approval, decisionReason: UNSCOPED_SESSION_TOOL_REASON } : approval
-      )
+      return
     }
+    // `required` (managed policy) always goes to the human; so does a user ask rule.
+    const free =
+      verdict.kind === 'continue' &&
+      userRule?.tier !== 'ask' &&
+      (userRule?.tier === 'allow' || decision.behavior === 'allow')
+    if (free) {
+      this.autoReply(approval.requestId, { decision: 'once' })
+      return
+    }
+    if (this.rejectUnattended(approval)) return
+    const pending = this.pendingApprovals.get(approval.requestId)
+    if (pending) pending.sweepable = false
+    // An ask without the call's input must not read as an approval of a blank: say so on the card.
+    this.send(
+      'session:approval-request',
+      unscoped ? { ...approval, decisionReason: UNSCOPED_SESSION_TOOL_REASON } : approval
+    )
   }
 
-  private precheckContext(location: string): HostPrecheckContext {
+  private precheckContext(location: string) {
     const permissions = this.mergedUserPermissions(location)
     return {
       mode: this.permissionMode,
-      rules: { deny: permissions.deny, ask: permissions.ask, allow: permissions.allow },
+      rules: permissions,
       cwd: location,
       additionalDirectories: permissions.additionalDirectories,
       userRules: this.userOriginRules(location),
       sessionAllows: this.sessionAllows,
       onError: (err) =>
         logger.warn('OpencodeSession', `host pre-check failed — asking the human: ${errText(err)}`)
-    }
+    } satisfies HostPrecheckContext
   }
 
   /** The subagent call that spawned a child (its 2.x input: `agent`, `description`, `prompt`). */

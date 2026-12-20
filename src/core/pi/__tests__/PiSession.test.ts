@@ -9618,6 +9618,83 @@ describe('PiSession — the session tools (slice 2)', () => {
       expect(sentPayloads(win, 'session:tool-review')).toHaveLength(0)
     })
 
+    describe("the user's allow and ask rules in the Claude spelling", () => {
+      const userRules = (tier: 'allow' | 'ask' | 'deny', rule: string): void => {
+        mockLoadClaudePermissions.mockReturnValue({
+          allow: [],
+          deny: [],
+          ask: [],
+          additionalDirectories: [],
+          defaultMode: undefined,
+          [tier]: [rule]
+        })
+      }
+
+      it.each(['default', 'auto'])(
+        'an allow rule lifts the gate ask in %s mode, with no card and no judge',
+        async (mode) => {
+          if (mode === 'auto') mockLoadEngineConfig.mockReturnValue({ autoMode: { enabled: true } })
+          userRules('allow', 'mcp__claude-ui-sessions')
+          sessionToolsDouble.gate = () => ({ behavior: 'ask' })
+          const { win } = await started(mode)
+          expect(await gate('c-al', 'session_message', { session: 's-x', message: 'm' })).toEqual({
+            behavior: 'allow'
+          })
+          expect(sentPayloads(win, 'session:approval-request')).toHaveLength(0)
+          expect(judgeCalls).toHaveLength(0)
+        }
+      )
+
+      it.each(['default', 'auto', 'bypassPermissions'])(
+        'an ask rule turns a gate allow into a card in %s mode, never the judge',
+        async (mode) => {
+          if (mode === 'auto') mockLoadEngineConfig.mockReturnValue({ autoMode: { enabled: true } })
+          userRules('ask', 'mcp__claude-ui-sessions__session_list')
+          sessionToolsDouble.gate = () => ({ behavior: 'allow' })
+          const { win, session } = await started(mode)
+          const pending = gate('c-ask', 'session_list', {})
+          await vi.waitFor(() =>
+            expect(sentPayloads(win, 'session:approval-request')).toHaveLength(1)
+          )
+          expect(judgeCalls).toHaveLength(0)
+          session.resolveApproval(
+            (sentPayloads(win, 'session:approval-request')[0] as { requestId: string }).requestId,
+            'allow'
+          )
+          expect(await pending).toEqual({ behavior: 'allow' })
+        }
+      )
+
+      it("the gate's deny (plan mode) beats an allow rule, and an ask rule", async () => {
+        sessionToolsDouble.gate = () => ({ behavior: 'deny', message: 'plan mode refuses this' })
+        for (const tier of ['allow', 'ask'] as const) {
+          userRules(tier, 'mcp__claude-ui-sessions')
+          const { win } = await started('plan')
+          expect(await gate(`c-${tier}`, 'session_start', { prompt: 'x' })).toMatchObject({
+            behavior: 'deny',
+            reason: 'plan mode refuses this'
+          })
+          expect(sentPayloads(win, 'session:approval-request')).toHaveLength(0)
+        }
+      })
+
+      it('a deny rule beats an allow rule on the same tool', async () => {
+        mockLoadClaudePermissions.mockReturnValue({
+          allow: ['mcp__claude-ui-sessions'],
+          deny: ['mcp__claude-ui-sessions__session_stop'],
+          ask: [],
+          additionalDirectories: [],
+          defaultMode: undefined
+        })
+        sessionToolsDouble.gate = () => ({ behavior: 'allow' })
+        await started()
+        expect(await gate('c-dn', 'session_stop', { session: 's-a' })).toEqual({
+          behavior: 'deny',
+          reason: 'Denied by permission rule: mcp__claude-ui-sessions__session_stop'
+        })
+      })
+    })
+
     it('a host-run subagent child is refused whatever the gate would say, and audited', async () => {
       const seen = vi.fn(() => ({ behavior: 'allow' }))
       sessionToolsDouble.gate = seen

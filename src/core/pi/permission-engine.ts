@@ -1565,22 +1565,32 @@ function tierRule(hit: DenyAskHit | undefined, tier: 'deny' | 'ask'): string | u
 }
 
 /**
- * A session tool's own policy decides what it may do. Only a restriction
- * written in Claude's spelling can further narrow that decision.
+ * The user's rule that names one of the session tools, if any, with its tier. Their rules
+ * are written for Claude's spelling of the tool (`mcp__claude-ui-sessions__session_start`,
+ * the whole server, `mcp__*`), so that is the name the rule list is asked about; the
+ * tools' own gate (`sessionToolsGate`) decides everything else. Mode `default` and the
+ * FULL rule set (never {@link withoutAllowRules}): these tools never reach the judge, so
+ * the auto-mode allow-strip, whose purpose is not bypassing the judge, does not apply.
+ * The ladder's own precedence holds: deny over ask over allow. (No engine-specific rule
+ * spelling: the name asked about is already Claude's.)
  */
-export function sessionToolRestriction(
+export function sessionToolUserRule(
   tool: SessionToolName,
   input: Record<string, unknown>,
   rules: MergedClaudeRules,
   cwd?: string
-): PermissionVerdict | undefined {
+): { tier: 'deny' | 'ask' | 'allow'; rule: string } | undefined {
   const verdict = decideWithSource(`mcp__${SESSION_TOOLS_SERVER_NAME}__${tool}`, input, {
     mode: 'default',
     rules,
     sessionAllows: new Set(),
     cwd
   })
-  return verdict.source === 'deny-rule' || verdict.source === 'ask-rule' ? verdict : undefined
+  if (verdict.rule === undefined) return undefined
+  if (verdict.source === 'deny-rule') return { tier: 'deny', rule: verdict.rule }
+  if (verdict.source === 'ask-rule') return { tier: 'ask', rule: verdict.rule }
+  if (verdict.source === 'allow-rule') return { tier: 'allow', rule: verdict.rule }
+  return undefined
 }
 
 /**

@@ -40,6 +40,7 @@ import { parseClaudeRule, parseMcpRuleTool } from '../opencode/permission-compil
 import { mcpInputMatches } from '../permissions/mcp-input'
 import {
   decideWithSource,
+  sessionToolUserRule,
   type MergedClaudeRules,
   type PermissionDecisionSource,
   type PermissionEngineContext,
@@ -1073,13 +1074,24 @@ class Evaluator {
           behavior: 'deny',
           message: 'Session tool policy is unavailable.'
         }
-        this.verdicts.push({
-          decision: gate.behavior,
-          source: 'agy-session-tool',
-          ...(gate.behavior === 'deny' ? { message: gate.message } : {}),
-          humanOnly: gate.behavior === 'ask',
-          approveInAuto: gate.behavior === 'allow'
-        })
+        // A user allow rule (Claude's spelling) replaces the gate's ask: the verdicts fold
+        // most-severe-wins, so it cannot sit beside it. The gate's deny and any ask rule
+        // (pushed above) still outrank it.
+        const userAllow =
+          gate.behavior === 'ask' && !restriction
+            ? sessionToolUserRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
+            : undefined
+        this.verdicts.push(
+          userAllow?.tier === 'allow'
+            ? { decision: 'allow', source: 'allow-rule', rule: userAllow.rule, approveInAuto: true }
+            : {
+                decision: gate.behavior,
+                source: 'agy-session-tool',
+                ...(gate.behavior === 'deny' ? { message: gate.message } : {}),
+                humanOnly: gate.behavior === 'ask',
+                approveInAuto: gate.behavior === 'allow'
+              }
+        )
       } else
         this.verdicts.push(this.ladder(bare, this.call.args, { hosted: true, passedMcp: true }))
       return

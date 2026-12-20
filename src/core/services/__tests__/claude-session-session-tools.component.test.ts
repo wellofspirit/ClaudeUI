@@ -88,7 +88,13 @@ interface CapturedOptions {
   canUseTool: (
     toolName: string,
     input: Record<string, unknown>,
-    opts: { signal: AbortSignal; toolUseId?: string; agentId?: string; suggestions?: unknown[] }
+    opts: {
+      signal: AbortSignal
+      toolUseId?: string
+      agentId?: string
+      suggestions?: unknown[]
+      decisionReasonType?: string
+    }
   ) => Promise<{ behavior: string; updatedInput?: unknown; message?: string }>
 }
 
@@ -513,6 +519,49 @@ describe('canUseTool and the session-tools gate', () => {
     expect(await Promise.race([pending, Promise.resolve(sentinel)])).toBe(sentinel)
     session.resolveApproval((card![2] as { requestId: string }).requestId, 'allow')
     expect((await pending).behavior).toBe('allow')
+  })
+
+  describe('a user ask rule (cli.js calls back with decision_reason_type "rule")', () => {
+    it('a gate allow does not answer for the human: it goes to the card', async () => {
+      const { options, session, sent } = await boot()
+      const pending = options.canUseTool(
+        `${PREFIX}session_list`,
+        {},
+        { signal: new AbortController().signal, toolUseId: 'tu-r1', decisionReasonType: 'rule' }
+      )
+      await tick()
+      const card = sent.find(([c]) => c === 'session:approval-request')
+      expect(card).toBeTruthy()
+      const sentinel = Symbol('pending')
+      expect(await Promise.race([pending, Promise.resolve(sentinel)])).toBe(sentinel)
+      session.resolveApproval((card![2] as { requestId: string }).requestId, 'allow')
+      expect((await pending).behavior).toBe('allow')
+    })
+
+    it('a call with another reason type, or none, is still allowed by the gate without a card', async () => {
+      const { options, sent } = await boot()
+      for (const decisionReasonType of [undefined, 'other']) {
+        const result = await options.canUseTool(
+          `${PREFIX}session_list`,
+          {},
+          { signal: new AbortController().signal, toolUseId: 'tu-r2', decisionReasonType }
+        )
+        expect(result.behavior).toBe('allow')
+      }
+      expect(sent.some(([c]) => c === 'session:approval-request')).toBe(false)
+    })
+
+    it('a gate deny still denies', async () => {
+      const { options, sent } = await boot({ mode: 'plan' })
+      const result = await options.canUseTool(
+        `${PREFIX}session_message`,
+        { session: 'self', message: 'x' },
+        { signal: new AbortController().signal, toolUseId: 'tu-r3', decisionReasonType: 'rule' }
+      )
+      expect(result.behavior).toBe('deny')
+      expect(result.message).toMatch(/plan mode/)
+      expect(sent.some(([c]) => c === 'session:approval-request')).toBe(false)
+    })
   })
 
   const SUGGESTION = [
