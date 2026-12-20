@@ -39,7 +39,8 @@ import {
   PLAN_MODE_DENY_REASON,
   PLAN_MODE_DENY_REASON_NO_EXIT_TOOL,
   PLAN_EXIT_OUTSIDE_PLAN_REASON,
-  sessionToolDenyRule
+  sessionToolDenyRule,
+  sessionToolUserRule
 } from '../permission-engine'
 import { piMcpRuleKey } from '../pi-mcp-bridge'
 import type { PiPathScope } from '../pi-path-scope'
@@ -2153,6 +2154,58 @@ describe('the session tools in the pi ladder', () => {
 
     it('is blind to the mode and to a plan-mode base: it reports user rules, nothing else', () => {
       expect(sessionToolDenyRule('session_list', {}, rules())).toBeUndefined()
+    })
+  })
+
+  describe('sessionToolUserRule — the user rules for a session tool, by tier', () => {
+    it.each([
+      ['the tool', 'mcp__claude-ui-sessions__session_message'],
+      ['the server', 'mcp__claude-ui-sessions'],
+      ['the server, star form', 'mcp__claude-ui-sessions__*'],
+      ['every MCP tool', 'mcp__*']
+    ])('names the tier and rule for %s', (_label, rule) => {
+      for (const tier of ['deny', 'ask', 'allow'] as const)
+        expect(sessionToolUserRule('session_message', {}, rules({ [tier]: [rule] }))).toEqual({
+          tier,
+          rule
+        })
+    })
+
+    it('ask outranks allow, deny outranks both', () => {
+      const tool = 'mcp__claude-ui-sessions__session_message'
+      expect(
+        sessionToolUserRule('session_message', {}, rules({ ask: [tool], allow: ['mcp__*'] }))
+      ).toEqual({ tier: 'ask', rule: tool })
+      expect(
+        sessionToolUserRule(
+          'session_message',
+          {},
+          rules({ deny: [tool], ask: ['mcp__*'], allow: ['mcp__claude-ui-sessions'] })
+        )
+      ).toEqual({ tier: 'deny', rule: tool })
+    })
+
+    it('reads the full rule set in every mode: no judge, so an allow rule is never stripped', () => {
+      expect(
+        sessionToolUserRule(
+          'session_list',
+          {},
+          rules({ allow: ['mcp__claude-ui-sessions__session_list'] })
+        )
+      ).toEqual({ tier: 'allow', rule: 'mcp__claude-ui-sessions__session_list' })
+    })
+
+    it('ignores other tools, other servers and the absence of a rule', () => {
+      expect(
+        sessionToolUserRule(
+          'session_message',
+          {},
+          rules({
+            allow: ['mcp__claude-ui-sessions__session_stop', 'mcp__other', 'Bash']
+          })
+        )
+      ).toBeUndefined()
+      expect(sessionToolUserRule('session_list', {}, rules())).toBeUndefined()
     })
   })
 })

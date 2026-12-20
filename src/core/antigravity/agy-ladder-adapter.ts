@@ -38,7 +38,7 @@ import type { AgyKnownServer } from './agy-mcp-config'
 import { parseClaudeRule } from '../opencode/permission-compiler'
 import {
   decideWithSource,
-  sessionToolDenyRule,
+  sessionToolUserRule,
   type MergedClaudeRules,
   type PermissionDecisionSource,
   type PermissionEngineContext,
@@ -1062,13 +1062,24 @@ class Evaluator {
           behavior: 'deny',
           message: 'Session tool policy is unavailable.'
         }
-        this.verdicts.push({
-          decision: gate.behavior,
-          source: 'agy-session-tool',
-          ...(gate.behavior === 'deny' ? { message: gate.message } : {}),
-          humanOnly: gate.behavior === 'ask',
-          approveInAuto: gate.behavior === 'allow'
-        })
+        // A user allow rule (Claude's spelling) replaces the gate's ask: the verdicts fold
+        // most-severe-wins, so it cannot sit beside it. The gate's deny and any ask rule
+        // (pushed above) still outrank it.
+        const userAllow =
+          gate.behavior === 'ask' && !asked
+            ? sessionToolUserRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
+            : undefined
+        this.verdicts.push(
+          userAllow?.tier === 'allow'
+            ? { decision: 'allow', source: 'allow-rule', rule: userAllow.rule, approveInAuto: true }
+            : {
+                decision: gate.behavior,
+                source: 'agy-session-tool',
+                ...(gate.behavior === 'deny' ? { message: gate.message } : {}),
+                humanOnly: gate.behavior === 'ask',
+                approveInAuto: gate.behavior === 'allow'
+              }
+        )
       } else
         this.verdicts.push(this.ladder(bare, this.call.args, { hosted: true, passedMcp: true }))
       return
@@ -1121,10 +1132,14 @@ class Evaluator {
     if (hit !== undefined || !bare) return hit
     return (
       rules.find((r) => namesBareTool(r, bare)) ??
-      (tier === 'deny' && isSessionToolName(bare)
-        ? sessionToolDenyRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
-        : undefined)
+      (isSessionToolName(bare) ? this.sessionToolRuleOf(tier, bare) : undefined)
     )
+  }
+
+  /** The user's deny or ask rule in Claude's spelling of a session tool (`mcp__claude-ui-sessions__...`). */
+  private sessionToolRuleOf(tier: 'deny' | 'ask', bare: SessionToolName): string | undefined {
+    const hit = sessionToolUserRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
+    return hit?.tier === tier ? hit.rule : undefined
   }
 
   private mcpRuleTiers(agyName: string): void {

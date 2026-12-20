@@ -189,6 +189,14 @@ ClaudeUI keys `decision_reason_code` only on `classifier_transcript_too_long`, s
 - `protected_file`, `command_reason` (`"caution" | "note"`) and `ask_rule_source`: display data for the card. All three are behind `z5e(){return _s()||lt().vscodeClient!==null}`, so only a VS Code client gets them; claude-desktop (ClaudeUI's entrypoint) does not.
 - `decision_reason_code` gains `call_got_no_result` (list `hps` @683883): the Claude app on the person's device did not answer for the call. It replaces that free-text reason (04 §4.25).
 
+**A user ask rule on an MCP tool** (probed on 2.1.346 with a stdio server and an `sdk` server, isolated config, a
+local `/v1/messages` stand-in): the request carries `decision_reason_type: "rule"`, `decision_reason_rule_source`
+(the settings layer, e.g. `"userSettings"`, `"flagSettings"`) and `server_policy_ask_only: false`, in `default`,
+`bypassPermissions` and `auto` alike (in `auto` the classifier is not called). The same call with no rule carries no
+`decision_reason_type`, an allow-rule `permission_suggestions` entry and `server_policy_ask_only: true`, and in
+`bypassPermissions` no request at all. ClaudeUI's session-tools gate reads `"rule"` so that it never answers over the
+user's ask rule.
+
 **2.1.333 `deny` answer:** the deny branch takes an optional `byEscape: boolean` (`.catch(void 0)`, schema `hn` @42883658): the person dismissed the card with Escape. cli.js reads it only on the interrupt path (`cancelAndAbort(…, {byEscape})` @39557793, which calls `t_r(ctx, "user")` before aborting). ClaudeUI sends none, so an Escape-dismissed card is an ordinary deny.
 
 ---

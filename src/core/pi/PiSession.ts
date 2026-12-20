@@ -124,7 +124,7 @@ import {
   PI_HOSTED_TOOL_NAMES,
   PLAN_MODE_DENY_REASON,
   PLAN_EXIT_OUTSIDE_PLAN_REASON,
-  sessionToolDenyRule
+  sessionToolUserRule
 } from './permission-engine'
 import {
   buildPiPathScope,
@@ -2560,7 +2560,8 @@ export class PiSession extends BaseSession {
   /**
    * A session tool's gate (slice 2): the user's deny rule written for Claude's spelling
    * of the tool, then `sessionToolsGate` (allow / ask / deny; plan mode, the family and
-   * project scope, the mode class). Never the judge: an ask goes to the human, in auto
+   * project scope, the mode class), then the user's ask and allow rules (ask to the human,
+   * allow lifts the gate's ask). Never the judge: an ask goes to the human, in auto
    * mode too. A host-run child is not the root agent, so it is refused (it is not
    * offered the tools either).
    */
@@ -2577,11 +2578,14 @@ export class PiSession extends BaseSession {
     if (scope) {
       return deny(`${tool} can only be used by the session's main agent, not by a subagent.`)
     }
-    const rule = sessionToolDenyRule(tool, payload.input, this.currentRules(), this.cwd)
-    if (rule) return deny(`Denied by permission rule: ${rule}`)
+    const userRule = sessionToolUserRule(tool, payload.input, this.currentRules(), this.cwd)
+    if (userRule?.tier === 'deny') return deny(`Denied by permission rule: ${userRule.rule}`)
     const decision = sessionToolsGate(caller, tool, payload.input, {})
-    if (decision.behavior === 'allow') return { behavior: 'allow' }
     if (decision.behavior === 'deny') return deny(decision.message)
+    // The gate's own deny outranks the user's ask and allow rules; an ask rule goes to the
+    // human (never the judge, whatever the mode), an allow rule lifts the gate's ask.
+    if (userRule?.tier === 'ask') return this.askHuman(payload)
+    if (userRule?.tier === 'allow' || decision.behavior === 'allow') return { behavior: 'allow' }
     return this.askHuman(payload)
   }
 
