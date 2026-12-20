@@ -25,6 +25,7 @@
  */
 import { posix, win32 } from 'node:path'
 import type { Permission_Ruleset } from './protocol-v2/openapi'
+import { sanitizeMcpName } from './permission-compiler'
 import { V2_BUILTIN_ACTIONS } from './permission-keys'
 import { agentWhollyDenies, evaluateChildCall } from './subagent-permissions'
 import { wildcardMatch } from './wildcard'
@@ -143,35 +144,36 @@ function narrowRules(action: string, resource: string, cwd: string, tier: Tier):
 }
 
 /**
- * An MCP action (`<server>_<tool>`, 2.x `tool/mcp.ts`) → `mcp__<server>`. The
- * server/tool split of a sanitized name is ambiguous, so the WHOLE server (the
- * first segment) is restricted — tighter, never looser.
+ * 2.x flattens both names: `my_docs_search` can be `my` + `docs_search`
+ * or `my.docs` + `search`. Restrict the whole server at EVERY possible
+ * literal split. `mcp__my` alone does not match pi's `mcp__my_docs__search`.
+ * A glob can span the separator itself: even `team_*` covers `team_prod`
+ * + `delete`. There is no finite list of server names then, so also hold
+ * the entire MCP tier. Keep literal prefixes too: an opencode target can
+ * compile those even if its live MCP server discovery failed.
  */
-function mcpRules(action: string): string[] {
-  const server = action.split('_')[0]
-  if (!server || /[*?]/.test(server)) return ['mcp__*']
-  return [`mcp__${server}`]
+function mcpRules(action: string, platform = process.platform): string[] {
+  const glob = action.search(/[*?]/)
+  const prefix = sanitizeMcpName(glob < 0 ? action : action.slice(0, glob))
+  const servers: string[] = []
+  for (let i = 1; i < prefix.length; i++) {
+    if (prefix[i] === '_') servers.push(`mcp__${prefix.slice(0, i)}`)
+  }
+  // Windows folds action case; the target's server-name matcher need not.
+  if (glob >= 0 || !servers.length || platform === 'win32') servers.push('mcp__*')
+  // Only the hosted server itself is reserved. A longer split such as
+  // `claudeui_prod` can still be an ordinary pi or opencode MCP server.
+  return servers.filter((server) => server !== 'mcp__claudeui')
 }
 
-/** The agent's rules of `tier` that still hold at the end (no later rule of another effect overlaps). */
-function rulesThatHold(
-  rules: Permission_Ruleset,
-  tier: Tier,
-  platform: NodeJS.Platform | undefined
-): Permission_Ruleset[number][] {
-  const overlap = (a: string, b: string) =>
-    wildcardMatch(a, b, platform) || wildcardMatch(b, a, platform)
-  return rules.filter(
-    (rule, i) =>
-      rule.effect === tier &&
-      !rules
-        .slice(i + 1)
-        .some(
-          (later) =>
-            later.effect !== tier &&
-            overlap(later.action, rule.action) &&
-            overlap(later.resource, rule.resource)
-        )
+// A later rule must cover the ENTIRE restriction to retire it. In particular,
+// `git status` does not lift a `git *` deny for dispatch. For two different
+// globs keep the restriction unless coverage is certain.
+function covers(pattern: string, earlier: string, platform?: NodeJS.Platform): boolean {
+  return (
+    pattern === '*' ||
+    pattern === earlier ||
+    (!/[*?]/.test(earlier) && wildcardMatch(earlier, pattern, platform))
   )
 }
 
@@ -209,28 +211,29 @@ export function callerRestrictionFromAgent(
     else if (verdict === 'ask' && action !== 'external_directory') add('ask', ACTION_TOOLS[action])
   }
 
-  // Narrow rules that hold, and MCP rules.
-  for (const tier of ['deny', 'ask'] as const) {
-    for (const rule of rulesThatHold(rules, tier, platform)) {
-      if (tier === 'ask' && rule.action === 'external_directory') continue
-      const builtins = MAPPED_ACTIONS.filter((action) =>
-        wildcardMatch(action, rule.action, platform)
-      )
-      for (const action of builtins)
-        add(
-          tier,
-          rule.resource === '*'
-            ? ACTION_TOOLS[action]
-            : narrowRules(action, rule.resource, cwd, tier)
+  // Whole built-in categories were evaluated above, including carve-outs
+  // such as explore's `*` deny followed by `read` allow.
+  for (const [i, rule] of rules.entries()) {
+    const tier = rule.effect
+    if (tier === 'allow') continue
+    const superseded = (action: string) =>
+      rules
+        .slice(i + 1)
+        .some(
+          (later) =>
+            covers(later.action, action, platform) &&
+            covers(later.resource, rule.resource, platform)
         )
-      // ClaudeUI's own hosted tools are not the target's.
-      const mcpShaped =
-        rule.action.includes('_') || /[*?]/.test(rule.action)
-          ? !V2_BUILTIN_ACTIONS.some((b) => b === rule.action)
-          : false
-      if (mcpShaped && !wildcardMatch(rule.action, 'claudeui_*', platform))
-        add(tier, mcpRules(rule.action))
+    if (rule.resource !== '*') {
+      for (const action of MAPPED_ACTIONS) {
+        if (tier === 'ask' && action === 'external_directory') continue
+        if (wildcardMatch(action, rule.action, platform) && !superseded(action))
+          add(tier, narrowRules(action, rule.resource, cwd, tier))
+      }
     }
+    const mcpShaped =
+      /[_*?]/.test(rule.action) && !V2_BUILTIN_ACTIONS.some((b) => b === rule.action)
+    if (mcpShaped && !superseded(rule.action)) add(tier, mcpRules(rule.action, platform))
   }
   // A deny wins over an ask for the same rule.
   for (const rule of deny) ask.delete(rule)

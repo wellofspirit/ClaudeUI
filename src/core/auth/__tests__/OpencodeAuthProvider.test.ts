@@ -110,6 +110,13 @@ const integrations = [
   }
 ]
 
+const shared = { id: 'identity:acme', type: 'oauth', label: 'Acme SSO' }
+const google = { id: 'google', name: 'Google', methods: [shared], connections: [] }
+const mixed = {
+  ...google,
+  methods: [shared, { type: 'key' }, { type: 'oauth', id: 'google-ai', label: 'Google AI plan' }]
+}
+
 let table: FakeCredentialTable
 let provider: OpencodeAuthProvider
 
@@ -254,6 +261,16 @@ describe('API keys', () => {
 })
 
 describe('listVendorAuthOptions()', () => {
+  it('omits identity-only integrations and indexes only vendor methods on a mixed integration', async () => {
+    client.integrations.mockResolvedValue([google, { ...mixed, id: 'mixed' }])
+    expect(await provider.listVendorAuthOptions()).toEqual({
+      mixed: [
+        { type: 'api', label: 'API key' },
+        { type: 'oauth', label: 'Google AI plan' }
+      ]
+    })
+  })
+
   it('offers opencode’s key and OAuth methods in order (env and command are not sign-ins)', async () => {
     const options = await provider.listVendorAuthOptions()
     expect(options.openai).toEqual([
@@ -283,6 +300,88 @@ describe('OAuth on opencode’s integration flow', () => {
       mode,
       time: { created: Date.now(), expires: Date.now() + 600_000 }
     }
+  })
+
+  it('rejects a stale selection that now offers only shared SSO before preparing a sign-in', async () => {
+    client.integrations.mockResolvedValue([{ ...google, methods: [mixed.methods[2]] }])
+    expect((await provider.listVendorAuthOptions()).google[0].type).toBe('oauth')
+    client.call.mockResolvedValue({ data: google })
+    await expect(provider.oauthAuthorize('google', 0)).rejects.toThrow(/no OAuth method/)
+    expect(client.call).toHaveBeenCalledExactlyOnceWith('integration.get', {
+      params: { integrationID: 'google' }
+    })
+    expect(table.leases.opened).toBe(0)
+  })
+
+  it('connects the filtered vendor method and passes through the attempt notice only', async () => {
+    const notice = 'Review the terms before continuing.'
+    const flow = attempt('auto').data
+    client.call
+      .mockResolvedValueOnce({ data: mixed })
+      .mockResolvedValueOnce({ data: { ...flow, notice } })
+    const started = await provider.oauthAuthorize('google', 1)
+    expect(started).toEqual({
+      url: attempt('auto').data.url,
+      method: 'auto',
+      instructions: 'Open the link',
+      notice,
+      expiresAt: flow.time.expires
+    })
+    expect(client.call).toHaveBeenCalledWith('integration.oauth.connect', {
+      params: { integrationID: 'google' },
+      body: { methodID: 'google-ai', label: expect.stringMatching(/^claudeui:signin:/) }
+    })
+    await provider.cancelVendorOauth()
+  })
+
+  it('releases an expired notice even if no renderer ever polls or cancels', async () => {
+    vi.useFakeTimers()
+    try {
+      client.call
+        .mockResolvedValueOnce({ data: mixed })
+        .mockResolvedValueOnce({ data: { ...attempt('auto').data, notice: 'Terms' } })
+      await provider.oauthAuthorize('google', 1)
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(mockReleaseIfCurrent).toHaveBeenCalledTimes(1)
+      expect(await provider.oauthCallback('google', 1)).toBe(false)
+      expect(client.call).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never treats the shared credential as a vendor row, even with a matching pending label', async () => {
+    const { label } = await opencodeCredentialStore.prepareSignin('google')
+    table.seed({
+      id: 'cred_sso',
+      integrationID: shared.id,
+      label,
+      value: { type: 'oauth', methodID: 'oidc', refresh: 'r', access: 'a', expires: 1 }
+    })
+    const original = table.rows()
+    client.integrations.mockResolvedValue([
+      {
+        ...google,
+        connections: [
+          {
+            type: 'credential',
+            id: 'cred_sso',
+            method: 'oauth',
+            experimental: { identity: 'Acme' }
+          }
+        ]
+      }
+    ])
+    expect((await provider.probe()).google).toEqual({
+      authState: 'authenticated',
+      billingType: 'unknown'
+    })
+    expect(await provider.listVendorCredentialIds()).toEqual({})
+    expect(opencodeCredentialStore.recordedSlots()).toEqual([])
+    await provider.removeVendorAuth('google')
+    await expect(provider.removeVendorAuth(shared.id)).rejects.toThrow(/Shared identities/)
+    await expect(provider.setVendorApiKey(shared.id, 'fake')).rejects.toThrow(/Shared identities/)
+    expect(table.rows()).toEqual(original)
   })
 
   it('code mode: connect with the method id by index and a one-off label, complete with the pasted code, adopt the row, release', async () => {
@@ -379,6 +478,38 @@ describe('OAuth on opencode’s integration flow', () => {
     expect(mockReleaseIfCurrent).toHaveBeenCalledTimes(1)
   })
 
+  it('a cancelled poll settling late cannot release the retry’s server while its notice is open', async () => {
+    let finish!: () => void
+    const oldPoll = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let connects = 0
+    client.call.mockImplementation(async (op: string) => {
+      if (op === 'integration.get') return { data: mixed }
+      if (op === 'integration.oauth.connect') {
+        return {
+          data: { ...attempt('auto').data, notice: 'Terms', attemptID: `attempt-${++connects}` }
+        }
+      }
+      if (op === 'integration.oauth.status') {
+        await oldPoll
+        return { data: { status: 'expired' } }
+      }
+      return undefined
+    })
+    await provider.oauthAuthorize('google', 1)
+    const pending = provider.oauthCallback('google', 1)
+    await provider.cancelVendorOauth()
+    await provider.oauthAuthorize('google', 1)
+    finish()
+    expect(await pending).toBe(false)
+    expect(mockReleaseIfCurrent).toHaveBeenCalledTimes(1)
+    await provider.cancelVendorOauth()
+    expect(client.call).toHaveBeenCalledWith('integration.oauth.cancel', {
+      params: { integrationID: 'google', attemptID: 'attempt-2' }
+    })
+  })
+
   it('cancel cancels the attempt and releases once', async () => {
     client.call.mockImplementation(async (op: string) => {
       if (op === 'integration.get') return { data: integrations[1] }
@@ -396,6 +527,36 @@ describe('OAuth on opencode’s integration flow', () => {
 })
 
 describe('accounts', () => {
+  it('only matches the exact active row of the step provider', async () => {
+    await provider.setVendorApiKey('openrouter', 'fake')
+    const first = table.active('openrouter')!.id
+    expect(provider.matchesActiveCredential('openrouter', first)).toBe(true)
+    expect(provider.matchesActiveCredential('openai', first)).toBe(false)
+    await provider.setVendorApiKey('openrouter', 'replacement')
+    expect(provider.matchesActiveCredential('openrouter', first)).toBe(false)
+    expect(provider.matchesActiveCredential('openrouter', table.active('openrouter')!.id)).toBe(
+      true
+    )
+  })
+
+  it('never attributes a company-authenticated turn to a displaced ChatGPT account, in either direction of a project override', async () => {
+    await opencodeCredentialStore.vendChatgpt({
+      access: fakeChatgptJwt('personal', Math.floor(Date.now() / 1000) + 3600),
+      expires: Date.now() + 3_600_000
+    })
+    await provider.probe()
+    expect(provider.accountIdentity('openai').accountKey).toMatch(/^chatgpt:personal/)
+    expect(provider.accountIdentity('openai', true).accountKey).toBe('opencode:openai:native')
+    expect(provider.buildAccountRef('openai', true)?.billingType).toBe('unknown')
+    client.providers.mockResolvedValue([{ id: 'openai', experimental: { identity: 'acme' } }])
+    const company = new OpencodeAuthProvider()
+    await company.probe()
+    expect(company.accountIdentity('openai').accountKey).toBe('opencode:openai:native')
+    expect(company.buildAccountRef('openai')?.billingType).toBe('unknown')
+    expect(company.accountIdentity('openai', false).accountKey).toMatch(/^chatgpt:personal/)
+    expect(company.buildAccountRef('openai', false)?.billingType).toBe('subscription')
+  })
+
   it('names the account of the active row (ChatGPT vended, a key) and the native key otherwise', async () => {
     await opencodeCredentialStore.vendChatgpt({
       access: fakeChatgptJwt('acct-9', Math.floor(Date.now() / 1000) + 3600),

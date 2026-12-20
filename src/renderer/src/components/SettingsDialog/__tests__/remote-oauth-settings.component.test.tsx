@@ -207,8 +207,11 @@ function installOpencodeApi(
 }
 
 /** Open the Add sheet the way the group header does, and pick the catalog row. */
-async function openAddSheetOAuth(platform: string): Promise<void> {
-  installOpencodeApi(platform)
+async function openAddSheetOAuth(
+  platform: string,
+  over: Record<string, unknown> = {}
+): Promise<void> {
+  installOpencodeApi(platform, [], over)
   await act(async () => {
     render(<ProviderList />)
   })
@@ -248,6 +251,129 @@ async function reauthFromSheet(platform: string): Promise<void> {
 describe('Settings › the provider sheets — opencode OAuth', () => {
   beforeEach(() => {
     useSessionStore.setState({ vendorOAuth: null })
+  })
+
+  it('shows the native notice as plain text before opening or polling, and can cancel then retry', async () => {
+    const notice = 'Google AI plan\n<b>Read before continuing</b>'
+    const authorize = vi.fn(async () => ({
+      url: AUTHORIZE_URL,
+      method: 'auto',
+      instructions: 'Open',
+      notice
+    }))
+    await openAddSheetOAuth('darwin', {
+      vendorAuthOauthAuthorize: authorize,
+      vendorAuthOauthCallback: vi.fn(async () => false)
+    })
+    const message = screen.getByTestId('VendorOAuthFlow.notice')
+    expect(message.textContent).toBe(notice)
+    expect(message.children).toHaveLength(0)
+    expect(window.open).not.toHaveBeenCalled()
+    expect(window.api.vendorAuthOauthCallback).not.toHaveBeenCalled()
+    const cancelled = useSessionStore.getState().vendorOAuth!
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('VendorOAuthFlow.cancel'))
+    })
+    expect(window.api.vendorAuthOauthCancel).toHaveBeenCalledWith('opencode')
+    expect(screen.queryByTestId('VendorOAuthFlow.notice')).toBeNull()
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('VendorOAuthFlow.start'))
+    })
+    await useSessionStore.getState().authorizeVendorOAuth('opencode', 'anthropic', cancelled)
+    expect(window.open).not.toHaveBeenCalled()
+    expect(window.api.vendorAuthOauthCallback).not.toHaveBeenCalled()
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('VendorOAuthFlow.continue'))
+    })
+    expect(authorize).toHaveBeenCalledTimes(2)
+    expect(window.open).toHaveBeenCalledExactlyOnceWith(AUTHORIZE_URL, '_blank')
+    expect(window.api.vendorAuthOauthCallback).toHaveBeenCalledExactlyOnceWith(
+      'opencode',
+      'anthropic',
+      0
+    )
+    expect(screen.getByTestId('VendorOAuthFlow.start')).toBeEnabled()
+    expect(screen.queryByTestId('VendorOAuthFlow.notice')).toBeNull()
+  })
+
+  it.each(['back', 'cancel', 'close'])(
+    'abandons an unacknowledged attempt on Add sheet %s',
+    async (control) => {
+      await openAddSheetOAuth('darwin', {
+        vendorAuthOauthAuthorize: vi.fn(async () => ({
+          url: AUTHORIZE_URL,
+          method: 'auto',
+          instructions: 'Open',
+          notice: 'Terms'
+        }))
+      })
+      expect(screen.getByTestId('VendorOAuthFlow.notice')).toBeTruthy()
+      await act(async () => {
+        fireEvent.click(screen.getByTestId(`ProviderAddSheet.${control}`))
+      })
+      expect(window.api.vendorAuthOauthCancel).toHaveBeenCalledExactlyOnceWith('opencode')
+      expect(useSessionStore.getState().vendorOAuth).toBeNull()
+      expect(window.open).not.toHaveBeenCalled()
+    }
+  )
+
+  it('retires a notice at expiry, leaving a fresh sign-in available', async () => {
+    vi.useFakeTimers()
+    try {
+      await openAddSheetOAuth('darwin', {
+        vendorAuthOauthAuthorize: vi.fn(async () => ({
+          url: AUTHORIZE_URL,
+          method: 'auto',
+          instructions: 'Open',
+          notice: 'Terms',
+          expiresAt: Date.now() + 1000
+        }))
+      })
+      expect(screen.getByTestId('VendorOAuthFlow.notice')).toBeTruthy()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      expect(screen.queryByTestId('VendorOAuthFlow.continue')).toBeNull()
+      expect(screen.getByTestId('VendorOAuthFlow.start')).toBeEnabled()
+      expect(window.open).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['web', 'darwin'])(
+    'requires acknowledgement before the %s code flow',
+    async (platform) => {
+      await openAddSheetOAuth(platform, {
+        vendorAuthOauthAuthorize: vi.fn(async () => ({
+          url: AUTHORIZE_URL,
+          method: 'code',
+          instructions: 'Paste code',
+          notice: 'Terms'
+        }))
+      })
+      const next = platform === 'web' ? 'OAuthPasteBackFlow' : 'VendorOAuthFlow.code'
+      expect(screen.queryByTestId(next)).toBeNull()
+      expect(window.open).not.toHaveBeenCalled()
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('VendorOAuthFlow.continue'))
+      })
+      expect(screen.getByTestId(next)).toBeTruthy()
+      expect(window.open).toHaveBeenCalledTimes(platform === 'web' ? 0 : 1)
+      expect(window.api.vendorAuthOauthCallback).not.toHaveBeenCalled()
+    }
+  )
+
+  it('a code submitted after the host released the attempt offers retry, not success', async () => {
+    await openAddSheetOAuth('darwin', {
+      vendorAuthOauthCallback: vi.fn(async () => false)
+    })
+    fireEvent.change(screen.getByTestId('VendorOAuthFlow.code'), { target: { value: 'old' } })
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('VendorOAuthFlow.submit'))
+    })
+    expect(screen.getByTestId('VendorOAuthFlow.error').textContent).toContain('Try again')
+    expect(screen.getByTestId('VendorOAuthFlow.start')).toBeEnabled()
   })
 
   it('on web: the shared paste-back flow replaces the local instructions UI', async () => {

@@ -7,9 +7,13 @@
  * the engine would do with the rules.
  */
 import { describe, expect, it } from 'vitest'
+import { HOSTED_TOOL_NAMES } from '../../../shared/hosted-tools'
+import { SESSION_TOOL_NAMES } from '../../../shared/session-tools-description'
 import type { ClaudePermissions } from '../../../shared/types'
 import { agentControlEditPatterns } from '../../automode/agent-control-paths'
 import { broadBashGlobs } from '../broad-bash-globs'
+import { hostPrecheck } from '../host-precheck'
+import { OpencodeSessionAllows } from '../session-allows'
 import {
   CLAUDE_TOOL_TO_V2_ACTION,
   V1_DEAD_KEYS,
@@ -58,10 +62,11 @@ const r = (action: string, effect: V2Rule['effect'], resource = '*'): V2Rule => 
   effect
 })
 
-/** The two rules a server-level deny/ask adds for that server's MCP resources, in emission order. */
+/** The server's resource and versioned skill rules in emission order. */
 const resourceRules = (raw: string, effect: V2Rule['effect']): V2Rule[] => [
   r('opencode_list_mcp_resources', effect, raw),
-  r('opencode_read_mcp_resource', effect, `${raw}:*`)
+  r('opencode_read_mcp_resource', effect, `${raw}:*`),
+  r('skill', effect, `${raw}:*@sha256:*`)
 ]
 
 const HOME = '/home/u'
@@ -283,7 +288,7 @@ describe('compileClaudeRulesV2 — MCP rules (ADR-085 §3)', () => {
   const compile = (p: Partial<ClaudePermissions>, mcpServers?: string[]) =>
     compileClaudeRulesV2(perms(p), mcpServers ? { mcpServers } : {})
 
-  it('tool level → the exact action in every tier (a specifier is ignored)', () => {
+  it('tool level → the exact action in every tier', () => {
     expect(
       compile({
         allow: ['mcp__lsphub__find_refs'],
@@ -297,6 +302,65 @@ describe('compileClaudeRulesV2 — MCP rules (ADR-085 §3)', () => {
     ])
   })
 
+  it.each(['text:red', 'text:r*'])('MCP parameter %s cannot grant unscoped access', (scope) => {
+    const scoped = [
+      `mcp__probe__echo(${scope})`,
+      `mcp__probe(${scope})`,
+      `mcp__claude-ui-media__generate_image(${scope})`,
+      `mcp__claude-ui-media__*(${scope})`
+    ]
+    expect(compile({ allow: scoped }, ['probe'])).toEqual([])
+    for (const effect of ['ask', 'deny'] as const) {
+      expect(compile({ [effect]: scoped }, ['probe'])).toEqual([
+        r('probe_echo', effect),
+        r('probe_*', effect),
+        ...resourceRules('probe', effect),
+        r('claudeui_generate_image', effect),
+        r('claude-ui-media_generate_image', effect),
+        r('claudeui_generate_video', effect),
+        r('claude-ui-media_*', effect),
+        ...resourceRules('claude-ui-media', effect)
+      ])
+    }
+  })
+
+  it('never grants a wildcard server or an unterminated or scoped MCP rule', () => {
+    const allow = [
+      'mcp__*',
+      'mcp__*__create_issue',
+      'mcp__github__create_issue(title:red',
+      'mcp__github__(title:red',
+      'mcp__claude-ui-mockup__create_mockup(html:*)',
+      'mcp__claude-ui-media__generate_image(prompt:red',
+      'mcp__claudeui__show_mockup(directory:x)'
+    ]
+    expect(compile({ allow }, ['*', 'github', 'claudeui', 'claude-ui-mockup'])).toEqual([])
+    const aliases = compile({
+      allow: ['mcp__claude-ui-mockup__create_mockup', 'mcp__claude-ui-collab__dispatch_agent']
+    })
+    expect(aliases.some(({ action }) => action.startsWith('claudeui_'))).toBe(false)
+  })
+
+  it.each([true, false])(
+    'a hosted alias restricts the literal server too (discovered: %s)',
+    (live) => {
+      const rules = compile(
+        { deny: ['mcp__claude-ui-mockup__*'] },
+        live ? ['claude-ui-mockup', 'other'] : ['other']
+      )
+      for (const action of [
+        'claudeui_create_mockup',
+        'claudeui_show_mockup',
+        'claude-ui-mockup_other'
+      ]) {
+        expect(v2ToolHidden(rules, action, 'linux'), action).toBe(true)
+      }
+      for (const action of ['other_create_mockup', 'claudeui_render_mermaid']) {
+        expect(lastMatchingV2Rule(action, '*', rules, 'linux')).toBeUndefined()
+      }
+    }
+  )
+
   it('a rule on a bridged plugin server gates the call opencode asks with (mcp-catalog A7)', () => {
     // opencode keeps `-` in the namespace: `<server>_<tool>` with the bridged name.
     for (const effect of ['deny', 'ask'] as const) {
@@ -309,7 +373,7 @@ describe('compileClaudeRulesV2 — MCP rules (ADR-085 §3)', () => {
     expect(evaluateV2Call(hyphen, 'plugin_ida-mcp_ida_reference', ['*'], 'linux')).toBe('deny')
   })
 
-  it('server level deny/ask → `s_*` plus its two resource rules, known server or not; allow only for a live server', () => {
+  it('server level deny/ask → `s_*` plus resources and skills, known server or not; allow only for a live server', () => {
     expect(compile({ ask: ['mcp__jira'], deny: ['mcp__lsphub__*'] })).toEqual([
       r('jira_*', 'ask'),
       ...resourceRules('jira', 'ask'),
@@ -321,6 +385,23 @@ describe('compileClaudeRulesV2 — MCP rules (ADR-085 §3)', () => {
     ])
     expect(compile({ allow: ['mcp__lsphub'] })).toEqual([])
   })
+
+  it.each(['ask', 'deny'] as const)(
+    '%s covers versioned MCP skills, not local plugin skills',
+    (effect) => {
+      const rules = compile({ allow: ['Skill'], [effect]: ['mcp__my_docs'] }, [
+        'my.docs',
+        'my/docs',
+        'my\\docs'
+      ])
+      for (const name of ['my_docs', 'my.docs', 'my%2Fdocs', 'my%5Cdocs']) {
+        const id = `${name}:billing.refunds`
+        expect(evaluateV2Call(rules, 'skill', [id, `${id}@sha256:abc`], 'linux')).toBe(effect)
+        expect(evaluateV2Call(rules, 'skill', [id], 'linux')).toBe('allow')
+      }
+      expect(evaluateV2Call(rules, 'skill', ['other:demo@sha256:abc'], 'linux')).toBe('allow')
+    }
+  )
 
   it('a server-level ALLOW never emits a resource rule (it would widen what the model may read)', () => {
     const rules = compile({ allow: ['mcp__lsphub'] }, ['lsphub'])
@@ -562,6 +643,152 @@ describe('buildSessionRuleset', () => {
     mcpServers: ['claudeui'],
     home: HOME,
     ...over
+  })
+
+  const hosted = [
+    ['claude-ui', 'render_mermaid'],
+    ['claude-ui-mockup', 'create_mockup'],
+    ['claude-ui-mockup', 'show_mockup'],
+    ['claude-ui-collab', 'dispatch_agent'],
+    ['claude-ui-handback', 'hand_back'],
+    ['claude-ui-media', 'generate_image'],
+    ['claude-ui-media', 'generate_video'],
+    ...SESSION_TOOL_NAMES.map((tool) => ['claude-ui-sessions', tool])
+  ]
+
+  it.each(['default', 'auto'])(
+    '%s: hosted restrictions win on the wire and before session grants',
+    (mode) => {
+      expect(hosted.map(([, tool]) => tool).sort()).toEqual([...HOSTED_TOOL_NAMES].sort())
+      for (const [server, tool] of hosted) {
+        const action = `claudeui_${tool}`
+        const sessionAllows = new OpencodeSessionAllows()
+        sessionAllows.add(action, ['*'])
+        for (const name of [
+          `mcp__${server}__${tool}(html:*)`,
+          `mcp__${server}__*`,
+          `mcp__${server}`,
+          `mcp__${server}__${tool}(title:red`
+        ]) {
+          for (const effect of ['ask', 'deny'] as const) {
+            const permissions = perms({
+              allow: ['mcp__claudeui'],
+              ask: [effect === 'ask' ? name : `mcp__claudeui__${tool}`],
+              deny: effect === 'deny' ? [name] : []
+            })
+            const { rules, userRules } = buildSessionRuleset(
+              input({
+                mode,
+                autoMode: mode === 'auto',
+                permissions,
+                handBackTarget: tool === 'hand_back',
+                media: { image: true, video: true }
+              })
+            )
+            // The target's terminal report overrides asks (ADR-105 §3), not denies.
+            const wire = tool === 'hand_back' ? wireOrder([...rules, HAND_BACK_ALLOW_RULE]) : rules
+            const expected = tool === 'hand_back' && effect === 'ask' ? 'allow' : effect
+            expect(evaluateV2Call([r('*', 'allow'), ...wire], action, ['*'], 'linux'), name).toBe(
+              expected
+            )
+            expect(v2ToolHidden(wire, action, 'linux'), name).toBe(effect === 'deny')
+            const verdict = hostPrecheck(
+              { requestId: 'p', toolName: action, input: {}, patterns: ['*'] },
+              {
+                mode,
+                rules: permissions,
+                userRules: asHostPrecheckRules(userRules),
+                sessionAllows
+              }
+            )
+            expect(verdict.kind, name).toBe(effect === 'deny' ? 'deny' : 'user-ask')
+          }
+        }
+      }
+    }
+  )
+
+  it.each(['ask', 'deny'] as const)(
+    'mcp__* %s covers hosted, known and undiscovered MCP servers',
+    (effect) => {
+      const { rules, userRules } = buildSessionRuleset(
+        input({
+          mode: 'auto',
+          autoMode: true,
+          handBackTarget: true,
+          media: { image: true, video: true },
+          mcpServers: ['my.docs', 'plugin_ida-mcp_ida'],
+          permissions: perms({
+            allow: ['mcp__my.docs', 'mcp__claudeui__list_models', 'Skill'],
+            [effect]: ['mcp__*']
+          })
+        })
+      )
+      for (const action of [
+        ...HOSTED_TOOL_NAMES.map((name) => `claudeui_${name}`),
+        'claudeui_list_models',
+        ENTER_WORKTREE_ACTION,
+        EXIT_WORKTREE_ACTION,
+        'my_docs_search',
+        'late_server_search',
+        'plugin_ida-mcp_ida_reference'
+      ]) {
+        expect(lastMatchingV2Rule(action, '*', userRules, 'linux')?.effect, action).toBe(effect)
+        expect(evaluateV2Call(rules, action, ['*'], 'linux'), action).toBe(effect)
+      }
+      expect(evaluateV2Call(rules, 'opencode_list_mcp_resources', ['my.docs'], 'linux')).toBe(
+        effect
+      )
+      expect(
+        evaluateV2Call(rules, 'opencode_read_mcp_resource', ['my.docs:file:///x'], 'linux')
+      ).toBe(effect)
+      expect(
+        evaluateV2Call(rules, 'skill', ['my.docs:demo', 'my.docs:demo@sha256:abc'], 'linux')
+      ).toBe(effect)
+      expect(evaluateV2Call(userRules, 'skill', ['my.docs:demo'], 'linux')).toBe('allow')
+      for (const action of V2_BUILTIN_ACTIONS) {
+        if (['skill', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource'].includes(action))
+          continue
+        expect(
+          lastMatchingV2Rule(action, '/actual/resource', userRules, 'linux'),
+          action
+        ).toBeUndefined()
+      }
+      expect(v2ToolHidden(rules, 'late_server_search', 'linux')).toBe(false)
+      expect(v2ToolHidden(rules, 'my_docs_search', 'linux')).toBe(effect === 'deny')
+    }
+  )
+
+  it.each(['ask', 'deny'] as const)(
+    'an undiscovered wildcard-server %s is limited to the named MCP tool',
+    (effect) => {
+      const { rules } = buildSessionRuleset(
+        input({
+          mcpServers: [],
+          permissions: perms({
+            allow: ['mcp__late__create_issue', 'mcp__late__read_issue'],
+            [effect]: ['mcp__*__create_issue(title:red)']
+          })
+        })
+      )
+      expect(evaluateV2Call(rules, 'late_create_issue', ['*'], 'linux')).toBe(effect)
+      expect(evaluateV2Call(rules, 'late_read_issue', ['*'], 'linux')).toBe('allow')
+    }
+  )
+
+  it.each(['ask', 'deny'] as const)('a malformed %s binds to the real tool only', (effect) => {
+    const { rules } = buildSessionRuleset(
+      input({
+        mcpServers: ['github'],
+        permissions: perms({
+          allow: ['mcp__github'],
+          [effect]: ['mcp__github__create_issue(title:red']
+        })
+      })
+    )
+    expect(evaluateV2Call(rules, 'github_create_issue', ['*'], 'linux')).toBe(effect)
+    expect(evaluateV2Call(rules, 'github_create_issue_title_red', ['*'], 'linux')).toBe('allow')
+    expect(evaluateV2Call(rules, 'github_read_issue', ['*'], 'linux')).toBe('allow')
   })
 
   it('a child retains the digest ask without reopening an agent-wide skill deny', () => {
@@ -970,7 +1197,10 @@ describe('the direct opencode_* tools (reachable since 2.2.0)', () => {
   const direct = [
     'classify',
     'cancel',
+    'wait',
     'request_secret',
+    'opencode_session_create',
+    'opencode_session_prompt',
     'opencode_session_interrupt',
     'opencode_session_rename',
     'opencode_session_move',
@@ -995,6 +1225,7 @@ describe('the direct opencode_* tools (reachable since 2.2.0)', () => {
     // 2.4.0 moved the automations to top-level ids (on by default), dropped
     // `opencode_watch_mcp_event` for `opencode_list_mcp_events` and added `machine_list`.
     'automation_create',
+    'automation_update',
     'automation_list',
     'automation_pause',
     'automation_resume',
@@ -1223,10 +1454,12 @@ describe('2.4.0 direct tools are hidden by exact id, never by glob', () => {
       })
       for (const tool of [
         'automation_search',
+        'automation_update_status',
         'automation_run',
         'machine_status',
         'request_status',
         'cancel_job',
+        'wait_job',
         'classify_text'
       ])
         expect(v2ToolHidden(rules, tool, 'linux')).toBe(false)

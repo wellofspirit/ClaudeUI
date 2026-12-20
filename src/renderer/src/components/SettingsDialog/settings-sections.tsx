@@ -1384,7 +1384,7 @@ export const CONFIG_POINTER_KEYS: Record<string, string> = {
   update: 'Managed keys',
   share: 'Managed keys'
 }
-/** `$schema` is metadata; managed servers disable command-backed identities at spawn. */
+/** `$schema` is metadata; identities are managed in native config, outside vendor sign-in. */
 export const CONFIG_HIDDEN_KEYS = new Set(['$schema', 'identities'])
 /** Config keys the raw editor never renders as editable fields. */
 const CONFIG_EXCLUDED_KEYS = new Set([...CONFIG_HIDDEN_KEYS, ...Object.keys(CONFIG_POINTER_KEYS)])

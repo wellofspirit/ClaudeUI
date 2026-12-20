@@ -18,6 +18,7 @@ import type {
   VendorId,
   VendorAuthMap,
   VendorAuthOption,
+  VendorOAuthAttempt,
   VendorDeviceCodeStart,
   VendorDeviceCodeStatus,
   AuthFlowState,
@@ -72,7 +73,7 @@ export interface EngineAuthProvider {
     vendorId: VendorId,
     method: number,
     inputs?: Record<string, string>
-  ): Promise<{ url: string; method: 'auto' | 'code'; instructions: string }>
+  ): Promise<VendorOAuthAttempt>
 
   /**
    * Start a DEVICE-CODE sign-in for a vendor (ADR-068 §3, Slice 7). Only pi

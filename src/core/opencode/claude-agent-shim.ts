@@ -45,7 +45,8 @@
  *    `list_mcp_resources` / `read_mcp_resource` have their own actions and
  *    check the server's configured name, so the shim adds
  *    `opencode_list_mcp_resources` (`<server>`) and `opencode_read_mcp_resource`
- *    (`<server>:*`) denies next to `<server>_*`. Never `*` / `*_*`: a wholesale deny would also deny
+ *    (`<server>:*`) denies next to `<server>_*`, plus the server's versioned
+ *    `skill` resources. Never `*` / `*_*`: a wholesale deny would also deny
  *    `external_directory`, and opencode re-denies for a child every action an
  *    agent wholly denies (`subagent-permissions.ts` `childSessionRuleset`).
  *    No `tools` key → no entry (the agent inherits the defaults).
@@ -85,7 +86,12 @@ import { isSafeIdSegment } from '../services/path-containment'
 import { HOSTED_MCP_SERVER } from './claude-mcp-bridge'
 import { opencodeModelAllowed } from './model-allowlist'
 import { sanitizeMcpName } from './permission-compiler'
-import { CLAUDE_TOOL_TO_V2_ACTION, V2_TOOL_ACTIONS, type V2Action } from './permission-keys'
+import {
+  CLAUDE_TOOL_TO_V2_ACTION,
+  mcpSkillResource,
+  V2_TOOL_ACTIONS,
+  type V2Action
+} from './permission-keys'
 import type { Config_AgentEncoded, Permission_Rule } from './protocol-v2/openapi'
 
 /** One injected agent's JSON, at most. */
@@ -204,7 +210,7 @@ function parseClaudeAgent(
 /**
  * The deny-only rules a definition's `tools` / `disallowedTools` compile to,
  * in a fixed order (tool actions, `question`, then the rest by action and
- * resource). A server denied wholesale gets `<id>_*` plus its two resource
+ * resource). A server denied wholesale gets `<id>_*` plus its versioned skills and two resource
  * denies (`opencode_list_mcp_resources` on the raw server name,
  * `opencode_read_mcp_resource` on `<raw name>:*`); a single denied MCP tool
  * adds only its `<id>_<tool>`. Empty when nothing restricts the agent.
@@ -224,6 +230,7 @@ export function claudeAgentDenyRules(
     denyRule(`${sanitizeMcp(raw)}_*`)
     denyRule('opencode_list_mcp_resources', raw)
     denyRule('opencode_read_mcp_resource', `${raw}:*`)
+    denyRule('skill', mcpSkillResource(raw))
   }
 
   // The bridged servers plus ClaudeUI's own hosted one: every server the agent could reach.
@@ -303,10 +310,16 @@ export function claudeAgentDenyRules(
     return i >= 0 ? i : a === 'question' ? V2_TOOL_ACTIONS.length : V2_TOOL_ACTIONS.length + 1
   }
   const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-  return [...deny.values()].sort(
-    (a, b) =>
-      order(a.action) - order(b.action) || cmp(a.action, b.action) || cmp(a.resource, b.resource)
-  )
+  // A whole-skill deny subsumes every server's versioned skills. Drop the
+  // redundant rules under the injection byte cap, regardless of list order.
+  const rules = [...deny.values()]
+  const allSkillsDenied = rules.some((r) => r.action === 'skill' && r.resource === '*')
+  return rules
+    .filter((r) => !allSkillsDenied || r.action !== 'skill' || r.resource === '*')
+    .sort(
+      (a, b) =>
+        order(a.action) - order(b.action) || cmp(a.action, b.action) || cmp(a.resource, b.resource)
+    )
 }
 
 /** What the shim hands the server config: the agents to inject, and why others were left out. */

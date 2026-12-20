@@ -28,6 +28,8 @@ import {
   SESSION_TOOLS_DENY_RULE,
   WORKTREE_TOOLS_DENY_RULES,
   wireOrder,
+  type SessionRuleset,
+  type SessionRulesetInput,
   type V2Rule
 } from '../opencode/permission-v2'
 import { MEDIA_TOOL_NAMES } from '../../shared/media-generation'
@@ -38,10 +40,15 @@ import {
   stopOpencodeSessions,
   TEARDOWN_GRACE_MS
 } from '../opencode/session-support'
-import { hostPrecheck, type HostPrecheckContext } from '../opencode/host-precheck'
+import {
+  hostedToolRestriction,
+  hostPrecheck,
+  type HostPrecheckContext
+} from '../opencode/host-precheck'
 import { type CallerRestriction } from '../opencode/caller-restriction'
 import { OpencodeSessionAllows } from '../opencode/session-allows'
 import { opencodeAuthHooks } from '../opencode/opencode-auth-hooks'
+import { providerAuthSource, type ProviderAuthSource } from '../opencode/vendor-auth-methods'
 import { collectClaudeMcpForOpencode } from '../opencode/claude-mcp-bridge'
 import { opencodeAllowRuleAction } from '../opencode/allow-rule-action'
 import { sanitizeMcpName } from '../opencode/permission-compiler'
@@ -137,22 +144,53 @@ const SESSION_MESSAGE_RULE_ACTION = `${CLAUDEUI_MCP_SERVER}_${X_AGENT_MESSAGE_TO
  * session (slice 2), so a target that has none gets the whole family denied. One that has
  * `session_message` (ADR-105 §4) gets the other eight denied by name (hidden from the model, and the
  * service refuses them anyway) and that one allowed, so a message to its dispatcher needs no card, as
- * its `hand_back` needs none, outside a judged auto mode. In one, no allow is written: the family's
- * ask rule then makes opencode ask, and the ask goes to ClaudeUI's judge like any other action of the
- * target (`judgeOpencodeTargetAsk`; a block refuses the send).
+ * its `hand_back` needs none, outside a judged auto mode. In one, the family's ask goes to the
+ * judge. In both cases a user restriction under either spelling wins: deny hides the tool, ask
+ * reaches the human through the target's host pre-check.
  */
-function targetSessionToolRules(canMessage: boolean, judgedAuto: boolean): V2Rule[] {
+function targetSessionToolRules(
+  { canMessage, autoMode, platform }: SessionRulesetInput & { canMessage: boolean },
+  userRules: readonly V2Rule[]
+): V2Rule[] {
   if (!canMessage) return [SESSION_TOOLS_DENY_RULE]
-  return [
-    ...SESSION_TOOL_NAMES.filter((name) => name !== X_AGENT_MESSAGE_TOOL).map((name): V2Rule => ({
+  const restriction = hostedToolRestriction(
+    SESSION_MESSAGE_RULE_ACTION,
+    asHostPrecheckRules(userRules),
+    platform
+  )
+  const rules = SESSION_TOOL_NAMES.filter((name) => name !== X_AGENT_MESSAGE_TOOL).map(
+    (name): V2Rule => ({
       action: `${CLAUDEUI_MCP_SERVER}_${name}`,
       resource: '*',
       effect: 'deny'
-    })),
-    ...(judgedAuto
-      ? []
-      : [{ action: SESSION_MESSAGE_RULE_ACTION, resource: '*', effect: 'allow' } as V2Rule])
-  ]
+    })
+  )
+  // Otherwise keep the inherited session-family ask. Never project an alias allow.
+  if (restriction?.action === 'deny') {
+    rules.push({ action: SESSION_MESSAGE_RULE_ACTION, resource: '*', effect: 'deny' })
+  } else if (!autoMode && !restriction) {
+    rules.push({ action: SESSION_MESSAGE_RULE_ACTION, resource: '*', effect: 'allow' })
+  }
+  return rules
+}
+
+/** Final target wire order, retaining the user's rules separately for the host pre-check. */
+export function buildOpencodeTargetRuleset(
+  input: SessionRulesetInput & { canMessage: boolean }
+): SessionRuleset {
+  const built = buildSessionRuleset(input)
+  return {
+    ...built,
+    rules: wireOrder([
+      ...built.rules,
+      TARGET_DISPATCH_DENY,
+      ...TARGET_MEDIA_DENY,
+      ...WORKTREE_TOOLS_DENY_RULES,
+      ...targetSessionToolRules(input, built.userRules),
+      TARGET_QUESTION_DENY,
+      ...(input.handBackTarget ? [HAND_BACK_ALLOW_RULE] : [])
+    ])
+  }
 }
 
 /** A target's form (should one still come — `question` is hidden): cancelled WITH a message. */
@@ -187,7 +225,11 @@ interface OpencodeTurnUsage {
  * that ran it (falling back to the target's), by the same module an opencode
  * session's own headline uses.
  */
-function opencodeTurnUsage(model: string, steps: readonly OpencodeStepUsage[]): OpencodeTurnUsage {
+function opencodeTurnUsage(
+  model: string,
+  steps: readonly OpencodeStepUsage[],
+  authSource: ProviderAuthSource
+): OpencodeTurnUsage {
   const fallback = parseModelString(model)
   const tokens: UsageTurnTokens = {
     input: 0,
@@ -212,7 +254,11 @@ function opencodeTurnUsage(model: string, steps: readonly OpencodeStepUsage[]): 
       step.model?.providerID ?? fallback.providerID,
       step.model?.id ?? fallback.modelID,
       t,
-      step.cost
+      step.cost,
+      !step.model || step.model.providerID === fallback.providerID
+        ? authSource !== 'vendor'
+        : !step.credentialID ||
+            !opencodeAuthProvider.matchesActiveCredential(step.model.providerID, step.credentialID)
     ).displayCostUsd
     costUsd = costUsd === null || display === null ? null : costUsd + display
   }
@@ -294,11 +340,16 @@ export function opencodeEffortVariant(
 }
 
 /** An opencode target's account, off opencode's credential snapshot and auth probe. */
-function opencodeDispatchAccount(model: string): DispatchTurnAccount {
+function opencodeDispatchAccount(
+  model: string,
+  authSource: ProviderAuthSource
+): DispatchTurnAccount {
   const { providerID } = parseModelString(model)
+  const bypassVendor = authSource !== 'vendor'
   return {
-    ...opencodeAuthProvider.accountIdentity(providerID),
-    billingType: opencodeAuthProvider.buildAccountRef(providerID)?.billingType ?? 'unknown'
+    ...opencodeAuthProvider.accountIdentity(providerID, bypassVendor),
+    billingType:
+      opencodeAuthProvider.buildAccountRef(providerID, bypassVendor)?.billingType ?? 'unknown'
   }
 }
 
@@ -452,9 +503,16 @@ export class OpencodeTargets {
         return errorResult(`Dispatched turn failed: ${msg}`, entry.sessionId)
       }
       // ADR-097 §5 rule 2: a ChatGPT turn goes only on a token with time left.
-      const notice = await opencodeAuthHooks()
-        .beforeTurn(parseModelString(model).providerID)
-        .catch(() => null)
+      const { providerID } = parseModelString(model)
+      // Fresh targets resolved this for the ledger. A continuation may see a new config.
+      if (req.sessionId)
+        entry.authSource = await providerAuthSource(entry.client, entry.cwd, providerID)
+      const notice =
+        entry.authSource === 'identity'
+          ? null
+          : await opencodeAuthHooks()
+              .beforeTurn(providerID)
+              .catch(() => null)
       if (notice !== null) {
         emitDispatchNotification(ctx, entry.sessionId, 'failed', notice)
         return errorResult(notice, entry.sessionId)
@@ -580,7 +638,7 @@ export class OpencodeTargets {
 
     /** The ledger row + cap + breakdown for whatever this turn spent so far. */
     const account = (record: boolean): { costUsd: number | null; usage: OpencodeTurnUsage } => {
-      const usage = opencodeTurnUsage(model, entry.turnSteps)
+      const usage = opencodeTurnUsage(model, entry.turnSteps, entry.authSource)
       if (usage.costUsd === null) entry.unpricedTurns++
       else {
         entry.cumulativeCostUsd += usage.costUsd
@@ -596,7 +654,7 @@ export class OpencodeTargets {
           toolUseId: ctx.toolUseId ?? null,
           ...(usage.steps > 0 ? { tokens: usage.tokens } : {}),
           engineCostUsd: usage.engineCostUsd,
-          account: opencodeDispatchAccount(model),
+          account: opencodeDispatchAccount(model, entry.authSource),
           // opencode reports what it CHARGED, not an equivalent (ADR-071 §1).
           engineCostIsEquivalent: false
         })
@@ -789,6 +847,7 @@ export class OpencodeTargets {
         sessionToolsAvailable()
       )
       const { providerID, modelID } = parseModelString(model)
+      const authSource = resume ? 'unknown' : await providerAuthSource(client, cwd, providerID)
       // ADR-116: an asked-for effort is the model's variant of that name; opencode keeps it on the
       // session, so a resume (which reads the session) keeps it too.
       const variant = resume ? undefined : opencodeEffortVariant(model, fresh?.effort)
@@ -829,12 +888,13 @@ export class OpencodeTargets {
           harnessRef: session.id,
           cwd,
           model,
-          accountKey: opencodeDispatchAccount(model).accountKey,
+          accountKey: opencodeDispatchAccount(model, authSource).accountKey,
           fresh,
           handBack: this.host.requireHandBack
         }).id
       const entry: OpencodeTargetEntry = {
         kind: 'opencode',
+        authSource,
         reportToolIds: new Set(),
         reportToolDone: null,
         sessionId: session.id,
@@ -1069,9 +1129,10 @@ export class OpencodeTargets {
       this.targetAgents(inputs),
       this.targetOwnDirAllows(inputs)
     ])
-    const built = buildSessionRuleset({
+    const built = buildOpencodeTargetRuleset({
       mode,
       autoMode,
+      canMessage,
       permissions: this.host.targetRules(
         inputs.cwd,
         inputs.parentCwd,
@@ -1089,19 +1150,7 @@ export class OpencodeTargets {
     })
     const first = agents?.[0]
     const defaultAgent = first && first.mode !== 'subagent' ? first.id : undefined
-    return {
-      rules: wireOrder([
-        ...built.rules,
-        TARGET_DISPATCH_DENY,
-        ...TARGET_MEDIA_DENY,
-        ...WORKTREE_TOOLS_DENY_RULES,
-        ...targetSessionToolRules(canMessage, autoMode),
-        TARGET_QUESTION_DENY,
-        ...(this.host.requireHandBack ? [HAND_BACK_ALLOW_RULE] : [])
-      ]),
-      userRules: built.userRules,
-      agent: built.agent ?? defaultAgent
-    }
+    return { ...built, agent: built.agent ?? defaultAgent }
   }
 
   /**
@@ -1181,7 +1230,7 @@ export class OpencodeTargets {
    * dispatching session's breakdown.
    */
   private meterStrayStep(entry: OpencodeTargetEntry, step: OpencodeStepUsage): void {
-    const usage = opencodeTurnUsage(entry.model, [step])
+    const usage = opencodeTurnUsage(entry.model, [step], entry.authSource)
     if (usage.costUsd === null) entry.unpricedTurns++
     else {
       entry.cumulativeCostUsd += usage.costUsd
@@ -1196,7 +1245,7 @@ export class OpencodeTargets {
       toolUseId: entry.ctx.toolUseId ?? null,
       tokens: usage.tokens,
       engineCostUsd: usage.engineCostUsd,
-      account: opencodeDispatchAccount(entry.model),
+      account: opencodeDispatchAccount(entry.model, entry.authSource),
       engineCostIsEquivalent: false
     })
   }
@@ -1467,12 +1516,20 @@ export class OpencodeTargets {
         return
       case 'auth-required':
         // §5 rule 3: refresh and rotate now (the vault decides whether it is ours).
-        opencodeAuthHooks().authFailed(o.vendorId)
+        if (
+          entry.authSource === 'vendor' &&
+          parseModelString(entry.model).providerID === o.vendorId
+        )
+          opencodeAuthHooks().authFailed(o.vendorId)
         this.settleTargetTurn(entry, o.sessionId, {
           kind: 'failed',
           message:
             `Authentication required for "${o.vendorId}": ${o.message}` +
-            ' — re-authorize in Settings › Vendors.'
+            (entry.authSource === 'identity'
+              ? ' — sign in to the shared identity in opencode.'
+              : entry.authSource === 'vendor'
+                ? ' — re-authorize in Settings › Vendors.'
+                : '')
         })
         return
       case 'stopped':

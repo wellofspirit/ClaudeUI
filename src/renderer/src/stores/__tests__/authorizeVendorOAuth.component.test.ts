@@ -173,6 +173,59 @@ describe('authorizeVendorOAuth — callback failure', () => {
 })
 
 describe('authorizeVendorOAuth — cancel-then-late-resolve (SHOULD-FIX 4)', () => {
+  it('an older auto poll cannot replace a new notice before Continue', async () => {
+    let finish!: (ok: boolean) => void
+    const pending = new Promise<boolean>((resolve) => {
+      finish = resolve
+    })
+    const options = [{ type: 'oauth' as const, label: 'Sign in' }]
+    vi.mocked(window.api.vendorAuthListOptions).mockResolvedValue({
+      first: options,
+      second: options
+    })
+    const attempt = {
+      url: 'https://example.invalid',
+      method: 'auto' as const,
+      instructions: 'Open'
+    }
+    vi.mocked(window.api.vendorAuthOauthAuthorize)
+      .mockResolvedValueOnce(attempt)
+      .mockResolvedValueOnce({ ...attempt, notice: 'Terms' })
+    vi.mocked(window.api.vendorAuthOauthCallback).mockReturnValueOnce(pending)
+    const { authorizeVendorOAuth } = useSessionStore.getState()
+    const first = authorizeVendorOAuth('opencode', 'first')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useSessionStore.getState().vendorOAuth?.stage).toBe('waiting')
+    await authorizeVendorOAuth('opencode', 'second')
+    finish(false)
+    await first
+    expect(useSessionStore.getState().vendorOAuth).toMatchObject({
+      vendorId: 'second',
+      stage: 'notice'
+    })
+    expect(window.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('cannot open an expired URL even if a sleeping renderer delayed its expiry timer', async () => {
+    vi.mocked(window.api.vendorAuthListOptions).mockResolvedValue({
+      google: [{ type: 'oauth', label: 'Sign in' }]
+    })
+    vi.mocked(window.api.vendorAuthOauthAuthorize).mockResolvedValue({
+      url: 'https://example.invalid',
+      method: 'auto',
+      instructions: 'Open',
+      notice: 'Terms',
+      expiresAt: Date.now() - 1
+    })
+    const { authorizeVendorOAuth } = useSessionStore.getState()
+    await authorizeVendorOAuth('opencode', 'google')
+    await authorizeVendorOAuth('opencode', 'google', useSessionStore.getState().vendorOAuth!)
+    expect(useSessionStore.getState().vendorOAuth?.stage).toBe('error')
+    expect(window.open).not.toHaveBeenCalled()
+    expect(window.api.vendorAuthOauthCallback).not.toHaveBeenCalled()
+  })
+
   it('a callback that resolves AFTER cancelVendorOAuth() does not resurrect the card', async () => {
     // Defer the callback so we can cancel while it's still pending.
     let resolveCallback: (v: boolean) => void = () => {}

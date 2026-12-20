@@ -84,7 +84,12 @@ describeV2('opencode 2.x contract: compiled session rulesets', () => {
     const r = rig()
     const id = await create(r, session('default', { allow: [`Bash(${SHELL_COMMAND})`] }).rules)
     const tag = nonce('allow')
+    const rawFrom = r.feed.raw.length
     const { end, from } = await r.turn(id, `[tool] ${tag}`)
+    // shell.created is not in the curated feed. Positive control for (b3).
+    expect(r.feed.raw.slice(rawFrom)).toContainEqual(
+      expect.objectContaining({ type: 'shell.created' })
+    )
     expect(r.feed.select('permission.asked', { sessionID: id, after: from })).toHaveLength(0)
     const requests = r.fixture.mentioning(tag)
     expect(messageText(requests.at(-1)?.messages.at(-1)?.content)).toContain('contract-tool-ran')
@@ -148,21 +153,25 @@ describeV2('opencode 2.x contract: compiled session rulesets', () => {
     await r.feed.waitForTurnEnd(id, from)
   })
 
-  it('(b3) an UNRELATED user Bash deny still refuses an opaque command (upstream refuses on any shell deny)', async () => {
+  it('(b3) an unrelated reachable Bash deny refuses an opaque command before a shell starts', async () => {
     const r = rig()
     const id = await create(r, session('default', { deny: ['Bash(rm:*)'] }).rules)
     const tag = nonce('opaque-deny')
+    const rawFrom = r.feed.raw.length
     const { end, from } = await r.turn(id, `[shellopaque] ${tag}`)
     const failed = r.feed.select('session.tool.failed', { sessionID: id, after: from })
-    // Not `permission.rejected`: any `shell` deny makes the scanner's failure fatal
-    // (`shell/permissions.ts` `UnverifiableError`), and nothing runs.
+    // 2.6.5 wraps the scanner's UnverifiableError in the generic command failure.
     expect(failed.map((event) => event.data.error)).toEqual([
       {
         type: 'unknown',
-        message: expect.stringContaining('Portable shell scanner cannot analyze command')
+        message: `Unable to execute command: ${OPAQUE_COMMAND}`
       }
     ])
     expect(r.feed.select('permission.asked', { sessionID: id, after: from })).toHaveLength(0)
+    expect(r.feed.raw.slice(rawFrom)).not.toContainEqual(
+      expect.objectContaining({ type: 'shell.created' })
+    )
+    expect(r.feed.select('session.tool.success', { sessionID: id, after: from })).toHaveLength(0)
     expect(end.type).toBe('session.execution.succeeded')
   })
 

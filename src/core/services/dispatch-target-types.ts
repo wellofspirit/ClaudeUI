@@ -8,6 +8,7 @@ import type { EmitSessionEvent } from '../shared/sync/events'
 import type { ServerConnection } from '../opencode/OpencodeServerManager'
 import { OpencodeClient } from '../opencode/OpencodeClient'
 import type { Agent_Info } from '../opencode/protocol-v2/openapi'
+import type { ProviderAuthSource } from '../opencode/vendor-auth-methods'
 import { OpencodeEventMapper, type OpencodeStepUsage } from '../opencode/event-mapper'
 import { type V2Rule } from '../opencode/permission-v2'
 import type { OpencodePermissionRule } from '../opencode/permission-compiler'
@@ -614,6 +615,8 @@ export interface TargetRuleInputs {
  */
 export interface OpencodeTargetEntry extends TargetRuleInputs, TargetLedgerFields {
   kind: 'opencode'
+  /** This target's directory may override the vendor credential with an identity. */
+  authSource: ProviderAuthSource
   /** `claudeui_hand_back` tool calls the target made this turn (tool_use ids), to see them complete. */
   reportToolIds: Set<string>
   /** Resolves the turn's wait for the report's own tool call to complete on the feed. */

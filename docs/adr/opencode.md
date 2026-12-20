@@ -101,7 +101,10 @@ tools as `<server>_<tool>`. Dead 1.x keys are dropped.
   allow re-opens them; changed 2026-11-23: opencode 2.3.2 renamed schedules to automations, which can also start
   children and model-less Code Mode runs; the schedule rule stays for an older server). The
   plugin refuses `opencode_worktree_remove` (its permission id is `edit`). `opencode_models` and the MCP-resource tools
-  stay available; a server-level MCP deny or ask also covers that server's `opencode_*_mcp_resource` calls.
+  stay available; a server-level MCP deny or ask also covers that server's `opencode_*_mcp_resource` calls and
+  versioned skills. In 2.6.5 `automation_update` and `wait` are denied by exact id. The session family already
+  covers cross-session create and prompt. Disable experimental join/wait to keep running reports and child
+  lifetimes in sync with the inbox.
   `experimental_image_generate` (2.4.0: `generate_image`, `generate_video`) is a paid call the model can start unasked: gated like `webfetch` (ask), denied in plan.
 - **`external_directory` asks in every mode, stated by ClaudeUI.** Since opencode 2.0.25 no agent asks for it by default.
   The mode gates carry `{external_directory,*,ask}`, followed by allows for opencode's own directories (`own-dirs.ts`:
@@ -271,6 +274,11 @@ per operation, operations serialized.
   catalog; a cold empty `/api/model` is re-read until `modelListIsAuthoritative` and never negative-cached (a warm
   authoritative empty answer is kept 30 s); free means the zen gateway with every cost tier zero (ChatGPT's `cost:[]` is
   not free). Errors on credential paths are logged redacted.
+- **Native identities (2.6.5).** The managed server follows opencode's native config trust. Upstream removed the
+  `identities` switch: a project-defined identity command can run during discovery, outside the tool ladder.
+  Shared OAuth credentials belong to the identity across providers and MCP servers, so the vendor flow neither
+  offers those methods nor adopts or removes those rows. A normal vendor OAuth attempt's notice is shown before
+  launching the browser or polling for completion.
 
 ### §6 Data dir (shared with the user's own opencode)
 
@@ -575,7 +583,13 @@ The shim turns a file's top-level `effort` into `#<effort>` on `harness.opencode
 its own. It is not validated at injection (the shim's output keys the server, so it must be a pure function of the files
 and the allowlist); the agent type catalog checks it against discovery (cached, else waits at most 2 s) and warns in
 Settings, since an unknown variant fails every run of that agent. opencode agents have no `permissionMode` or default
-`background` field, so neither is mapped. `experimental.subagent_depth` keeps opencode's default of 1.
+`background` field, so neither is mapped.
+
+Changed 2026-12-20: ClaudeUI follows opencode 2.6.5's `experimental.subagent_depth` default of 2. `general` may
+launch a grandchild, `explore` still denies spawns, and an explicit 1 stops nesting. On every permission check
+the plugin follows `parentID` and holds each subagent's own rules independently, even before the child PATCHes
+land. A carve-out lifts only that agent's restriction. Unreadable ancestry refuses the call. Dispatch retains
+partially carved denies and asks when the target cannot express the exception (ADR-097 §4).
 
 ## Retired
 

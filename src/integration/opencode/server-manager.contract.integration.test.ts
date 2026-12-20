@@ -21,6 +21,7 @@
  *   via the server's session record — a session ClaudeUI does not know);
  * - the last release ends the server by stdin EOF, no kill needed.
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,7 +52,12 @@ import {
   type TestHome,
   type V2Server
 } from './harness/host'
-import { startFixtureProvider, type FixtureProvider } from './harness/fixture-provider'
+import {
+  NOTES_FILE,
+  SHELL_COMMAND,
+  startFixtureProvider,
+  type FixtureProvider
+} from './harness/fixture-provider'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const ALLOW_ALL = [{ action: '*', resource: '*', effect: 'allow' as const }]
@@ -69,6 +75,7 @@ describeV2('opencode 2.x contract: production server manager', () => {
 
   beforeAll(async () => {
     home = createHome('manager')
+    execFileSync('git', ['init', '-q'], { cwd: home.root })
     proxy = await startRefusingProxy()
     fixture = await startFixtureProvider()
     // The fixture model comes from the user's own (isolated) config file, as a
@@ -86,11 +93,25 @@ describeV2('opencode 2.x contract: production server manager', () => {
       locateBinaryFn: () => launch,
       // Production spawn; only the parent env is the isolated one.
       spawnFn: (l, options) => spawnStdioServer(l, options, { env }),
-      // `general` may not edit: its dispatch carries that restriction (S9, option a).
+      // Explicit overrides: 2.6.5's stock `general` may itself launch a child.
       configInputFn: () => ({
         bridgedMcp: {},
         pluginDir,
-        agentPermissions: { general: [{ action: 'edit', resource: '*', effect: 'deny' }] }
+        claudeAgents: { limited: { mode: 'subagent', description: 'Restricted parent' } },
+        agentPermissions: {
+          general: [
+            { action: 'edit', resource: '*', effect: 'deny' },
+            { action: 'subagent', resource: '*', effect: 'deny' }
+          ],
+          limited: [
+            { action: 'read', resource: 'notes*', effect: 'deny' },
+            { action: 'read', resource: 'notes-public*', effect: 'allow' },
+            { action: 'my_docs_search', resource: '*', effect: 'deny' },
+            { action: 'team_*_delete', resource: '*', effect: 'deny' },
+            { action: 'team_demo_delete', resource: '*', effect: 'allow' },
+            { action: 'shell', resource: 'echo *', effect: 'ask' }
+          ]
+        }
       }),
       endServerFn: (child) => {
         ends.push(endStdioServer(child))
@@ -266,12 +287,127 @@ describeV2('opencode 2.x contract: production server manager', () => {
     expect(ctx.fromRoutingId).toBe(sessionID)
     expect(ctx.cwd).toBe(ws)
     // ...carrying the calling agent's own restriction, read from opencode
-    // (`general`: no questions, no subagents, and — configured — no edits).
+    // (`general`: no questions; configured here: no edits or subagents).
     expect(ctx.callerRestriction?.agents).toEqual(['general'])
     expect(ctx.callerRestriction?.deny).toEqual(
-      expect.arrayContaining(['Edit', 'Write', 'MultiEdit', 'AskUserQuestion', 'Task'])
+      expect.arrayContaining(['Edit', 'Write', 'MultiEdit', 'AskUserQuestion', 'Task', 'Agent'])
     )
     expect(ctx.callerRestriction?.deny).not.toContain('Bash')
+  })
+
+  it('explore still cannot launch a grandchild even with an inherited allow before PATCH', async () => {
+    const ws = home.workspace('one')
+    const api = createApi(first.baseUrl, first.password, ws)
+    const feed = feeds[0]
+    const { sessionID, from } = await turn(
+      api,
+      feed,
+      ws,
+      `[subas:explore:sub] ${nonce('explore')}`,
+      true
+    )
+    const child = await feed.waitFor('session.created', {
+      after: from,
+      where: (e) => e.data.parentID === sessionID
+    })
+    const scope = { sessionID: child.data.sessionID, after: from }
+    await feed.waitForReport(sessionID, child.data.sessionID, { after: from })
+    expect(feed.select('session.tool.called', scope)[0].data.input).toMatchObject({
+      agent: 'general'
+    })
+    expect(feed.select('session.tool.failed', scope)[0].data.error.type).toBe('permission.rejected')
+    expect(
+      feed.select('session.created', {
+        after: from,
+        where: (e) => e.data.parentID === child.data.sessionID
+      })
+    ).toHaveLength(0)
+  })
+
+  // The raw manager sends NO child PATCHes. Both generations run on the root's
+  // allow-all snapshot: only the plugin can enforce the intermediate floor.
+  async function nested(marker: string) {
+    const ws = home.workspace('one')
+    const api = createApi(first.baseUrl, first.password, ws)
+    const feed = feeds[0]
+    const { sessionID, from } = await turn(
+      api,
+      feed,
+      ws,
+      `[subas:limited:${marker}] ${nonce('nested')}`,
+      true
+    )
+    const spawned = async (parentID: string) =>
+      (
+        await feed.waitFor('session.created', {
+          after: from,
+          where: (e) => e.data.parentID === parentID
+        })
+      ).data.sessionID
+    const child = await spawned(sessionID)
+    const grand = await spawned(child)
+    const finish = async () => {
+      await feed.waitForReport(child, grand, { after: from })
+      await feed.waitForReport(sessionID, child, { after: from, state: 'completed' })
+    }
+    return { api, feed, sessionID, grand, finish, scope: { sessionID: grand, after: from } }
+  }
+
+  it('a grandchild cannot read through an intermediate agent’s carved deny before PATCH', async () => {
+    writeFileSync(join(home.workspace('one'), NOTES_FILE), 'private notes\n')
+    const { feed, finish, scope } = await nested('subread')
+    await finish()
+    expect(feed.select('session.tool.called', scope)[0].data.input).toMatchObject({
+      path: NOTES_FILE
+    })
+    expect(feed.select('session.tool.failed', scope)[0].data.error.type).toBe('permission.rejected')
+    expect(feed.select('session.tool.success', scope)).toHaveLength(0)
+    expect(feed.select('permission.asked', scope)).toHaveLength(0)
+  })
+
+  it('the intermediate agent’s read exception still works for the grandchild', async () => {
+    const file = join(home.workspace('one'), 'notes-public.txt')
+    writeFileSync(file, 'public notes\n')
+    const { feed, finish, scope } = await nested(`subas:general:readabs=${file}`)
+    await finish()
+    expect(JSON.stringify(feed.select('session.tool.success', scope)[0].data.content)).toContain(
+      'public notes'
+    )
+    expect(feed.select('permission.asked', scope)).toHaveLength(0)
+  })
+
+  it('a grandchild must ask for the intermediate agent’s shell rule before PATCH', async () => {
+    const { api, feed, grand, finish, scope } = await nested('subas:general:tool')
+    const ask = await feed.waitFor('permission.asked', scope)
+    expect(ask.data).toMatchObject({ action: 'shell', resources: [SHELL_COMMAND] })
+    await api.ok('session.permission.reply', {
+      params: { sessionID: grand, requestID: ask.data.id },
+      body: { decision: 'reject', message: 'Contract denial' }
+    })
+    await finish()
+    expect(feed.select('session.tool.success', scope)).toHaveLength(0)
+  })
+
+  it('a grandchild dispatch carries both restrictions to the root chat', async () => {
+    const before = dispatched.length
+    const { sessionID, grand, finish } = await nested('subdispatch')
+    await finish()
+    expect(dispatched).toHaveLength(before + 1)
+    const { ctx } = dispatched[before]
+    expect(ctx.fromRoutingId).toBe(sessionID)
+    expect(ctx.extra?.meta?.['ai.opencode/sessionID']).toBe(grand)
+    expect(ctx.callerRestriction?.agents).toEqual(['general', 'limited'])
+    expect(ctx.callerRestriction?.deny).toEqual(
+      expect.arrayContaining([
+        'Edit',
+        'Task',
+        'Agent',
+        'mcp__my_docs',
+        'mcp__*',
+        expect.stringMatching(/^Read\(.*\/notes\*\*\)$/)
+      ])
+    )
+    expect(ctx.callerRestriction?.ask).toContain('Bash(echo *)')
   })
 
   it('the last release ends the server by stdin EOF (no kill)', async () => {

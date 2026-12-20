@@ -1,10 +1,11 @@
 import type { PendingApproval } from '../../shared/types'
+import { sessionToolMcpFields } from '../../shared/session-tools-description'
 import { isShellToolName } from '../automode/shell-lexical'
 import { allowCovers, denyAskHit } from '../permissions/shell-rules'
 import { isPlanReadOnlyCommand, type PlanReadOnlyScope } from '../pi/permission-engine'
-import type { OpencodePermissionRule } from './permission-compiler'
+import { opencodeMcpKey, type OpencodePermissionRule } from './permission-compiler'
 import type { OpencodeSessionAllows } from './session-allows'
-import { matchesUserAskRule, userDenyRule } from './wildcard'
+import { lastMatchingRule, matchesUserAskRule, userDenyRule } from './wildcard'
 
 /**
  * ADR-085 S2 — what the host says about an opencode permission ask before
@@ -137,6 +138,36 @@ function compiledRuleText(rule: OpencodePermissionRule): string {
 }
 
 /**
+ * Session tools and dispatch always ask on the wire. Check the user's rules alone,
+ * under both the shared opencode server and Claude's dedicated server. MCP asserts
+ * `*`, so even a parameter-scoped restriction is whole-tool here. A grant under
+ * one spelling cannot cancel a restriction under the other (or skip the gate).
+ */
+export function hostedToolRestriction(
+  action: string,
+  userRules: readonly OpencodePermissionRule[],
+  platform?: NodeJS.Platform
+): OpencodePermissionRule | undefined {
+  if (!action.startsWith('claudeui_')) return
+  const alias =
+    action === 'claudeui_dispatch_agent'
+      ? { server: 'claude-ui-collab', tool: 'dispatch_agent' }
+      : sessionToolMcpFields(action)
+  if (!alias) return
+  const native = lastMatchingRule(action, '*', userRules, platform)
+  const claude = lastMatchingRule(
+    opencodeMcpKey(alias.server, alias.tool),
+    '*',
+    userRules,
+    platform
+  )
+  if (native?.action === 'deny') return native
+  if (claude?.action === 'deny') return claude
+  if (native?.action === 'ask') return native
+  return claude?.action === 'ask' ? claude : undefined
+}
+
+/**
  * Decide one permission ask host-side, in order:
  *
  *  1. the robust §1 deny match (shell asks with a command) → `deny`;
@@ -175,7 +206,11 @@ export function hostPrecheck(
     // `UNANALYSABLE_COMMAND` comes back as an ask: the human decides.
     const hit = command !== undefined ? denyAskHit(command, ctx.rules) : undefined
     if (hit?.tier === 'deny') return { kind: 'deny', rule: hit.rule }
-    const denyRule = userDenyRule(ctx.userRules, approval.toolName, approval.patterns, ctx.platform)
+    const hosted = hostedToolRestriction(approval.toolName, ctx.userRules, ctx.platform)
+    const denyRule =
+      hosted?.action === 'deny'
+        ? hosted
+        : userDenyRule(ctx.userRules, approval.toolName, approval.patterns, ctx.platform)
     if (denyRule) return { kind: 'deny', rule: compiledRuleText(denyRule) }
     const plan = ctx.mode === 'plan'
     if (plan && planModeRefusesAsk(approval, command, planScope(ctx))) {
@@ -183,7 +218,10 @@ export function hostPrecheck(
     }
     if (approval.required) return { kind: 'user-ask' }
     if (hit?.tier === 'ask') return { kind: 'user-ask', rule: hit.rule }
-    if (matchesUserAskRule(ctx.userRules, approval.toolName, approval.patterns, ctx.platform)) {
+    if (
+      hosted?.action === 'ask' ||
+      matchesUserAskRule(ctx.userRules, approval.toolName, approval.patterns, ctx.platform)
+    ) {
       return { kind: 'user-ask' }
     }
     // A plugin skill asks for [id, id@version] but only saves id@version.

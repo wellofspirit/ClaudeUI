@@ -69,6 +69,7 @@ import type {
   AccountUsage,
   AuthFlowState,
   VendorAuthMap,
+  VendorOAuthAttempt,
   AccountsState,
   BlockUsageData,
   TerminalTab,
@@ -1219,13 +1220,9 @@ function setCapped<K, V>(map: Map<K, V>, key: K, value: V, cap: number): void {
 }
 
 /**
- * Monotonic token for the in-flight vendor-OAuth `auto` flow. Each
- * authorizeVendorOAuth() captures the current token; cancelVendorOAuth()
- * bumps it. The long-lived `oauthCallback` await checks its captured token
- * before any post-await state-set, so a callback that resolves AFTER the user
- * cancelled (opencode's plugin times out server-side, but the promise may still
- * settle) cannot resurrect a stale waiting/error card. Module-level (not store
- * state) — it's control-flow bookkeeping, never rendered.
+ * Each start, acknowledgement or cancellation advances the token before
+ * awaiting anything. Only its owner may publish a result in the single
+ * vendorOAuth slot, including while a new notice is waiting for Continue.
  */
 let vendorOAuthFlowToken = 0
 
@@ -1611,7 +1608,8 @@ export function clearViewEvicted(routingIds: readonly string[]): void {
  * The ONE vendor-OAuth flow state, shared by every surface that can start one
  * (the chat re-auth card, Settings › Providers, Shared providers).
  *
- * Three stages, two of them as old as the feature:
+ *  - `notice`  — wait for acknowledgement of this attempt's native notice
+ *    before opening a browser or starting the callback;
  *  - `waiting` — the DESKTOP `auto` drive: the host opened a browser and is
  *    blocked on its own loopback listener;
  *  - `error`   — the flow failed; `error` carries the backend's verbatim text
@@ -1625,8 +1623,10 @@ export function clearViewEvicted(routingIds: readonly string[]): void {
 export interface VendorOAuthState {
   engineId: string
   vendorId: string
-  stage: 'waiting' | 'error' | 'paste' | 'device-code'
+  stage: 'notice' | 'waiting' | 'error' | 'paste' | 'device-code'
   instructions: string
+  /** `notice` only: resume this exact attempt without authorizing again. */
+  attempt?: VendorOAuthAttempt
   /** Authorize URL — `paste` stage only (the client opens it, not the host). */
   url?: string
   /** Index into the vendor's auth options, needed by `vendor-auth:oauth-callback`. */
@@ -2125,7 +2125,8 @@ export interface SessionState {
   clearAuthRequired(routingId: string): void
   authorizeVendorOAuth(
     engineId: EngineId,
-    vendorId: string
+    vendorId: string,
+    acknowledged?: VendorOAuthState
   ): Promise<{
     ok: boolean
     needsPaste?: { url: string; method: number; instructions: string }
@@ -3494,14 +3495,65 @@ export const useSessionStore = create<SessionState>((set) => ({
     return engineId ? window.api.vendorAuthOauthCancel(engineId).catch(() => {}) : Promise.resolve()
   },
   clearAuthRequired: (routingId) => patchLocalSession(routingId, { authRequired: null }),
-  authorizeVendorOAuth: async (engineId, vendorId) => {
+  authorizeVendorOAuth: async (engineId, vendorId, acknowledged) => {
+    // Claim the slot before the first await, including while the new notice
+    // waits for Continue. A stale click must not invalidate a newer flow.
+    if (acknowledged && acknowledged !== useSessionStore.getState().vendorOAuth)
+      return { ok: false }
+    const token = ++vendorOAuthFlowToken
+    const superseded = (): boolean => vendorOAuthFlowToken !== token
     try {
-      const allOptions = await window.api.vendorAuthListOptions(engineId)
-      const vendorOptions = allOptions[vendorId] ?? []
-      const firstOAuthOption = vendorOptions.find((o) => o.type === 'oauth')
-      if (!firstOAuthOption) return { ok: false }
-      const methodIdx = vendorOptions.indexOf(firstOAuthOption)
-      const result = await window.api.vendorAuthOauthAuthorize(engineId, vendorId, methodIdx)
+      let methodIdx: number
+      let result: VendorOAuthAttempt
+      if (acknowledged) {
+        // A stale Continue (including a double click) must not resume a
+        // cancelled attempt or a newer attempt for the same provider.
+        if (
+          acknowledged.engineId !== engineId ||
+          acknowledged.vendorId !== vendorId ||
+          acknowledged.stage !== 'notice' ||
+          !acknowledged.attempt ||
+          acknowledged.method === undefined
+        )
+          return { ok: false }
+        methodIdx = acknowledged.method
+        result = acknowledged.attempt
+        set({ vendorOAuth: null })
+      } else {
+        set({ vendorOAuth: null })
+        const allOptions = await window.api.vendorAuthListOptions(engineId)
+        if (superseded()) return { ok: false }
+        const vendorOptions = allOptions[vendorId] ?? []
+        methodIdx = vendorOptions.findIndex((o) => o.type === 'oauth')
+        if (methodIdx < 0) return { ok: false }
+        result = await window.api.vendorAuthOauthAuthorize(engineId, vendorId, methodIdx)
+        if (superseded()) return { ok: false }
+        if (result.notice) {
+          set({
+            vendorOAuth: {
+              engineId,
+              vendorId,
+              stage: 'notice',
+              instructions: result.instructions,
+              method: methodIdx,
+              attempt: result
+            }
+          })
+          return { ok: false }
+        }
+      }
+      if (result.expiresAt !== undefined && Date.now() >= result.expiresAt) {
+        set({
+          vendorOAuth: {
+            engineId,
+            vendorId,
+            stage: 'error',
+            instructions: '',
+            error: 'Sign-in expired. Try again.'
+          }
+        })
+        return { ok: false }
+      }
       // ADR-057 / S4-UI: a REMOTE client can neither reach the host's loopback
       // nor be sent to a page by the host, so BOTH methods become the two-step
       // paste-back — and the open is the flow component's own user-gesture
@@ -3523,10 +3575,6 @@ export const useSessionStore = create<SessionState>((set) => ({
       }
       window.open(result.url, '_blank')
       if (result.method === 'auto') {
-        // Capture the flow token AFTER authorize so a Cancel during authorize is
-        // honored too. Any post-await state-set bails if the token moved.
-        const token = ++vendorOAuthFlowToken
-        const superseded = (): boolean => vendorOAuthFlowToken !== token
         useSessionStore.getState().setVendorOAuth({
           engineId,
           vendorId,
@@ -3575,6 +3623,7 @@ export const useSessionStore = create<SessionState>((set) => ({
       // The message matters now: `vendor-auth:oauth-authorize` refuses
       // opencode's `auto` method for a remote caller, and that refusal IS the
       // mockup's desktop-only outcome. Previously swallowed entirely.
+      if (superseded()) return { ok: false }
       const message = errorText(err)
       if (window.api.platform === 'web') {
         useSessionStore
@@ -3649,6 +3698,7 @@ export const useSessionStore = create<SessionState>((set) => ({
       return { ok: false, error: 'No sign-in is in progress. Start again from step 1.' }
     }
     const { engineId, vendorId, method, instructions } = flow
+    const token = vendorOAuthFlowToken
     // A failed paste is TERMINAL for the flow, not a retryable field error:
     // The login flow's completeFromPastedInput() calls terminate() on every
     // failure path (missing code, state mismatch, exchange error), so the
@@ -3672,10 +3722,12 @@ export const useSessionStore = create<SessionState>((set) => ({
         method,
         pasted
       )
+      if (token !== vendorOAuthFlowToken) return { ok: false }
       if (!ok) return fail('The vendor rejected that sign-in. Start again from step 1.')
       finishVendorOAuthSuccess()
       return { ok: true }
     } catch (err) {
+      if (token !== vendorOAuthFlowToken) return { ok: false }
       return fail(errorText(err))
     }
   },

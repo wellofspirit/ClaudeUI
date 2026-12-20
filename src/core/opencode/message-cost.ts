@@ -47,6 +47,8 @@ export interface MessageTokens {
 export interface OpencodeCostInputs {
   /** The provider whose billing type prices this message. */
   vendorId: string
+  /** Capture the credential source per request; the global probe is not project-scoped. */
+  bypassVendor?: boolean
   /** List-price figure for the tokens, or null when the model is unpriced. */
   equivCostUsd: number | null
   /** opencode's own figure for the message, or null when it reported none. */
@@ -85,7 +87,8 @@ export function opencodeCostInputs(
   providerID: string,
   modelID: string,
   tokens: MessageTokens | undefined,
-  engineCostUsd: number | null
+  engineCostUsd: number | null,
+  bypassVendor?: boolean
 ): OpencodeCostInputs {
   const totalTokens =
     (tokens?.input ?? 0) +
@@ -98,6 +101,7 @@ export function opencodeCostInputs(
 
   return {
     vendorId: providerID,
+    bypassVendor,
     equivCostUsd:
       tokens && !movedNothing
         ? equivalentCostUsd(providerID, modelID, {
@@ -124,7 +128,9 @@ export function opencodeCostInputs(
 export function resolveOpencodeCosts(inputs: OpencodeCostInputs): ResolvedCosts {
   if (inputs.movedNothing) return NOTHING
   return resolveCosts({
-    billingType: opencodeAuthProvider.buildAccountRef(inputs.vendorId)?.billingType ?? 'unknown',
+    billingType:
+      opencodeAuthProvider.buildAccountRef(inputs.vendorId, inputs.bypassVendor)?.billingType ??
+      'unknown',
     equivCostUsd: inputs.equivCostUsd,
     engineCostUsd: inputs.engineCostUsd
   })
@@ -135,7 +141,10 @@ export function opencodeMessageCosts(
   providerID: string,
   modelID: string,
   tokens: MessageTokens | undefined,
-  engineCostUsd: number | null
+  engineCostUsd: number | null,
+  bypassVendor?: boolean
 ): ResolvedCosts {
-  return resolveOpencodeCosts(opencodeCostInputs(providerID, modelID, tokens, engineCostUsd))
+  return resolveOpencodeCosts(
+    opencodeCostInputs(providerID, modelID, tokens, engineCostUsd, bypassVendor)
+  )
 }

@@ -174,6 +174,8 @@ vi.mock('../claude-mcp-bridge', async (importOriginal) => ({
 vi.mock('../../auth/OpencodeAuthProvider', () => ({
   opencodeAuthProvider: {
     warmCache: vi.fn().mockResolvedValue(undefined),
+    matchesActiveCredential: (vendorId: string, id: string) =>
+      vendorId === 'openai' && id === 'cred_personal',
     buildAccountRef: vi.fn().mockReturnValue(null),
     accountIdentity: vi.fn((vendorId: string) => ({
       accountKey: `opencode:${vendorId}:native`,
@@ -258,6 +260,7 @@ import { PLAN_MODE_DENY_REASON_NO_EXIT_TOOL } from '../../pi/permission-engine'
 import type { OpencodeMapperOutput } from '../event-mapper'
 import { convertOpencodeHistory } from '../history'
 import { setOpencodeAuthHooks } from '../opencode-auth-hooks'
+import { opencodeAuthProvider } from '../../auth/OpencodeAuthProvider'
 import { discoverOpencodeModels } from '../model-discovery'
 import {
   fabricateRepo,
@@ -408,6 +411,7 @@ function freshClient(): Record<string, ReturnType<typeof vi.fn>> {
     mcpServers: vi.fn(async () => []),
     agents: vi.fn(async () => AGENTS),
     call: vi.fn(async (op: string) => {
+      if (op === 'provider.get') return { data: {} }
       if (op === 'server.info') return { paths: { tmp: '/srv/tmp/opencode' } }
       if (op === 'location.get')
         return { directory: CWD, project: { id: 'prj', directory: '/repo', canonical: '/repo' } }
@@ -2960,6 +2964,135 @@ describe('recorded sequences: what the session emits folds to the cold history',
 describe('the ChatGPT credential gate and recovery', () => {
   afterEach(() => setOpencodeAuthHooks(null))
 
+  it.each(['company', 'personal', 'unresolved'])(
+    'rechecks ownership before a queued prompt switches to OpenAI (%s)',
+    async (source) => {
+      const beforeTurn = vi.fn(async () => null)
+      const authFailed = vi.fn()
+      setOpencodeAuthHooks({ beforeTurn, authFailed })
+      session = makeSession({ model: 'anthropic/sonnet' })
+      await startTurn()
+      h.feed.push(event('session.execution.started', { sessionID: SID }))
+      await flush()
+      beforeTurn.mockClear()
+      const call = h.client.call.getMockImplementation() as (op: string) => Promise<unknown>
+      h.client.call.mockImplementation(async (op: string) => {
+        if (op !== 'provider.get') return call(op)
+        if (source === 'unresolved') throw new Error('provider lookup timed out')
+        return {
+          data: { id: 'openai', experimental: source === 'company' ? { identity: 'acme' } : {} }
+        }
+      })
+      const model = { providerID: 'openai', id: 'gpt-x' }
+      await session.setModel('openai/gpt-x')
+      session.enqueuePrompt('follow up')
+      await flush()
+      expect(h.client.switchModel).toHaveBeenCalledWith(SID, model)
+      expect(h.client.prompt).toHaveBeenLastCalledWith(
+        SID,
+        expect.objectContaining({ text: 'follow up' })
+      )
+      h.feed.push(
+        event('session.model.selected', { sessionID: SID, model }),
+        event('session.execution.failed', {
+          sessionID: SID,
+          error: { type: 'provider.auth', message: 'expired' }
+        })
+      )
+      await flush()
+      expect(authFailed).toHaveBeenCalledTimes(source === 'personal' ? 1 : 0)
+      expect(beforeTurn).toHaveBeenCalledTimes(source === 'company' ? 0 : 1)
+      expect(h.client.call).toHaveBeenCalledWith(
+        'provider.get',
+        expect.objectContaining({
+          directory: CWD,
+          params: { providerID: 'openai' }
+        })
+      )
+      if (source !== 'personal')
+        expect(payloads('session:auth-required').at(-1)).toMatchObject({
+          providerId: 'opencode:openai'
+        })
+    }
+  )
+
+  it('a held switch leaves the running model in place and retries the queued prompt at turn end', async () => {
+    const beforeTurn = vi.fn(async (providerID: string) =>
+      providerID === 'openai' ? 'Sign in again' : null
+    )
+    setOpencodeAuthHooks({ beforeTurn, authFailed: vi.fn() })
+    session = makeSession({ model: 'anthropic/sonnet' })
+    await startTurn()
+    h.feed.push(event('session.execution.started', { sessionID: SID }))
+    await session.setModel('openai/gpt-x')
+    session.enqueuePrompt('follow up')
+    await flush()
+    expect(beforeTurn).toHaveBeenLastCalledWith('openai')
+    expect(h.client.switchModel).not.toHaveBeenCalled()
+    expect(h.client.prompt).toHaveBeenCalledTimes(1)
+    expect(session.status.state).toBe('running')
+    beforeTurn.mockResolvedValue(null)
+    h.feed.push(event('session.execution.succeeded', { sessionID: SID }))
+    await flush()
+    expect(h.client.switchModel).toHaveBeenCalledTimes(1)
+    expect(h.client.prompt.mock.calls.map(([, body]) => body.text)).toEqual(['hello', 'follow up'])
+  })
+
+  it('checks the turn location: company OpenAI bypasses the personal gate, attribution and recovery; the next turn rechecks', async () => {
+    const beforeTurn = vi.fn(async () => 'Sign in to ChatGPT again')
+    const authFailed = vi.fn()
+    setOpencodeAuthHooks({ beforeTurn, authFailed })
+    const call = h.client.call.getMockImplementation() as (op: string) => Promise<unknown>
+    let company = true
+    h.client.call.mockImplementation(async (op: string) =>
+      op === 'provider.get'
+        ? { data: { id: 'openai', experimental: company ? { identity: 'acme' } : {} } }
+        : call(op)
+    )
+    session = makeSession()
+    await startTurn()
+    expect(h.client.call).toHaveBeenCalledWith(
+      'provider.get',
+      expect.objectContaining({
+        params: { providerID: 'openai' },
+        directory: CWD
+      })
+    )
+    expect(beforeTurn).not.toHaveBeenCalled()
+    expect(h.client.prompt).toHaveBeenCalledTimes(1)
+    h.feed.push(
+      event('session.execution.started', { sessionID: SID }),
+      event('session.step.started', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        agent: 'build',
+        model: { providerID: 'openai', id: 'gpt-x' },
+        started: clock + 1
+      }),
+      event('session.step.ended', {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        finish: 'stop',
+        cost: 0.002,
+        tokens: TOKENS
+      }),
+      event('session.execution.failed', {
+        sessionID: SID,
+        error: { type: 'provider.auth', message: 'Company login expired' }
+      })
+    )
+    await flush()
+    expect(opencodeAuthProvider.accountIdentity).toHaveBeenCalledWith('openai', true)
+    expect(authFailed).not.toHaveBeenCalled()
+    expect(payloads('session:auth-required').at(-1)).toMatchObject({
+      providerId: 'opencode:openai'
+    })
+    company = false
+    await session.run('personal')
+    expect(beforeTurn).toHaveBeenCalledWith('openai')
+    expect(h.client.prompt).toHaveBeenCalledTimes(1)
+  })
+
   it('a turn the gate holds is never sent: an auth notice, the status leaves running, queued items wait', async () => {
     const beforeTurn = vi.fn(async () => 'ChatGPT sign-in could not be refreshed')
     setOpencodeAuthHooks({ beforeTurn, authFailed: vi.fn() })
@@ -3208,6 +3341,64 @@ describe('session tool asks (claudeui_session_*)', () => {
       ]
     ])
     expect(auditRows(refFor('opencode', session.routingId))).toHaveLength(1)
+  })
+
+  it.each([
+    'mcp__claude-ui-sessions__session_message(session:s-a)',
+    'mcp__claudeui__session_message(message:deploy*)',
+    'mcp__claude-ui-sessions__*'
+  ])('auto mode: %s asks a human even when the scope gate allows', async (rule) => {
+    h.permissions.ask = [rule]
+    h.permissions.allow = ['mcp__claudeui__session_message']
+    h.sessionGate = () => ({ behavior: 'allow' })
+    session = makeSession({ permissionMode: 'auto' })
+    await startTurn()
+    h.feed.push(
+      ...sessionAsk('per_message', 'session_message', { session: 's-a', message: 'deploy now' })
+    )
+    await flush()
+    expect(replies()).toEqual([])
+    expect(h.judge).not.toHaveBeenCalled()
+    expect(payloads('session:approval-request')).toMatchObject([{ requestId: 'per_message' }])
+    session.resolveApproval('per_message', 'allowForSession')
+    h.feed.push(
+      ...sessionAsk('per_next', 'session_message', { session: 's-a', message: 'deploy again' })
+    )
+    await flush()
+    expect(replies()).toEqual([['per_message', { decision: 'once' }]])
+    expect(payloads('session:approval-request').at(-1)?.requestId).toBe('per_next')
+  })
+
+  it('a native scoped deny beats a Claude ask even when the tool input is missing', async () => {
+    h.permissions.deny = ['mcp__claudeui__session_message(session:s-a)']
+    h.permissions.ask = ['mcp__claude-ui-sessions']
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...sessionAsk('per_missing', 'session_message', null))
+    await flush()
+    expect(replies()).toEqual([
+      [
+        'per_missing',
+        { decision: 'reject', message: expect.stringContaining('Denied by permission rule') }
+      ]
+    ])
+    expect(payloads('session:approval-request')).toHaveLength(0)
+    expect(auditRows(refFor('opencode', session.routingId))).toHaveLength(1)
+  })
+
+  it('a user ask cannot turn a plan-mode refusal into an approvable call', async () => {
+    h.permissions.ask = ['mcp__claude-ui-sessions__session_message']
+    session = makeSession({ permissionMode: 'plan' })
+    await startTurn()
+    h.feed.push(...sessionAsk('per_plan', 'session_message', { session: 's-a', message: 'hi' }))
+    await flush()
+    expect(replies()).toEqual([
+      [
+        'per_plan',
+        { decision: 'reject', message: expect.stringContaining('not available in plan mode') }
+      ]
+    ])
+    expect(payloads('session:approval-request')).toHaveLength(0)
   })
 
   it('auto mode: the judge is never asked about a session tool (an ask goes to the user, a deny is refused)', async () => {
@@ -4873,13 +5064,13 @@ describe('subagent task lifecycle: events and the idle timer', () => {
       metadata: { sessionID: child, status },
       executed: false
     })
-  const ownTurn = () => [
+  const ownTurn = (model = MODEL) => [
     event('session.execution.started', { sessionID: SID }),
     event('session.step.started', {
       sessionID: SID,
       assistantMessageID: MSG,
       agent: 'build',
-      model: MODEL,
+      model,
       started: clock + 1
     })
   ]
@@ -4893,13 +5084,14 @@ describe('subagent task lifecycle: events and the idle timer', () => {
     }),
     event('session.execution.succeeded', { sessionID: SID })
   ]
-  const childRuns = (child: string) => [
+  const childRuns = (child: string, credentialID?: string) => [
     event('session.execution.started', { sessionID: child }),
     event('session.step.started', {
       sessionID: child,
       assistantMessageID: 'msg_c1',
       agent: 'explore',
       model: MODEL,
+      ...(credentialID ? { credentialID } : {}),
       started: clock + 1
     }),
     event('session.step.ended', {
@@ -4911,6 +5103,42 @@ describe('subagent task lifecycle: events and the idle timer', () => {
     })
   ]
   const childEnds = (child: string) => event('session.execution.succeeded', { sessionID: child })
+
+  it.each([
+    [undefined, 'opencode:openai:native'],
+    ['cred_other', 'opencode:openai:native'],
+    ['cred_personal', 'chatgpt:personal']
+  ] as const)(
+    'attributes an OpenAI child of another provider by the step credential (%s)',
+    async (credentialID, accountKey) => {
+      session = makeSession({ model: 'anthropic/sonnet' })
+      await startTurn()
+      vi.mocked(opencodeAuthProvider.accountIdentity).mockImplementationOnce(
+        (vendorId, bypassVendor) => ({
+          accountKey: bypassVendor ? `opencode:${vendorId}:native` : 'chatgpt:personal',
+          accountLabel: vendorId
+        })
+      )
+      h.feed.push(
+        ...ownTurn({ providerID: 'anthropic', id: 'sonnet' }),
+        ...spawn('call_a', CHILD),
+        ...childRuns(CHILD, credentialID),
+        childEnds(CHILD)
+      )
+      await flush()
+      expect(h.recordUsageEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          origin: 'child',
+          vendorId: 'openai',
+          accountKey
+        })
+      )
+      expect(opencodeAuthProvider.buildAccountRef).toHaveBeenLastCalledWith(
+        'openai',
+        credentialID !== 'cred_personal'
+      )
+    }
+  )
 
   async function idleSession(): Promise<ReturnType<typeof vi.spyOn>> {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

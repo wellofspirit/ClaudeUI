@@ -66,6 +66,7 @@ import type {
   EngineId,
   VendorAuthMap,
   VendorAuthOption,
+  VendorOAuthAttempt,
   VendorDeviceCodeStart,
   VendorDeviceCodeStatus
 } from '../../shared/types'
@@ -340,7 +341,7 @@ export function authCommands(deps: AuthCommandDeps): Array<Omit<CommandRegistrat
           vendorId: string,
           method: number,
           inputs?: Record<string, string>
-        ): Promise<{ url: string; method: 'auto' | 'code'; instructions: string }> => {
+        ): Promise<VendorOAuthAttempt> => {
           const provider = deps.requireEngineAuth(engineId)
           if (!provider.oauthAuthorize) {
             throw new Error(`Engine "${engineId}" does not support oauthAuthorize`)

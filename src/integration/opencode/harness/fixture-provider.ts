@@ -8,6 +8,7 @@
  *
  * Markers (last user text):
  *   [tool]      shell tool call; after the tool result, echo the result
+ *   [listmodels] call the direct built-in model catalog
  *   [toolwrite] shell tool call that WRITES `judged.txt` (not read-only: auto mode judges it)
  *   [toolproto] shell tool call of `PROTO_COMMAND` (a segment whose program is `constructor`)
  *   [shellopaque] shell tool call of `OPAQUE_COMMAND` (2.4.0: asks `external_directory` `*`, then `shell` with the full text)
@@ -55,7 +56,7 @@
  *   [read]      `read` of `notes.txt`
  *   [readabs:<path>]  `read` of the ABSOLUTE path (no `]` in it) — outside-the-workspace reads
  *   [subexplore:<path>]  `subagent` call to the `explore` agent whose prompt is `[readabs:<path>]`
- *   [subas:<agent>:<kind>]  `subagent` call to `<agent>` whose prompt is `[<kind>]` (read | edit | write);
+ *   [subas:<agent>:<kind>]  `subagent` call to `<agent>` whose prompt is `[<kind>]` (may itself be subas);
  *               `[subas:<agent>:readabs=<path>]` makes the child read that absolute path
  *   [edit]      `edit` of `notes.txt` (alpha → beta)
  *   [write]     `write` of `new.txt`
@@ -303,6 +304,12 @@ export async function startFixtureProvider(
         return streamText(res, 'woken', SLOW_CHUNKS)
       if (last?.role === 'tool')
         return streamText(res, `TOOL_RESULT_SEEN: ${messageText(last.content).slice(0, 600)}`)
+      if (text.includes('[listmodels]'))
+        return streamToolCall(
+          res,
+          tools.find((tool) => tool === 'opencode_models'),
+          {}
+        )
       if (text.includes('[tool]'))
         return streamToolCall(
           res,
@@ -512,7 +519,7 @@ export async function startFixtureProvider(
           }
         )
       }
-      const subAs = /\[subas:([^:\]]+):(read|edit|write|readabs=[^\]]+)\]/.exec(text)
+      const subAs = /\[subas:([^:\]]+):([^\]]+)\]/.exec(text)
       if (subAs) {
         const kind = subAs[2].startsWith('readabs=') ? `readabs:${subAs[2].slice(8)}` : subAs[2]
         return streamToolCall(

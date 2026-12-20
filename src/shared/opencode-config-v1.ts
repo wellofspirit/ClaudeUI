@@ -160,7 +160,10 @@ function providerOptions(options: JsonRecord): {
   body?: JsonRecord
 } {
   const settings = Object.fromEntries(
-    Object.entries(options).filter(([key]) => key !== 'headers' && key !== 'body')
+    // Copilot's enterprise URL belongs to the credential, not the provider package.
+    Object.entries(options).filter(
+      ([key]) => key !== 'headers' && key !== 'body' && key !== 'enterpriseUrl'
+    )
   )
   const headers = isRecord(options.headers)
     ? (Object.fromEntries(
@@ -217,7 +220,10 @@ export function migrateModelV1(info: JsonRecord): JsonRecord {
   const variants = isRecord(info.variants)
     ? Object.entries(info.variants).map(([id, overlay]) => ({
         id,
-        settings: isRecord(overlay) ? { ...overlay } : {}
+        // The 1.x picker flag is not an option to pass to the provider.
+        settings: isRecord(overlay)
+          ? Object.fromEntries(Object.entries(overlay).filter(([key]) => key !== 'disabled'))
+          : {}
       }))
     : undefined
   return plain({

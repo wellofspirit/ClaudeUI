@@ -9,7 +9,8 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { beforeAll, expect, it } from 'vitest'
+import { buildSessionRuleset } from '../../core/opencode/permission-v2'
 import {
   describeV2,
   FIXTURES_DIR,
@@ -52,8 +53,8 @@ describeV2('opencode 2.x contract: MCP caller identity', () => {
     })
   })
 
-  it('(f)+(g) tools/call carries _meta sessionID and the plugin-stamped caller + call id', async () => {
-    const { api, feed, fixture, home } = rig()
+  beforeAll(async () => {
+    const { api, fixture } = rig()
     // The server connects asynchronously after boot.
     const deadline = Date.now() + 20_000
     for (;;) {
@@ -75,6 +76,10 @@ describeV2('opencode 2.x contract: MCP caller identity', () => {
       if (offered.length && offered.every((tools) => tools.includes('fx_echo'))) break
       if (attempt === 20) throw new Error('fx_echo never reached the model')
     }
+  })
+
+  it('(f)+(g) tools/call carries _meta sessionID and the plugin-stamped caller + call id', async () => {
+    const { feed, fixture, home } = rig()
     const sessionID = await rig().createSession()
     const tag = nonce('mcp')
     const { end, from } = await rig().turn(sessionID, `[mcp] ${tag}`)
@@ -100,4 +105,49 @@ describeV2('opencode 2.x contract: MCP caller identity', () => {
     const success = feed.select('session.tool.success', { sessionID, after: from })
     expect(JSON.stringify(success[0]?.data.content)).toContain('echoed:hello-from-model')
   })
+
+  it.each(['deny', 'ask'] as const)(
+    'a wildcard %s holds when fx was missing from the session discovery snapshot',
+    async (effect) => {
+      const { api, feed, fixture, home } = rig()
+      const { rules } = buildSessionRuleset({
+        mode: 'default',
+        autoMode: false,
+        // The engine knows fx; the host did not see it during discovery.
+        mcpServers: [],
+        permissions: {
+          allow: ['mcp__fx__echo'],
+          ask: [],
+          deny: [],
+          additionalDirectories: [],
+          defaultMode: undefined,
+          [effect]: ['mcp__*']
+        }
+      })
+      const sessionID = await rig().createSession({ permissions: rules })
+      const tag = nonce(`undiscovered-${effect}`)
+      const before = readCalls(home.root).length
+      const after = feed.mark()
+      await api.ok('session.prompt', { params: { sessionID }, body: { text: `[mcp] ${tag}` } })
+      if (effect === 'ask') {
+        const { data } = await feed.waitFor('permission.asked', { sessionID, after })
+        expect(data).toMatchObject({ action: 'fx_echo', resources: ['*'] })
+        await api.ok('session.permission.reply', {
+          params: { sessionID, requestID: data.id },
+          body: { decision: 'reject' }
+        })
+      }
+      await feed.waitForTurnEnd(sessionID, after)
+      expect(fixture.mentioning(tag)[0].tools).toContain('fx_echo')
+      expect(feed.select('permission.asked', { sessionID, after })).toHaveLength(
+        effect === 'ask' ? 1 : 0
+      )
+      expect(feed.select('session.tool.failed', { sessionID, after })[0]?.data.error).toMatchObject(
+        {
+          type: effect === 'ask' ? 'aborted' : 'permission.rejected'
+        }
+      )
+      expect(readCalls(home.root)).toHaveLength(before)
+    }
+  )
 })

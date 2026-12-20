@@ -75,12 +75,12 @@
  *   `ask` the host judges per command (`host-precheck.ts`).
  */
 import type { ClaudePermissions } from '../../shared/types'
+import { HOSTED_TOOL_NAMES, hostedToolName } from '../../shared/hosted-tools'
 import {
   CLAUDE_MEDIA_MCP_SERVER,
   MEDIA_TOOL_NAMES,
   type MediaKind
 } from '../../shared/media-generation'
-import { mediaKindOfTool } from '../../shared/media-tool-view'
 import { agentControlEditPatterns } from '../automode/agent-control-paths'
 import { broadBashGlobs } from './broad-bash-globs'
 import type { AgentPermissionOverlay } from './opencode-server-config'
@@ -96,6 +96,7 @@ import {
 import {
   CLAUDE_TOOL_TO_V2_ACTION,
   isV2BuiltinAction,
+  mcpSkillResource,
   V2_PATH_ACTIONS,
   type V2Action
 } from './permission-keys'
@@ -119,7 +120,7 @@ export interface CompileV2Options {
    * The live MCP server set (bridged Claude servers, `claudeui`, `GET /api/mcp`
    * names). A server-level ALLOW rule needs its server here; a server-level
    * DENY/ASK covers the configured name of every live server whose id the rule
-   * names too. Absent → only the rule's own spelling is used.
+   * names too. `mcp__*` restrictions expand to these servers plus `claudeui`.
    */
   mcpServers?: readonly string[]
   /** Home directory for `~/` path specifiers (default `os.homedir()`). */
@@ -155,6 +156,70 @@ function specifierResources(
   return translateSpecifierPatterns(action, specifier)
 }
 
+/**
+ * MCP asserts only `*` (tool/mcp.ts). Bind a restriction to the identifiable
+ * tool even if its argument scope is malformed, never grant on a partial parse.
+ */
+function compileMcpRule(
+  parsed: { tool: string; specifier?: string },
+  effect: V2Effect,
+  opts: CompileV2Options,
+  push: (r: V2Rule) => void
+): void {
+  // parseClaudeRule leaves an unterminated specifier in the tool name.
+  const name = parsed.tool.split('(', 1)[0].trim()
+  const mcp = parseMcpRuleTool(name)
+  if (!mcp) return
+  const { server, tool } = mcp
+  const live = opts.mcpServers ?? []
+  if (effect === 'allow') {
+    if (parsed.specifier || name !== parsed.tool || name.endsWith('__')) return
+    if (/[*?]/.test(server) || (tool && /[*?]/.test(tool))) return
+  }
+
+  // Claude's dedicated servers share one opencode namespace. Translate only
+  // restrictions, except for the existing whole-tool media grants. A real
+  // MCP server with the same name must still receive the restriction too.
+  if (effect !== 'allow' || server === CLAUDE_MEDIA_MCP_SERVER) {
+    const aliases = HOSTED_TOOL_NAMES.filter(
+      (bare) => (!tool || tool === bare) && hostedToolName(`mcp__${server}__${bare}`, 'mcp')
+    )
+    for (const bare of aliases) push(rule(opencodeMcpKey(CLAUDEUI_MCP_SERVER, bare), effect))
+    if (server === CLAUDE_MEDIA_MCP_SERVER && effect === 'allow') return
+  }
+
+  // A server may join after discovery, or /api/mcp may fail. MCP always
+  // asserts the single-character resource "*": `?` matches it without
+  // denying ordinary external_directory paths or media model references.
+  // Keep the namespace rules too: a narrow deny stops a call but does not
+  // hide the tool. No wildcard grants reach this point.
+  if (server === '*') push(rule(tool ? `*_${sanitizeMcpName(tool)}` : '*_*', effect, '?'))
+  const servers = server === '*' ? new Set([CLAUDEUI_MCP_SERVER, ...live]) : [server]
+  for (const raw of servers) {
+    const action = opencodeMcpKey(raw, tool)
+    if (effect === 'allow') {
+      // A server grant needs a live server. Neither server nor tool grants may
+      // alias a built-in (e.g. mcp__external__directory).
+      if (!tool && !live.includes(raw)) return
+      if (isV2BuiltinAction((key) => wildcardMatch(key, action, 'win32'))) return
+    }
+    push(rule(action, effect))
+  }
+  if (tool || effect === 'allow') return
+
+  // Resource tools ask with the raw server name or `<server>:<uri>` and
+  // MCP skills with the versioned id. `*` works directly in these resources.
+  // Claude may spell a configured `my.docs` as `mcp__my_docs`.
+  const names = new Set([server])
+  const wanted = sanitizeMcpName(server)
+  for (const raw of live) if (sanitizeMcpName(raw) === wanted) names.add(raw)
+  for (const raw of names) {
+    push(rule('opencode_list_mcp_resources', effect, raw))
+    push(rule('opencode_read_mcp_resource', effect, `${raw}:*`))
+    push(rule('skill', effect, mcpSkillResource(raw)))
+  }
+}
+
 function compileTierV2(rules: readonly string[], effect: V2Effect, opts: CompileV2Options) {
   const out: V2Rule[] = []
   const push = (r: V2Rule) => {
@@ -163,50 +228,8 @@ function compileTierV2(rules: readonly string[], effect: V2Effect, opts: Compile
   for (const raw of rules) {
     const parsed = parseClaudeRule(raw)
     if (!parsed) continue
-    const mcp = parseMcpRuleTool(parsed.tool)
-    // The media tools' Claude spelling (`mcp__claude-ui-media__generate_image`, or the whole server) is
-    // the hosted tool's action on this engine (`claudeui_generate_image`): the same rule, all engines.
-    if (mcp?.server === CLAUDE_MEDIA_MCP_SERVER) {
-      const tools =
-        mcp.tool === undefined
-          ? Object.values(MEDIA_TOOL_NAMES)
-          : mediaKindOfTool(mcp.tool) !== null
-            ? [mcp.tool]
-            : []
-      for (const tool of tools) push(rule(mediaAction(tool), effect))
-      continue
-    }
-    if (mcp) {
-      const action = opencodeMcpKey(mcp.server, mcp.tool)
-      // An ALLOW whose action matches a built-in action is never emitted —
-      // server level (`opencode_*` would grant `opencode_read_mcp_resource`)
-      // or tool level (`mcp__external__directory` is `external_directory`);
-      // a server-level allow also needs the server in the live set. Deny/ask
-      // always — they only tighten.
-      if (effect === 'allow') {
-        if (mcp.tool === undefined && !opts.mcpServers?.includes(mcp.server)) continue
-        if (isV2BuiltinAction((key) => wildcardMatch(key, action, 'win32'))) continue
-      }
-      push(rule(action, effect))
-      // A server-level deny/ask also covers that server's RESOURCES: since 2.2.0 the
-      // MCP resource tools are direct tools that ask `opencode_list_mcp_resources`
-      // with the raw configured server name and `opencode_read_mcp_resource` with
-      // `<raw server>:<uri>` (`tool/plugin/mcp-resource.ts` at v2.2.5), neither of
-      // which `<sanitized>_*` matches. Same two rules `claude-agent-shim.ts`
-      // `denyServer` emits for a denied agent tool. Never for an allow: it would
-      // widen what the models may read.
-      if (mcp.tool === undefined && effect !== 'allow') {
-        // Claude spells a server by its normalized name (`mcp__my_docs` for `my.docs`),
-        // so a live server whose id that is gets its configured name covered too.
-        const names = new Set([mcp.server])
-        const wanted = sanitizeMcpName(mcp.server)
-        for (const live of opts.mcpServers ?? [])
-          if (sanitizeMcpName(live) === wanted) names.add(live)
-        for (const name of names) {
-          push(rule('opencode_list_mcp_resources', effect, name))
-          push(rule('opencode_read_mcp_resource', effect, `${name}:*`))
-        }
-      }
+    if (parsed.tool.startsWith('mcp__')) {
+      compileMcpRule(parsed, effect, opts, push)
       continue
     }
     // Own keys only: a rule for `constructor` or `toString` must not compile to an inherited value.
@@ -403,12 +426,14 @@ export const EXECUTE_DENY_RULE: V2Rule = rule('execute', 'deny')
  * GitHub or MCP events with nothing from the user: denied for the same reason.
  */
 export const DIRECT_TOOL_DENY_RULES: readonly V2Rule[] = [
-  // 2.5.1: session_interrupt is now unconditional, covered by the session family.
+  // Includes 2.6.5's cross-session create and prompt (tool/plugin/cross-session.ts).
   rule('opencode_session_*', 'deny'),
   // A decision-model call, background cancellation (full_codemode), and a secret
   // request (env_secrets). None can rely on a permission prompt of its own.
   rule('classify', 'deny'),
   rule('cancel', 'deny'),
+  // 2.6.5: wait can consume background reports instead of delivering them to the inbox.
+  rule('wait', 'deny'),
   rule('request_secret', 'deny'),
   rule('opencode_worktree_*', 'deny'),
   rule('opencode_artifact_*', 'deny'),
@@ -418,6 +443,7 @@ export const DIRECT_TOOL_DENY_RULES: readonly V2Rule[] = [
   // default. EXACT ids, never `automation_*` / `machine_*`: an MCP tool is `<server>_<tool>`,
   // so a glob would hide every tool of a user MCP server named `automation` or `machine`.
   rule('automation_create', 'deny'),
+  rule('automation_update', 'deny'),
   rule('automation_list', 'deny'),
   rule('automation_pause', 'deny'),
   rule('automation_resume', 'deny'),

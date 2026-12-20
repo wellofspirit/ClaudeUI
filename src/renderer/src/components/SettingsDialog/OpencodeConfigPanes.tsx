@@ -650,7 +650,7 @@ export function OpencodeSessionBehaviorSection(): React.JSX.Element {
         path={['experimental', 'subagent_depth']}
         label="Subagent nesting depth"
         helper="1 stops subagents from launching their own subagents."
-        placeholder="1"
+        placeholder="2"
       />
       <AbsentDefaultToggleRow
         api={api}

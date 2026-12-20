@@ -27,9 +27,9 @@
  * successful sign-in changed.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useSessionStore } from '../../stores/session-store'
+import { useSessionStore, type VendorOAuthState } from '../../stores/session-store'
 import type { EngineId } from '../../../../shared/types'
 import {
   OAuthOutcomeNotice,
@@ -75,16 +75,56 @@ export function VendorOAuthFlow({
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [pasteBusy, setPasteBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
 
   const isWeb = window.api.platform === 'web'
   /** This vendor's flow on the store — another vendor's must not render here. */
   const flow =
     vendorOAuth?.engineId === engineId && vendorOAuth.vendorId === vendorId ? vendorOAuth : null
 
-  const start = async (): Promise<void> => {
+  // Both Add (including Back) and Manage unmount this component on dismissal.
+  // Only abandon our own unacknowledged attempt, never a replacement or a
+  // browser flow already running in the background.
+  useEffect(() => {
+    if (flow?.stage !== 'notice') return
+    const expiresAt = flow.attempt?.expiresAt
+    const timer =
+      expiresAt === undefined
+        ? undefined
+        : setTimeout(
+            () => {
+              const store = useSessionStore.getState()
+              if (store.vendorOAuth === flow) {
+                store.setVendorOAuth({
+                  engineId,
+                  vendorId,
+                  stage: 'error',
+                  instructions: '',
+                  error: 'Sign-in expired. Try again.'
+                })
+              }
+            },
+            Math.max(0, expiresAt - Date.now())
+          )
+    return () => {
+      clearTimeout(timer)
+      if (useSessionStore.getState().vendorOAuth === flow) void cancelVendorOAuth()
+    }
+  }, [flow, engineId, vendorId, cancelVendorOAuth])
+
+  const cancel = async (): Promise<void> => {
+    // Retry as soon as the host releases the attempt, even if an old poll
+    // hasn't returned yet.
+    setStarting(true)
+    await cancelVendorOAuth()
+    setStarting(false)
+  }
+
+  const start = async (acknowledged?: VendorOAuthState): Promise<void> => {
     setError(null)
+    setStarting(true)
     try {
-      const result = await authorizeVendorOAuth(engineId, vendorId)
+      const result = await authorizeVendorOAuth(engineId, vendorId, acknowledged)
       if (result.ok) {
         onDone()
         return
@@ -103,6 +143,8 @@ export function VendorOAuthFlow({
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setStarting(false)
     }
   }
 
@@ -113,10 +155,11 @@ export function VendorOAuthFlow({
     const { method } = local
     setLocal({ stage: 'submitting' })
     try {
-      await window.api.vendorAuthOauthCallback(engineId, vendorId, method, trimmed)
+      const ok = await window.api.vendorAuthOauthCallback(engineId, vendorId, method, trimmed)
       setLocal({ stage: 'idle' })
       setCode('')
-      onDone()
+      if (ok) onDone()
+      else setError('Sign-in did not complete. Try again.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'OAuth callback failed')
       setLocal({ stage: 'idle' })
@@ -130,17 +173,47 @@ export function VendorOAuthFlow({
           variant="tinted"
           testid={`${FLOW}.start`}
           dataId={vendorId}
-          disabled={disabled || flow?.stage === 'waiting' || local.stage !== 'idle'}
+          disabled={
+            disabled ||
+            starting ||
+            flow?.stage === 'notice' ||
+            flow?.stage === 'waiting' ||
+            local.stage !== 'idle'
+          }
           onClick={() => void start()}
         >
           {flow?.stage === 'waiting' ? 'Connecting…' : label}
         </Button>
       </div>
 
+      {flow?.stage === 'notice' && (
+        <div className="space-y-2">
+          <div
+            data-testid={`${FLOW}.notice`}
+            className="text-[12px] text-text-secondary leading-relaxed whitespace-pre-wrap break-words"
+          >
+            {flow.attempt?.notice}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="primary"
+              testid={`${FLOW}.continue`}
+              disabled={disabled || starting}
+              onClick={() => void start(flow)}
+            >
+              Continue
+            </Button>
+            <Button variant="link" testid={`${FLOW}.cancel`} onClick={() => void cancel()}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+
       {flow?.stage === 'waiting' && (
         <div className="flex items-center gap-2 text-[12px] text-text-secondary">
           Waiting for browser authorization…
-          <Button variant="link" testid={`${FLOW}.cancel`} onClick={() => void cancelVendorOAuth()}>
+          <Button variant="link" testid={`${FLOW}.cancel`} onClick={() => void cancel()}>
             Cancel
           </Button>
         </div>

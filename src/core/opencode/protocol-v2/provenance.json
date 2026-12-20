@@ -1,10 +1,10 @@
 {
-  "version": "2.5.1",
-  "tag": "v2.5.1",
-  "commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
+  "version": "2.6.5",
+  "tag": "v2.6.5",
+  "commit": "224ee6e2b793f63aec5e52a31f3a96ae7349a738",
   "spec": "GET /openapi.json",
-  "servedSpecSha256": "8a0a271eb4b7e69663b62003740dc43cfee5f6d9b7dfaee7b126aa4859aa9e73",
-  "binarySha256": "4f257ba99f62159f66a449b3142b094789a65b24cdfc6954aecb4d707dd3bd05",
+  "servedSpecSha256": "6707c9d9561d2220ea309782cc905205e0ccb6ae1181276659fbdc356b7e65ac",
+  "binarySha256": "fda2c78ce3eeb27fc1fbd8e1f704e49d2867ffee02d72647d6cc9685b4a6aa5a",
   "platform": "darwin-arm64",
   "specInfo": {
     "title": "opencode HttpApi",
@@ -13,11 +13,11 @@
   "generator": "scripts/generate-opencode-protocol.mjs",
   "generatorVersion": 2,
   "counts": {
-    "schemas": 626,
-    "operations": 212
+    "schemas": 647,
+    "operations": 217
   },
   "files": {
-    "openapi.ts": "b1990510544c43db08c68ac0f8459ad45ff3884b82250ca149d157a8adf677d2",
-    "src/shared/opencode-config-schema.json": "e1bf0f375c76c78a1ba3bb4fc1f332fcee50ef36b5574b314d3a68a1e6db46a5"
+    "openapi.ts": "f1257f39cbd401f68c7e55338496e2cba2ca1544e823baef327254718c626235",
+    "src/shared/opencode-config-schema.json": "5324e03942bfb59c63c17238b670dcbfc88cf9d0580f1bbdbcaf6311c3fd5fe8"
   }
 }

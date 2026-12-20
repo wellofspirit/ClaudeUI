@@ -33,7 +33,7 @@ describe('2.x subagent children — childSessionRuleset / agentWhollyDenies', ()
     v('read', 'ask', '*.env.*'),
     v('read', 'allow', '*.env.example')
   ]
-  const GENERAL_V2 = [...DEFAULTS, v('question', 'deny'), v('subagent', 'deny')]
+  const GENERAL_V2 = [...DEFAULTS, v('question', 'deny')]
   const EXPLORE_V2 = [
     ...DEFAULTS,
     v('*', 'deny'),
@@ -135,12 +135,13 @@ describe('2.x subagent children — childSessionRuleset / agentWhollyDenies', ()
       wireOrder([
         ...session,
         v('question', 'deny'),
-        v('subagent', 'deny'),
         SESSION_TOOLS_DENY_RULE,
         ...WORKTREE_TOOLS_DENY_RULES
       ])
     )
     expect(v2ToolHidden(effective(GENERAL_V2, child), 'question', 'linux')).toBe(true)
+    expect(v2ToolHidden(effective(GENERAL_V2, child), 'subagent', 'linux')).toBe(false)
+    expect(agentWhollyDenies(EXPLORE_V2, 'subagent', 'linux')).toBe(true)
     expect(evaluateV2Call(effective(GENERAL_V2, child), 'edit', ['a.ts'], 'linux')).toBe('ask')
   })
 

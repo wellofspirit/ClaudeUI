@@ -73,7 +73,34 @@ async function firstAsk(rig: Rig, sessionID: string, text: string) {
 }
 
 describeV2('opencode 2.x contract: ClaudeUI ignores saved "always" allows (plugin)', () => {
-  const rig = useRig('plugin-saved', { config: withPlugin })
+  const rig = useRig('plugin-saved', {
+    config: (fixture, home) => ({
+      ...withPlugin(fixture, home),
+      agents: {
+        restricted: {
+          mode: 'primary',
+          permissions: [{ action: 'opencode_models', resource: '*', effect: 'deny' }]
+        }
+      }
+    })
+  })
+
+  it('a wildcard MCP ask cannot reopen an agent-denied direct model lookup', async () => {
+    const r = rig()
+    const { rules } = session('default', { ask: ['mcp__*'] })
+    for (const agent of ['build', 'restricted']) {
+      const sessionID = await r.createSession({ agent, permissions: rules })
+      const tag = nonce('catalog')
+      const { from: after } = await r.turn(sessionID, `[listmodels] ${tag}`)
+      expect(r.fixture.mentioning(tag)[0].tools).toContain('opencode_models')
+      const ok = r.feed.select('session.tool.success', { sessionID, after })
+      expect(ok, agent).toHaveLength(agent === 'build' ? 1 : 0)
+      if (agent === 'restricted') {
+        const failed = r.feed.select('session.tool.failed', { sessionID, after })
+        expect(failed[0]?.data.error.message).toContain('opencode_models')
+      }
+    }
+  })
 
   it('a saved row never answers a ClaudeUI ask; configured allows and denies are unchanged', async () => {
     const r = rig()

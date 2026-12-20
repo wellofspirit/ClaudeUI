@@ -71,7 +71,7 @@ export const GENERATOR_VERSION = 2
  * names that commit, so bumping `tested` without re-reviewing `PIN_COMMIT`
  * fails both generate and check.
  */
-const PIN_COMMIT = 'd98c6c183c72d0f9aa66108721b2a27c04936df2'
+const PIN_COMMIT = '224ee6e2b793f63aec5e52a31f3a96ae7349a738'
 const manifest = JSON.parse(
   readFileSync(new URL('../src/shared/harness-manifests/opencode.json', import.meta.url), 'utf8')
 )

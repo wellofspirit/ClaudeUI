@@ -107,9 +107,10 @@ export function buildServerEnv(
   // Claude skill catalog under Claude's names instead (cli/src/server-process.ts `claude`).
   env.OPENCODE_DISABLE_CLAUDE_CODE_SKILLS = '1'
   // Replace inherited overrides. Explicit negatives outrank experimental.* and
-  // all_flags (core/src/flag/resolve.ts). Managed sessions must not start
-  // cross-project memory jobs, execute identity commands or inject shell secrets.
-  env.OPENCODE_FLAGS = '-home_memory,-identities,-env_secrets'
+  // all_flags (core/src/flag/resolve.ts). Keep background results on the inbox
+  // path and disable cross-project memory and shell secret injection. Command
+  // identities follow native config trust; 2.6.5 no longer has an identities flag.
+  env.OPENCODE_FLAGS = '-home_memory,-env_secrets,-subagent_join,-codemode_wait'
   // OPENCODE_DISABLE_CLAUDE_CODE_PROMPT stays unset on purpose: 2.3.2+ reads
   // CLAUDE.md where a directory has no AGENTS.md, and `~/.claude/CLAUDE.md` when the
   // global AGENTS.md is missing (config/plugin/instruction.ts), as a Claude session

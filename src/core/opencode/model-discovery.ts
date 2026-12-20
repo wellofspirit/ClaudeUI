@@ -19,6 +19,7 @@ import { READ_LINGER_MS } from './read-linger'
 import { OpencodeClient } from './OpencodeClient'
 import { modelListIsAuthoritative } from './opencode-server-readiness'
 import { opencodeCredentialStore } from './opencode-credentials'
+import { identityOnly, vendorAuthMethods } from './vendor-auth-methods'
 import type { Integration_Info, Model_Info, Provider_Info } from './protocol-v2/openapi'
 import { PERSISTED_SESSIONS_DIR } from '../services/persisted-sessions-dir'
 import { loadOpencodeModelAllowlist } from './model-allowlist'
@@ -270,7 +271,7 @@ function variantIds(model: Model_Info): string[] {
 
 function addMethods(integration: Integration_Info | undefined): ('api' | 'oauth')[] {
   const methods = new Set<'api' | 'oauth'>()
-  for (const method of integration?.methods ?? []) {
+  for (const method of integration ? vendorAuthMethods(integration) : []) {
     if (method.type === 'oauth') methods.add('oauth')
     else if (method.type === 'key') methods.add('api')
   }
@@ -283,7 +284,9 @@ function provenance(
 ): { source?: OpencodeProviderSource; envVarNames?: string[] } {
   const connections = integration?.connections ?? []
   const env = connections.flatMap((c) => (c.type === 'env' ? [c.name] : []))
-  const credentials = connections.filter((c) => c.type === 'credential')
+  const credentials = connections
+    .filter((c) => c.type === 'credential')
+    .filter((c) => c.experimental?.identity === undefined)
   if (credentials.some((c) => c.method !== 'external')) return { source: 'api' }
   if (env.length > 0) return { source: 'env', envVarNames: env }
   // A credential that only references a source managed outside opencode's store
@@ -393,19 +396,21 @@ async function providerCatalogAttempt(): Promise<OpencodeProviderCatalogEntry[]>
   ): OpencodeProviderCatalogEntry => {
     const isFree = FREE_OPENCODE_VENDOR_IDS.has(id)
     const isUsable = usable.has(id)
+    const sharedIdentity = identityOnly(integration, usable.get(id))
     const wording = provenance(integration, isUsable)
     return {
       id,
       name: name || id,
       authState: isFree ? 'free' : isUsable ? 'authenticated' : 'unauthenticated',
-      authMethods: isFree ? [] : addMethods(integration),
+      authMethods: isFree || sharedIdentity ? [] : addMethods(integration),
       modelCount: modelCount.get(id) ?? 0,
       disabled: false,
       ...(declaredEndpoints.has(id) ? { declaredEndpoint: true as const } : {}),
       ...wording,
-      actions: resolveProviderActions(
-        buildActionInput(id, isFree, ownership, wording, integration?.id)
-      )
+      actions: resolveProviderActions({
+        ...buildActionInput(id, isFree, ownership, wording, integration?.id),
+        identityOnly: sharedIdentity
+      })
     }
   }
 
@@ -441,15 +446,17 @@ async function providerCatalogAttempt(): Promise<OpencodeProviderCatalogEntry[]>
     const isFree = FREE_OPENCODE_VENDOR_IDS.has(id)
     const existing = entries.findIndex((e) => e.id === id)
     const integration = integrations.find((i) => (providerFor.get(i.id) ?? i.id) === id)
+    const sharedIdentity = identityOnly(integration, usable.get(id))
     const disabledEntry: OpencodeProviderCatalogEntry = {
       id,
       name: existing >= 0 ? entries[existing].name : (declaredNames.get(id) ?? id),
       authState: isFree ? 'free' : 'unauthenticated',
-      authMethods: isFree ? [] : addMethods(integration),
+      authMethods: isFree || sharedIdentity ? [] : addMethods(integration),
       modelCount: 0,
       disabled: true,
       actions: resolveProviderActions({
         ...buildActionInput(id, isFree, ownership, {}, integration?.id),
+        identityOnly: sharedIdentity,
         disabled: true
       })
     }

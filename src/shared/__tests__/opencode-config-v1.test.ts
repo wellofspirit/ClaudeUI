@@ -33,7 +33,9 @@ describe('model keys 2.x drops stay inert on a move (S8 review F4)', () => {
   })
 
   it('explicit variants map as upstream', () => {
-    expect(migrateModelV1({ reasoning: false, variants: { high: { effort: 'h' } } })).toEqual({
+    expect(
+      migrateModelV1({ reasoning: false, variants: { high: { effort: 'h', disabled: true } } })
+    ).toEqual({
       variants: [{ id: 'high', settings: { effort: 'h' } }]
     })
   })
@@ -67,7 +69,12 @@ describe('migrateProviderV1', () => {
         npm: '@ai-sdk/openai',
         env: ['P_KEY'],
         id: 'dropped',
-        options: { apiKey: 'k', headers: { a: '1', n: 2 }, body: { b: 1 } }
+        options: {
+          apiKey: 'k',
+          enterpriseUrl: 'https://example.test',
+          headers: { a: '1', n: 2 },
+          body: { b: 1 }
+        }
       })
     ).toEqual({
       env: ['P_KEY'],

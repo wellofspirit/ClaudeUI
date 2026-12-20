@@ -210,7 +210,8 @@ export function ProviderAddSheet({
     const byId = new Map<string, Candidate>()
     if (opencodeSource) {
       for (const entry of catalog) {
-        if (entry.disabled) continue
+        if (entry.disabled || (entry.authState !== 'free' && !entry.actions.canSetCredential))
+          continue
         // A shared definition already names this id — a catalog provider with its
         // routes off, say. Re-adding it here would replace that definition.
         if (managed.opencode.has(entry.id)) continue

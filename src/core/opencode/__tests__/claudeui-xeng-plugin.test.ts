@@ -418,7 +418,7 @@ describe('claudeui-xeng plugin: subagent model gate', () => {
 
   it('never touches any other tool (a model-looking input passes, nothing is read)', async () => {
     const { call, reads } = await gate({ options: OPTIONS })
-    for (const tool of ['read', 'task', 'claudeui_create_mockup', 'opencode_models']) {
+    for (const tool of ['read', 'task', 'claudeui_create_mockup']) {
       const input = { model: 'openai/gpt-z' }
       const { event, run } = call(input, tool)
       await run()
@@ -477,7 +477,14 @@ describe('claudeui-xeng plugin: opencode_worktree_remove is refused', () => {
     expect(event.input).toEqual({ directory: '/tmp/wt', force: true })
   })
 
-  it('refuses with and without `force`, and leaves every other tool alone', async () => {
+  it('refuses the direct model lookup if its permissions cannot be read', async () => {
+    const { hooks } = await load()
+    await expect(
+      hooks['execute.before']({ tool: 'opencode_models', sessionID: 's', input: {} })
+    ).rejects.toThrow('Permission denied for opencode_models')
+  })
+
+  it('refuses with and without `force`, and leaves unrelated tools alone', async () => {
     const { hooks } = await load()
     for (const input of [
       { directory: '/tmp/wt' },
@@ -494,12 +501,11 @@ describe('claudeui-xeng plugin: opencode_worktree_remove is refused', () => {
         })
       ).rejects.toThrow(MESSAGE)
     }
-    // The sibling opencode_* tools keep working (worktree_create/list, models, the
+    // The sibling opencode_* tools keep working (worktree_create/list, the
     // MCP resource tools) — only the removal is ClaudeUI's to refuse.
     for (const tool of [
       'opencode_worktree_create',
       'opencode_worktree_list',
-      'opencode_models',
       'opencode_read_mcp_resource',
       'edit',
       'shell',
