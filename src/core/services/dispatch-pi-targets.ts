@@ -34,7 +34,8 @@ import {
 import { allowRuleActionFor } from '../pi/allow-rule-action'
 import { buildPiSkillDescriptors } from '../pi/pi-skill-bridge'
 import { resolveClaudeSkillCatalog } from './claude-skill-catalog'
-import { decideWithSource, sessionToolDenyRule } from '../pi/permission-engine'
+import { decideWithSource } from '../pi/permission-engine'
+import { HostedGrants, notApprovedHostedTool } from '../pi/hosted-grants'
 import type { MergedClaudeRules } from '../pi/permission-engine'
 import { buildPiPathScope, withPathGuard, type PiPathScope } from '../pi/pi-path-scope'
 import {
@@ -94,8 +95,8 @@ import type { DispatchTargetHost } from './dispatch-target-host'
 /**
  * Spawn opts for a headless pi dispatch target (ADR-033 M4c) — the shared
  * `PiChildSpawnOpts` (ADR-089). `gateHandler` is the two-stage approval gate
- * (see `CrossEngineDispatcher.gatePiTargetToolCall`); a target passes no
- * `hostedToolHandler`.
+ * (see `gatePiTargetToolCall`); `hostedToolHandler` handles only the report
+ * and a granted message to the dispatcher.
  */
 export type PiTargetSpawnOpts = PiChildSpawnOpts
 
@@ -303,6 +304,8 @@ function piTargetEffort(model: string, asked: EffortLevel | undefined): EffortLe
 
 export class PiTargets {
   private readonly host: DispatchTargetHost
+  // Per turn: an approval that lands after a stop cannot authorize a later run.
+  private readonly messageGrants = new WeakMap<PiTargetEntry, HostedGrants>()
   private readonly piAbortSettleGraceMs: number
   private readonly spawnPiTarget: SpawnPiTargetFn
   private readonly piSessionDirExists: (dir: string) => boolean
@@ -542,6 +545,7 @@ export class PiTargets {
     const turn = async (prompt: string | null): Promise<TurnReturn> => {
       // Mark busy BEFORE the prompt is sent — fresh per-turn accumulators.
       entry.busy = true
+      if (entry.canMessage) this.messageGrants.set(entry, new HostedGrants())
       this.host.ledgerTurnState(entry, 'running')
       entry.turnEngineCostUsd = null
       const turnStartedAt = this.host.now()
@@ -793,6 +797,7 @@ export class PiTargets {
         return done
       } finally {
         entry.runner.flush()
+        this.messageGrants.delete(entry)
         entry.busy = false
         this.host.ledgerTurnState(entry, endState)
         clearInterval(heartbeat)
@@ -895,7 +900,14 @@ export class PiTargets {
         : {})
     })
 
-    const gateHandler: PiBridgeHandler = (payload) => this.gatePiTargetToolCall(entry, payload)
+    const gateHandler: PiBridgeHandler = async (payload) => {
+      const grants = this.messageGrants.get(entry)
+      const decision = await this.gatePiTargetToolCall(entry, payload)
+      if (decision.behavior === 'allow' && payload.toolName === X_AGENT_MESSAGE_TOOL) {
+        grants?.mint(payload)
+      }
+      return decision
+    }
 
     // The runner streams the target's live turn output as engine-neutral
     // subagent events under the CURRENT dispatching tool_use (both read live:
@@ -922,6 +934,10 @@ export class PiTargets {
         // spells Claude MCP rules in pi's form (`mcpRuleKey`).
         spawnOpts: {
           gateHandler,
+          onAbandoned: (info) => {
+            if (info.route === 'tool-call' && info.toolName === X_AGENT_MESSAGE_TOOL)
+              this.messageGrants.get(entry)?.abandon(info.toolCallId)
+          },
           // The hosted tools a target has: `hand_back` (ADR-105 §3), whose result carries pi's
           // `terminate` (the turn ends right after the report), and `session_message` to its
           // dispatcher (§4; the extension's gate has judged it first). Anything else fails closed.
@@ -931,6 +947,8 @@ export class PiTargets {
                   if (entry.handBack && payload.toolName === HAND_BACK_TOOL)
                     return this.piHandBackResult(entry, payload.input, payload.toolCallId)
                   if (entry.canMessage && payload.toolName === X_AGENT_MESSAGE_TOOL) {
+                    if (!this.messageGrants.get(entry)?.consume(payload))
+                      return notApprovedHostedTool()
                     const sent = await this.xAgentMessage(entry, payload.input, payload.toolCallId)
                     return {
                       content: [{ type: 'text' as const, text: sent.text }],
@@ -1100,23 +1118,6 @@ export class PiTargets {
     // agent-authored message to the spawning agent it is (a block refuses the send: nothing is
     // delivered, and the denial counts toward the target's caps).
     const isMessage = payload.toolName === X_AGENT_MESSAGE_TOOL && entry.canMessage
-    if (isMessage) {
-      // The user's deny rule for the tool (written for Claude's spelling of it) holds here as it
-      // does for the other engines' targets, whatever the mode.
-      const denied = sessionToolDenyRule(
-        X_AGENT_MESSAGE_TOOL,
-        payload.input,
-        this.host.targetRules(
-          entry.cwd,
-          entry.ctx.cwd,
-          entry.ctx.callerRestriction,
-          entry.ctx.originCwd
-        ),
-        entry.cwd
-      )
-      if (denied) return { behavior: 'deny', reason: `Denied by permission rule: ${denied}` }
-      if (!auto) return { behavior: 'allow' }
-    }
     // The ladder gets the parent's live mode and whether the target's judge is on, and derives
     // the base from the pair: judged auto -> `acceptEdits` (its asks go to the judge below);
     // judge off -> the `default` base over the target's own rules (the allow rules it follows
@@ -1142,6 +1143,10 @@ export class PiTargets {
       mcpRuleKey: piMcpRuleKey
     })
 
+    // The ladder recognizes the message's Claude MCP spelling. Neither a
+    // human ask nor a deny may fall through to the non-judged shortcut.
+    if (isMessage && !auto && verdict.source !== 'deny-rule' && verdict.source !== 'ask-rule')
+      return { behavior: 'allow' }
     if (verdict.decision === 'allow') return { behavior: 'allow' }
     if (verdict.decision === 'deny') {
       return {

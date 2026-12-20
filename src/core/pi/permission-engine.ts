@@ -16,6 +16,7 @@ import path from 'node:path'
 import { homedir } from 'node:os'
 import type { ToolKind } from '../../shared/tool-kinds'
 import { piToolKind } from '../../shared/pi-tool-kinds'
+import { hostedToolName } from '../../shared/hosted-tools'
 import { CLAUDE_MEDIA_TOOL_PREFIX } from '../../shared/media-generation'
 import { mediaKindOfTool } from '../../shared/media-tool-view'
 import {
@@ -28,6 +29,7 @@ import { loadClaudePermissions } from '../services/claude-settings'
 import { parseClaudeRule } from '../opencode/permission-compiler'
 import { isAgentControlTarget } from '../automode/agent-control-paths'
 import { allowCovers, denyAskHit, type DenyAskHit } from '../permissions/shell-rules'
+import { mcpInputMatches } from '../permissions/mcp-input'
 import { readOnlyVerdict } from '../automode/read-only'
 import { hostRealpath } from '../automode/read-only-gate'
 import { logger } from '../services/logger'
@@ -202,12 +204,9 @@ export { piToolKind }
 /**
  * Hosted LLM tools (M4a) — ClaudeUI's own render_mermaid/create_mockup/
  * show_mockup, registered via pi.registerTool() over the bridge (see
- * pi-bridge-source.ts + PiBridgeHost's /hosted-tool route). ALWAYS ALLOWED —
- * parity with Claude's auto-allowed `mcp__claude-ui__` prefix and opencode's
- * silent `{*:allow}` baseline for the same tools. Checked in decide() AFTER
- * deny rules (a user's explicit deny still wins — see decide()'s doc
- * comment) but BEFORE ask/sessionAllows/allow/mode-base, so these three
- * never prompt or fall through the ladder. `list_models` (ADR-089: the models
+ * pi-bridge-source.ts + PiBridgeHost's /hosted-tool route). Allowed after
+ * explicit deny and ask rules, before sessionAllows/allow/mode-base.
+ * `list_models` (ADR-089: the models
  * an `agent` call may name) rides the same rung: read-only, so never a card.
  *
  * `dispatch_agent` is deliberately NOT in this set: it gets NORMAL gating
@@ -567,34 +566,33 @@ function isInsideCwd(matchPath: string): boolean {
 const MCP_RULE_PREFIX = 'mcp__'
 
 /**
- * Claude's MCP rule vocabulary, the one tier of the ladder whose rules are not
- * `Tool(specifier)` at all: `mcp__<server>` names every tool on one server and
- * `mcp__<server>__<tool>` names one tool, and neither takes a specifier.
- * `mcp__<server>__*` is the server form too (cli.js reads a `*` tool name as
- * "every tool on the server"), so a trailing `__*` is dropped first. The
- * rule string IS the tool name the engine is asked about, so these are matched
- * against the NAME rather than through {@link CLAUDE_TOOL_TO_KINDS} (which lists
- * only the seven tools with a pi analogue, and so made every `mcp__…` rule a
- * user wrote inert in every tier).
- *
- * pi's own `mcp__*` tool calls honour the same rules under these names, which
- * they never did before.
+ * Match names before checking MCP arguments. Strip the server wildcard before
+ * pi sanitizes names; never apply that sanitizer to a field or its value.
  */
-function mcpRuleMatches(
-  parsed: { tool: string; specifier?: string },
+function mcpNameMatches(
+  ruleTool: string,
   toolName: string,
+  tier: PermissionDecision,
   ruleKey: ((ruleTool: string) => string) | undefined
 ): boolean {
-  // `Tool()` / `Tool(*)` already collapsed to a bare rule in parseClaudeRule; a
-  // rule that still carries a specifier is asking for something Claude's MCP
-  // syntax cannot express, and inventing a meaning for it here would either
-  // over- or under-grant. It matches nothing, exactly as it did before.
-  if (parsed.specifier !== undefined) return false
-  const bare = parsed.tool.endsWith('__*') ? parsed.tool.slice(0, -3) : parsed.tool
-  // The engine's spelling of the rule (pi: its sanitizer), applied AFTER the
-  // server-form `__*` is dropped so the wildcard is never sanitized into a name.
+  const bare = ruleTool.endsWith('__*') ? ruleTool.slice(0, -3) : ruleTool
   const rule = ruleKey ? ruleKey(bare) : bare
-  return toolName === rule || toolName.startsWith(`${rule}__`)
+  if (toolName === rule || toolName.startsWith(`${rule}__`)) return true
+  // Media already accepts Claude-spelled allows. For other bare hosted tools
+  // map only restrictions, never invent a new allow route (e.g. dispatch).
+  if (mediaKindOfTool(toolName) !== null) {
+    const name = CLAUDE_MEDIA_TOOL_PREFIX + toolName
+    const key = ruleKey ? ruleKey(name) : name
+    return key === rule || key.startsWith(`${rule}__`)
+  }
+  if (tier === 'allow') return false
+  // `mcp__*` has no server to look up. Only bare tools with an MCP
+  // counterpart count here, not bridge-only tools such as list_models.
+  if (ruleTool === 'mcp__*') return hostedToolName(toolName, 'bare') !== null
+  return (
+    hostedToolName(bare, 'mcp') === toolName ||
+    hostedToolName(`${bare}__${toolName}`, 'mcp') === toolName
+  )
 }
 
 /**
@@ -617,6 +615,7 @@ function mcpRuleMatches(
  */
 function ruleMatchesTool(
   rule: string,
+  tier: PermissionDecision,
   kind: ToolKind,
   toolName: string,
   input: Record<string, unknown>,
@@ -626,15 +625,17 @@ function ruleMatchesTool(
   const parsed = parseClaudeRule(rule)
   if (!parsed) return false
   if (parsed.tool.startsWith(MCP_RULE_PREFIX)) {
-    if (mcpRuleMatches(parsed, toolName, mcpRuleKey)) return true
-    // ClaudeUI's media tools are called by their bare name on pi, but the user writes the rule in
-    // Claude's spelling (`mcp__claude-ui-media__generate_image`, or the server): match that too.
-    if (mediaKindOfTool(toolName) === null) return false
-    const claudeSpelling = CLAUDE_MEDIA_TOOL_PREFIX + toolName
-    return mcpRuleMatches(
-      parsed,
-      mcpRuleKey ? mcpRuleKey(claudeSpelling) : claudeSpelling,
-      mcpRuleKey
+    // parseClaudeRule leaves an unterminated specifier in the name. Bind a
+    // malformed restriction to the identifiable tool, never a malformed allow.
+    const open = parsed.tool.indexOf('(')
+    if (open >= 0)
+      return (
+        tier !== 'allow' &&
+        mcpNameMatches(parsed.tool.slice(0, open).trim(), toolName, tier, mcpRuleKey)
+      )
+    return (
+      mcpNameMatches(parsed.tool, toolName, tier, mcpRuleKey) &&
+      mcpInputMatches(parsed.specifier, input, tier)
     )
   }
   // `Agent` / `Task` (Claude's two spellings of the sub-agent launcher): pi's own `agent` tool
@@ -1227,13 +1228,12 @@ export function planModeOutranksRules(
  * {@link decideWithSource}; this is the provenance-free projection of it that
  * every pre-auto-mode caller wants.
  *
- * Precedence — severity wins, deny(3) > hosted-auto-allow > ask(2) >
+ * Precedence — severity wins, deny(3) > ask(2) > hosted-auto-allow >
  * allow(1): any matching deny rule -> 'deny'; else, in plan mode, a mutating
  * call (edit/write, a bash command that is not plan-read-only —
  * {@link planModeOutranksRules}, ADR-085 ruling 7) -> 'deny' with
- * `source: 'mode-base'`; else a hosted LLM tool
- * (PI_AUTO_ALLOW_HOSTED_TOOLS, M4a) -> 'allow'; else any matching ask rule ->
- * 'ask'; else sessionAllows or a matching allow rule -> 'allow'; else the
+ * `source: 'mode-base'`; else any matching ask rule -> 'ask'; else a hosted LLM tool
+ * (PI_AUTO_ALLOW_HOSTED_TOOLS, M4a), sessionAllows or a matching allow rule -> 'allow'; else the
  * mode base. The plan rung means that in plan mode an explicit user ASK rule
  * no longer surfaces a card for an edit/write/unsafe command, and a session
  * allow no longer allows one — the call is refused with the plan reason
@@ -1241,10 +1241,7 @@ export function planModeOutranksRules(
  * This mirrors Claude's own deny > ask > allow precedence
  * (ADR-022 gives opencode the identical property) and keeps a deny/ask rule
  * meaningful even in `full` mode — an "allow everything" autonomy mode is
- * still not a bypass of an explicit user rule. The hosted-tool short-circuit
- * sits directly below deny (so an explicit user deny still wins) and above
- * everything else (so render_mermaid/create_mockup/show_mockup never prompt
- * or depend on mode/rules) — see PI_AUTO_ALLOW_HOSTED_TOOLS' doc comment.
+ * still not a bypass of an explicit user rule.
  *
  * PATH CONTAINMENT (H1, `ctx.scope`; pi callers only). After the deny tier: an edit through a
  * symbolic link and a read the read block refuses are denied (`path-scope`); after the ask tier a
@@ -1312,8 +1309,10 @@ export function decideWithSource(
   // Path rules match the path pi will open, not the model's spelling of it (`@.git/config`).
   const matchInput =
     facts && typeof input.path === 'string' ? { ...input, path: facts.execPath } : input
-  const match = (rules: readonly string[]): string | undefined =>
-    rules.find((r) => ruleMatchesTool(r, kind, toolName, matchInput, ctx.cwd, ctx.mcpRuleKey))
+  const match = (tier: PermissionDecision, args = matchInput): string | undefined =>
+    ctx.rules[tier].find((r) =>
+      ruleMatchesTool(r, tier, kind, toolName, args, ctx.cwd, ctx.mcpRuleKey)
+    )
   // Only Bash rules can match the command kind; both of its rule tiers in one call.
   const shell =
     kind === 'command'
@@ -1324,14 +1323,12 @@ export function decideWithSource(
   // canonical path pi opens, the model's own spelling and the symbolic-link landing — a
   // `Read(//secret/**)` deny holds for an in-project link that lands in /secret, and an ask rule
   // on either end of a link asks (more asking is the safe side).
-  const matchAnySpelling = (rules: readonly string[]): string | undefined => {
-    const hit = match(rules)
+  const matchAnySpelling = (tier: 'deny' | 'ask'): string | undefined => {
+    const hit = match(tier)
     if (hit !== undefined || !facts || typeof input.path !== 'string') return hit
     const others = [input.path, ...(facts.landing === undefined ? [] : [facts.landing])]
     for (const other of others) {
-      const spelled = rules.find((r) =>
-        ruleMatchesTool(r, kind, toolName, { ...input, path: other }, ctx.cwd, ctx.mcpRuleKey)
-      )
+      const spelled = match(tier, { ...input, path: other })
       if (spelled !== undefined) return spelled
     }
     return undefined
@@ -1342,17 +1339,13 @@ export function decideWithSource(
   // counts under the logical spelling of a scope root that is itself reached through a link
   // (`facts.landingAliases`: the same physical file), so `Edit(src/**)` still matches in a project
   // directory that is a link.
-  const matchAllow = (rules: readonly string[]): string | undefined =>
+  const matchAllow = (): string | undefined =>
     facts?.landing !== undefined && typeof input.path === 'string'
       ? [facts.landing, ...(facts.landingAliases ?? [])]
-          .map((p) =>
-            rules.find((r) =>
-              ruleMatchesTool(r, kind, toolName, { ...input, path: p }, ctx.cwd, ctx.mcpRuleKey)
-            )
-          )
+          .map((p) => match('allow', { ...input, path: p }))
           .find((hit) => hit !== undefined)
-      : match(rules)
-  const denyRule = kind === 'command' ? tierRule(shell, 'deny') : matchAnySpelling(ctx.rules.deny)
+      : match('allow')
+  const denyRule = kind === 'command' ? tierRule(shell, 'deny') : matchAnySpelling('deny')
   if (denyRule !== undefined) return { decision: 'deny', source: 'deny-rule', rule: denyRule }
   if (scope && facts) {
     // Claude's `_he`: an edit through a symbolic link is refused in every mode (the link's own
@@ -1400,10 +1393,7 @@ export function decideWithSource(
       : undefined
   if (ctx.mode === 'plan' && planModeOutranksRules(kind, input, planScope))
     return { decision: 'deny', source: 'mode-base' }
-  if (PI_AUTO_ALLOW_HOSTED_TOOLS.has(toolName)) {
-    return { decision: 'allow', source: 'hosted-auto-allow' }
-  }
-  const askRule = kind === 'command' ? tierRule(shell, 'ask') : matchAnySpelling(ctx.rules.ask)
+  const askRule = kind === 'command' ? tierRule(shell, 'ask') : matchAnySpelling('ask')
   if (askRule !== undefined) {
     return {
       decision: 'ask',
@@ -1411,6 +1401,9 @@ export function decideWithSource(
       rule: askRule,
       ...(scope && facts?.write && facts.sensitive ? { pathSensitive: true as const } : {})
     }
+  }
+  if (PI_AUTO_ALLOW_HOSTED_TOOLS.has(toolName)) {
+    return { decision: 'allow', source: 'hosted-auto-allow' }
   }
   // HUMAN-ONLY (R4, R8): a path we cannot place, a Windows path form that can name another
   // object, an edit a symbolic link carried out of the workspace. A person decides, in every
@@ -1467,7 +1460,7 @@ export function decideWithSource(
   const allowRule =
     kind === 'command'
       ? allowCovers(commandOf(input), ctx.rules.allow, 'lenient')?.segments[0]?.rule
-      : matchAllow(ctx.rules.allow)
+      : matchAllow()
   if (allowRule !== undefined) return { decision: 'allow', source: 'allow-rule', rule: allowRule }
 
   if (facts) return scopedVerdict(facts)
@@ -1572,26 +1565,22 @@ function tierRule(hit: DenyAskHit | undefined, tier: 'deny' | 'ask'): string | u
 }
 
 /**
- * The user's deny rule that names one of the session tools, if any. Their rules are
- * written for Claude's spelling of the tool (`mcp__claude-ui-sessions__session_start`,
- * or the whole server), so that is the name the rule list is asked about; the tools'
- * own gate (`sessionToolsGate`) decides everything else. pi calls this before
- * it, so a deny the user wrote holds on its engine too. (No engine-specific rule
- * spelling: the name asked about is already Claude's.)
+ * A session tool's own policy decides what it may do. Only a restriction
+ * written in Claude's spelling can further narrow that decision.
  */
-export function sessionToolDenyRule(
+export function sessionToolRestriction(
   tool: SessionToolName,
   input: Record<string, unknown>,
   rules: MergedClaudeRules,
   cwd?: string
-): string | undefined {
+): PermissionVerdict | undefined {
   const verdict = decideWithSource(`mcp__${SESSION_TOOLS_SERVER_NAME}__${tool}`, input, {
     mode: 'default',
     rules,
     sessionAllows: new Set(),
     cwd
   })
-  return verdict.source === 'deny-rule' ? verdict.rule : undefined
+  return verdict.source === 'deny-rule' || verdict.source === 'ask-rule' ? verdict : undefined
 }
 
 /**

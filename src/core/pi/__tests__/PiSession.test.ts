@@ -18,6 +18,7 @@ import type { PiChildSpawnOpts, SpawnPiChildFn } from '../pi-child-runner'
 import type { PiAgentDelivery } from '../pi-delivery'
 import type { PiRpcClient as PiRpcClientType } from '../PiRpcClient'
 import type { PiBridgeHost as PiBridgeHostType } from '../PiBridgeHost'
+import type { HostedGrants } from '../hosted-grants'
 
 /**
  * A stub window that is also a CLIENT (SyncCore phase 4c).
@@ -9443,10 +9444,17 @@ describe('PiSession — the session tools (slice 2)', () => {
       // (pi-subagents childGate). The seam is the grant, not a constant.
       const grants = (
         session as unknown as {
-          hostedGrants: { mint: (id: string, tool: string, owner?: 'root' | 'subagent') => boolean }
+          hostedGrants: HostedGrants
         }
       ).hostedGrants
-      grants.mint('c-sub', 'session_message', 'subagent')
+      grants.mint(
+        {
+          toolCallId: 'c-sub',
+          toolName: 'session_message',
+          input: { session: 's-a', message: 'hi' }
+        },
+        'subagent'
+      )
       await hostedTool('session_message', { session: 's-a', message: 'hi' }, 'c-sub')
       const [caller] = sessionToolsDouble.run.mock.calls[0]
       expect(await caller.callOwner!('c-sub')).toBe('subagent')
@@ -9479,6 +9487,13 @@ describe('PiSession — the session tools (slice 2)', () => {
     })
 
     it("plan mode refuses an acting tool with the gate's reason, audits it, and mints no grant", async () => {
+      mockLoadClaudePermissions.mockReturnValue({
+        deny: [],
+        ask: ['mcp__claude-ui-sessions__session_start(prompt:x)'],
+        allow: [],
+        additionalDirectories: [],
+        defaultMode: undefined
+      })
       const { win } = await started('plan')
       const decision = await gate('c-p', 'session_start', { prompt: 'x', background: 'y' })
       expect(decision).toMatchObject({
@@ -9490,6 +9505,29 @@ describe('PiSession — the session tools (slice 2)', () => {
       expect(sessionToolsDouble.audit.mock.calls[0][1]).toBe('session_start')
       expect((await hostedTool('session_start', {}, 'c-p')).isError).toBe(true)
       expect(sessionToolsDouble.run).not.toHaveBeenCalled()
+    })
+
+    it('a scoped session ask outranks automatic approval, and a grant cannot change scope', async () => {
+      mockLoadClaudePermissions.mockReturnValue({
+        deny: [],
+        ask: ['mcp__claude-ui-sessions__session_list(scope:a*)'],
+        allow: ['mcp__claude-ui-sessions'],
+        additionalDirectories: [],
+        defaultMode: undefined
+      })
+      mockLoadEngineConfig.mockReturnValue({ autoMode: { enabled: true } })
+      sessionToolsDouble.gate = () => ({ behavior: 'allow' })
+      const { win, session } = await started('auto')
+      expect(await gate('local', 'session_list', { scope: 'project' })).toEqual({
+        behavior: 'allow'
+      })
+      expect((await hostedTool('session_list', { scope: 'all' }, 'local')).isError).toBe(true)
+      expect(sessionToolsDouble.run).not.toHaveBeenCalled()
+      const decision = gate('global', 'session_list', { scope: 'all' })
+      await vi.waitFor(() => expect(humanCards(win)).toHaveLength(1))
+      expect(judgeCalls).toHaveLength(0)
+      session.resolveApproval(humanCards(win)[0].requestId, 'deny')
+      expect(await decision).toMatchObject({ behavior: 'deny' })
     })
 
     it("calls the gate as this chat in its live mode, with the call's input and no agent id", async () => {
@@ -10718,10 +10756,13 @@ describe('PiSession — media generation (generate_image / generate_video)', () 
     })
     const grants = (
       session as unknown as {
-        hostedGrants: { mint: (id: string, tool: string, owner?: 'root' | 'subagent') => boolean }
+        hostedGrants: HostedGrants
       }
     ).hostedGrants
-    grants.mint('call_sub', 'generate_image', 'subagent')
+    grants.mint(
+      { toolCallId: 'call_sub', toolName: 'generate_image', input: { prompt: 'x' } },
+      'subagent'
+    )
     const result = await hostedTool('generate_image', { prompt: 'x' }, 'call_sub')
     expect(mediaDouble.start).toHaveBeenCalledWith(expect.objectContaining({ foreground: true }))
     expect(result.content[0].text).toContain('It is saved at /cwd/x.png')

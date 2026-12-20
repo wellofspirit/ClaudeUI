@@ -32,13 +32,14 @@
  */
 import path from 'node:path'
 import { homedir } from 'node:os'
+import { hostedToolName } from '../../shared/hosted-tools'
 import { isSessionToolName, type SessionToolName } from '../../shared/session-tools-description'
 import { AGY_HOSTED_SERVER, AGY_HOSTED_TOOL_NAMES, agyHostedBareName } from './agy-hosted-names'
 import type { AgyKnownServer } from './agy-mcp-config'
-import { parseClaudeRule } from '../opencode/permission-compiler'
+import { parseClaudeRule, parseMcpRuleTool } from '../opencode/permission-compiler'
+import { mcpInputMatches } from '../permissions/mcp-input'
 import {
   decideWithSource,
-  sessionToolDenyRule,
   type MergedClaudeRules,
   type PermissionDecisionSource,
   type PermissionEngineContext,
@@ -436,22 +437,37 @@ const KNOWN_MCP_SPELLING = /^[A-Za-z0-9_. -]+$/
  * rule's server and tool spelled as agy spells them. For the deny and ask tiers only: a server
  * rule `mcp__a` also matches server `a_b`'s tools (over-matching costs a prompt or a refusal).
  */
-function agyMcpRuleHit(agyName: string, rules: readonly string[]): string | undefined {
+function agyMcpRuleHit(
+  agyName: string,
+  hostedBare: string | null,
+  input: Record<string, unknown>,
+  tier: 'deny' | 'ask',
+  rules: readonly string[]
+): string | undefined {
   return rules.find((rule) => {
     const parsed = parseClaudeRule(rule)
-    if (!parsed || parsed.specifier !== undefined) return false
-    const bare = parsed.tool.endsWith('__*') ? parsed.tool.slice(0, -3) : parsed.tool
+    if (!parsed) return false
+    // An unterminated specifier is left in the name by parseClaudeRule. As in the shared
+    // ladder, keep the restriction on the identifiable tool even when no scope can be read.
+    const ruleTool = parsed.tool.split('(', 1)[0].trim()
+    const bare = ruleTool.endsWith('__*') ? ruleTool.slice(0, -3) : ruleTool
     // `mcp__*`: the ladder reads it as every MCP tool (its `mcp` prefixes each `mcp__` name).
-    if (bare === 'mcp') return true
-    if (!bare.startsWith('mcp__')) return false
-    const rest = bare.slice('mcp__'.length)
-    const sep = rest.indexOf('__')
-    const server = sep < 0 ? rest : rest.slice(0, sep)
-    const tool = sep < 0 ? '' : rest.slice(sep + 2)
-    if (server === '') return false
+    if (bare === 'mcp' || ruleTool === hostedBare)
+      return mcpInputMatches(parsed.specifier, input, tier)
+    const name = parseMcpRuleTool(bare)
+    if (!name) return false
+    const { server, tool } = name
     const prefix = `${MCP_PREFIX}${broadMcpSpelling(server)}_`
-    if (tool === '' || tool === '*') return agyName.startsWith(prefix)
-    return agyName === prefix + tool || agyName === prefix + broadMcpSpelling(tool)
+    const direct =
+      tool === undefined
+        ? agyName.startsWith(prefix)
+        : agyName === prefix + tool || agyName === prefix + broadMcpSpelling(tool)
+    // Hosted calls can also be restricted by their Claude server/tool spelling, including
+    // session tools which take their own policy path instead of the shared ladder.
+    const hosted =
+      hostedBare !== null &&
+      hostedToolName(`mcp__${server}__${tool ?? hostedBare}`, 'mcp') === hostedBare
+    return (direct || hosted) && mcpInputMatches(parsed.specifier, input, tier)
   })
 }
 
@@ -1045,18 +1061,13 @@ class Evaluator {
         this.verdicts.push({ decision: 'allow', source: 'target-hand-back', approveInAuto: true })
         return
       }
-      const denied = this.restrictiveMcpRule('deny', agyName, bare)
-      if (denied) {
-        this.verdicts.push({ decision: 'deny', source: 'deny-rule', rule: denied })
-        return
-      }
+      const restriction = this.mcpRuleTiers(agyName, this.call.args)
+      if (restriction === 'deny') return
       if (target && bare === 'session_message') {
-        this.verdicts.push({ decision: 'allow', source: 'target-message', approveInAuto: true })
+        if (!restriction)
+          this.verdicts.push({ decision: 'allow', source: 'target-message', approveInAuto: true })
         return
       }
-      const asked = this.restrictiveMcpRule('ask', agyName, bare)
-      if (asked)
-        this.verdicts.push({ decision: 'ask', source: 'ask-rule', rule: asked, humanOnly: true })
       if (isSessionToolName(bare)) {
         const gate = this.ctx.sessionToolsGate?.(bare, this.call.args) ?? {
           behavior: 'deny',
@@ -1073,7 +1084,7 @@ class Evaluator {
         this.verdicts.push(this.ladder(bare, this.call.args, { hosted: true, passedMcp: true }))
       return
     }
-    this.mcpRuleTiers(agyName)
+    this.mcpRuleTiers(agyName, this.call.args)
     this.verdicts.push(
       resolved && resolved.origin !== 'hosted'
         ? this.ladder(`mcp__${resolved.server}__${resolved.tool}`, this.call.args, {
@@ -1097,48 +1108,37 @@ class Evaluator {
       )
       return
     }
+    // Only Arguments reaches the MCP tool. Never use fields on the envelope to disprove a
+    // restriction when Arguments is absent or malformed.
+    const input = name === 'call_mcp_tool' && isRecord(args.Arguments) ? args.Arguments : {}
     if (this.ctx.mcpGlobalsUnknown) {
       this.verdicts.push(this.ladder(`agy:${name}`, args))
     } else if (name === 'call_mcp_tool') {
       // A call through the generic tool: the user's rules for that server and tool, exactly.
-      this.verdicts.push(
-        this.ladder(`mcp__${server}__${tool}`, isRecord(args.Arguments) ? args.Arguments : {})
-      )
+      this.verdicts.push(this.ladder(`mcp__${server}__${tool}`, input))
     } else {
       // Reading a server's resources changes nothing: only a deny or ask rule on the server stops it.
       this.verdicts.push({ decision: 'allow', source: 'agy-inert' })
     }
-    this.mcpRuleTiers(`${MCP_PREFIX}${broadMcpSpelling(server)}_${broadMcpSpelling(tool)}`)
+    this.mcpRuleTiers(`${MCP_PREFIX}${broadMcpSpelling(server)}_${broadMcpSpelling(tool)}`, input)
   }
 
-  private restrictiveMcpRule(
-    tier: 'deny' | 'ask',
+  private mcpRuleTiers(
     agyName: string,
-    bare: string | null
-  ): string | undefined {
-    const rules = this.ctx.rules[tier]
-    const hit = agyMcpRuleHit(agyName, rules)
-    if (hit !== undefined || !bare) return hit
-    return (
-      rules.find((r) => namesBareTool(r, bare)) ??
-      (tier === 'deny' && isSessionToolName(bare)
-        ? sessionToolDenyRule(bare, this.call.args, this.ctx.rules, this.ctx.cwd)
-        : undefined)
-    )
-  }
-
-  private mcpRuleTiers(agyName: string): void {
-    // An unreadable config must not weaken deny/ask on a possibly hosted spelling. Never
-    // use a bare spelling inferred this way for an allow, a session key or a hosted record.
-    const bare = this.ctx.mcpGlobalsUnknown ? agyHostedBareName(agyName) : null
-    const deny = this.restrictiveMcpRule('deny', agyName, bare)
+    input: Record<string, unknown>
+  ): 'deny' | 'ask' | undefined {
+    // Ambiguity or unreadable config must not weaken restrictions. Never use this inferred
+    // spelling for an allow, a session key or a hosted record.
+    const bare = agyHostedBareName(agyName)
+    const deny = agyMcpRuleHit(agyName, bare, input, 'deny', this.ctx.rules.deny)
     if (deny !== undefined) {
       this.verdicts.push({ decision: 'deny', source: 'deny-rule', rule: deny })
-      return
+      return 'deny'
     }
-    const ask = this.restrictiveMcpRule('ask', agyName, bare)
+    const ask = agyMcpRuleHit(agyName, bare, input, 'ask', this.ctx.rules.ask)
     if (ask !== undefined) {
       this.verdicts.push({ decision: 'ask', source: 'ask-rule', rule: ask, humanOnly: true })
+      return 'ask'
     }
     if (this.ctx.mcpGlobalsUnknown)
       this.verdicts.push(
@@ -1146,6 +1146,7 @@ class Evaluator {
           "Antigravity's global MCP config cannot be read, so ClaudeUI cannot verify this server."
         )
       )
+    return undefined
   }
 
   // -- the web --------------------------------------------------------------

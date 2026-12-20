@@ -8,37 +8,46 @@ import { describe, expect, it } from 'vitest'
 import { HostedGrants, MAX_HOSTED_GRANTS } from '../hosted-grants'
 
 describe('HostedGrants', () => {
-  it('a grant is one-shot and bound to its exact id and tool name', () => {
+  const call = (toolCallId: string) => ({
+    toolCallId,
+    toolName: 'session_list',
+    input: { scope: 'project' }
+  })
+
+  it('a grant is one-shot and bound to its exact id, tool name and input snapshot', () => {
     const grants = new HostedGrants()
-    grants.mint('c1', 'session_list')
-    expect(grants.consume('c1', 'session_stop')).toBe(false)
-    expect(grants.consume('c1', 'session_list')).toBe(true)
-    expect(grants.consume('c1', 'session_list')).toBe(false)
+    const payload = call('c1')
+    grants.mint(payload)
+    expect(grants.consume({ ...payload, toolName: 'session_stop' })).toBe(false)
+    payload.input.scope = 'all'
+    expect(grants.consume(payload)).toBe(false)
+    expect(grants.consume(call('c1'))).toBe(true)
+    expect(grants.consume(call('c1'))).toBe(false)
   })
 
   it('says whose call it was minted for: the root agent by default, a subagent when told', () => {
     const grants = new HostedGrants()
-    grants.mint('root-call', 'session_list')
-    grants.mint('child-call', 'session_list', 'subagent')
-    expect(grants.consumeOwner('root-call', 'session_list')).toBe('root')
-    expect(grants.consumeOwner('child-call', 'session_list')).toBe('subagent')
+    grants.mint(call('root-call'))
+    grants.mint(call('child-call'), 'subagent')
+    expect(grants.consumeOwner(call('root-call'))).toBe('root')
+    expect(grants.consumeOwner(call('child-call'))).toBe('subagent')
     // Consumed once, whoever it was for; a mismatch or an absent grant is null, never a default owner.
-    expect(grants.consumeOwner('child-call', 'session_list')).toBeNull()
-    grants.mint('c2', 'session_list', 'subagent')
-    expect(grants.consumeOwner('c2', 'session_stop')).toBeNull()
-    expect(grants.consumeOwner('nobody', 'session_list')).toBeNull()
+    expect(grants.consumeOwner(call('child-call'))).toBeNull()
+    grants.mint(call('c2'), 'subagent')
+    expect(grants.consumeOwner({ ...call('c2'), toolName: 'session_stop' })).toBeNull()
+    expect(grants.consumeOwner(call('nobody'))).toBeNull()
   })
 
   it('a withheld (abandoned) mint, eviction and clear still apply', () => {
     const grants = new HostedGrants()
     grants.abandon('late')
-    expect(grants.mint('late', 'session_list')).toBe(false)
-    expect(grants.consumeOwner('late', 'session_list')).toBeNull()
-    for (let i = 0; i <= MAX_HOSTED_GRANTS; i++) grants.mint(`c${i}`, 'session_list')
-    expect(grants.consumeOwner('c0', 'session_list')).toBeNull()
-    expect(grants.consumeOwner(`c${MAX_HOSTED_GRANTS}`, 'session_list')).toBe('root')
-    grants.mint('x', 'session_list')
+    expect(grants.mint(call('late'))).toBe(false)
+    expect(grants.consumeOwner(call('late'))).toBeNull()
+    for (let i = 0; i <= MAX_HOSTED_GRANTS; i++) grants.mint(call(`c${i}`))
+    expect(grants.consumeOwner(call('c0'))).toBeNull()
+    expect(grants.consumeOwner(call(`c${MAX_HOSTED_GRANTS}`))).toBe('root')
+    grants.mint(call('x'))
     grants.clear()
-    expect(grants.consume('x', 'session_list')).toBe(false)
+    expect(grants.consume(call('x'))).toBe(false)
   })
 })

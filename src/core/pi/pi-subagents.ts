@@ -1826,7 +1826,7 @@ export class PiSubagentManager {
       }
       const decision = await this.host.gateChild(scope, payload)
       if (decision.behavior === 'allow' && CHILD_HOSTED_TOOLS.has(payload.toolName)) {
-        scope.grants.mint(payload.toolCallId, payload.toolName, 'subagent')
+        scope.grants.mint(payload, 'subagent')
       }
       return decision
     }
@@ -1837,7 +1837,7 @@ export class PiSubagentManager {
     return async (payload) => {
       // A grant minted before a stop must not run after it (review M10).
       if (scope.stopped) return errorResult('Agent stopped.')
-      if (!scope.grants.consume(payload.toolCallId, payload.toolName)) {
+      if (!scope.grants.consume(payload)) {
         return notApprovedHostedTool()
       }
       switch (payload.toolName) {

@@ -11322,7 +11322,13 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
   })
 
   describe('pi target', () => {
-    function setup(over: { mode?: string; autoMode?: EngineConfig['autoMode'] } = {}) {
+    function setup(
+      over: {
+        mode?: string
+        autoMode?: EngineConfig['autoMode']
+        rules?: Partial<MergedClaudeRules>
+      } = {}
+    ) {
       const target = makeFakePiTarget()
       const judge = makeScriptedJudge()
       const { dispatcher } = makeHarness({
@@ -11333,6 +11339,7 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
           ...(id === 'pi' ? { autoMode: { ...(over.autoMode ?? {}) } } : {})
         })) as DispatcherDeps['loadEngineConfig'],
         spawnPiTarget: target.spawnPiTarget,
+        loadUserRules: () => userRules(over.rules),
         makeJudgeTransport: judge.make
       })
       created.push(dispatcher)
@@ -11371,12 +11378,21 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
       const env = t.target.spawnCalls[0].env!({ url: 'u', token: 't' })
       const tools = JSON.parse(env.CLAUDEUI_PI_SESSION_TOOLS as string) as Array<{ name: string }>
       expect(tools.map((x) => x.name)).toEqual(['session_message'])
-      const answer = await t.target.spawnCalls[0].hostedToolHandler!({
+      const message = {
         toolName: 'session_message',
         input: { session: 'origin', message: 'hello' },
         toolCallId: 'pc-1'
-      })
+      }
+      const execute = t.target.spawnCalls[0].hostedToolHandler!
+      expect(await execute(message)).toMatchObject({ isError: true })
+      expect(await t.target.gateHandler()(message)).toEqual({ behavior: 'allow' })
+      expect(
+        await execute({ ...message, input: { ...message.input, message: 'changed' } })
+      ).toMatchObject({ isError: true })
+      expect(sessionToolsMock.run).not.toHaveBeenCalled()
+      const answer = await execute(message)
       expect(answer).toEqual({ content: [{ type: 'text', text: 'delivered (message m-1)' }] })
+      expect(await execute(message)).toMatchObject({ isError: true })
       expect(sessionToolsMock.run.mock.calls[0][0]).toMatchObject({
         engine: 'pi',
         routingId: 'pi-target-1',
@@ -11386,6 +11402,46 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
       })
       await endRun(t.dispatcher, pending)
     })
+
+    it('a global MCP deny still refuses the bare session_message before automatic approval', async () => {
+      const t = setup({ mode: 'default', rules: { deny: ['mcp__*'] } })
+      const { pending } = await t.start()
+      expect(await t.gate()).toEqual({
+        behavior: 'deny',
+        reason: 'Denied by permission rule: mcp__*'
+      })
+      await endRun(t.dispatcher, pending)
+    })
+
+    it.each([
+      ['auto', 'mcp__claude-ui-sessions__session_message'],
+      ['default', 'mcp__claude-ui-sessions__session_message'],
+      ['bypassPermissions', 'mcp__claude-ui-sessions__session_message'],
+      ['default', 'mcp__*'],
+      ['auto', 'mcp__*']
+    ])(
+      'scoped message rules precede both the judge and the %s shortcut (%s)',
+      async (mode, name) => {
+        const deny = `${name}(message:red)`
+        const t = setup({ mode, rules: { deny: [deny], ask: [`${name}(message:please*)`] } })
+        const { pending } = await t.start()
+        expect(
+          await t.target.gateHandler()({
+            toolName: 'session_message',
+            toolCallId: 'denied',
+            input: { session: 'origin', message: 'red' }
+          })
+        ).toEqual({ behavior: 'deny', reason: `Denied by permission rule: ${deny}` })
+        const verdict = t.gate()
+        await tick()
+        const asks = t.ctx.emit.mock.calls.filter((c) => c[0] === 'session:approval-request')
+        expect(asks).toHaveLength(1)
+        expect(t.judge.requests).toHaveLength(0)
+        t.dispatcher.resolveApproval((asks[0][1] as PendingApproval).requestId, 'deny')
+        expect(await verdict).toMatchObject({ behavior: 'deny' })
+        await endRun(t.dispatcher, pending)
+      }
+    )
 
     it('without the session tools the target gets none (the env stays empty)', async () => {
       sessionToolsMock.available = false

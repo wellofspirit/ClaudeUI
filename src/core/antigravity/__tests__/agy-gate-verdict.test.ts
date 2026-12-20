@@ -398,6 +398,85 @@ describe("the user's rules", () => {
 })
 
 describe('MCP rules in agy’s spelling', () => {
+  const echo = 'mcp__probe echo__echo'
+  const denyRed = `${echo}(text:red)`
+  const askR = `${echo}(text:r*)`
+  const scoped = { allow: [echo], deny: [denyRed], ask: [askR] }
+
+  it.each(MODES)('scoped restrictions beat whole-tool and session consent in %s', (mode) => {
+    const ctx = { mode, rules: scoped, sessionAllows: new Set([echo]) }
+    const call = (text: unknown) => gate(tree, 'mcp_probe_echo_echo', { text }, ctx)
+    expect(call('red')).toMatchObject({ decision: 'deny', rule: denyRed })
+    expect(call('rose')).toMatchObject({ decision: 'force_ask', rule: askR })
+    expect(call('blue').decision).toBe('auto_approve')
+    expect(call(null)).toMatchObject({ decision: 'deny', rule: denyRed })
+  })
+
+  it('scoped grants never authorize a call, and Auto leaves read-only hints to agy', () => {
+    const payload = hookPayload(tree, 'mcp_probe_echo_echo', { text: 'red' })
+    const hinted = { ...payload, annotations: { readOnlyHint: true } }
+    for (const mode of ['default', 'auto']) {
+      const ctx = gateCtx(tree, { mode, rules: { allow: [denyRed, askR] } })
+      expect(decideAgyPreTool(hinted, ctx).decision).toBe(mode === 'auto' ? 'allow' : 'force_ask')
+    }
+    const ctx = gateCtx(tree, { mode: 'auto', rules: { allow: [echo], ask: [askR] } })
+    expect(decideAgyPreTool(hinted, ctx)).toMatchObject({ decision: 'force_ask', rule: askR })
+  })
+
+  it('checks every possible spelling of an ambiguous call without granting either identity', () => {
+    const ctx = {
+      mode: 'auto',
+      mcpServers: passed('a', 'a_b'),
+      rules: {
+        allow: ['mcp__a', 'mcp__a_b'],
+        deny: ['mcp__a__b_c(text:red)'],
+        ask: ['mcp__a_b__c(text:r*)']
+      }
+    }
+    expect(gate(tree, 'mcp_a_b_c', { text: 'red' }, ctx).decision).toBe('deny')
+    expect(gate(tree, 'mcp_a_b_c', { text: 'rose' }, ctx).decision).toBe('force_ask')
+    expect(gate(tree, 'mcp_a_b_c', { text: 'blue' }, ctx).decision).toBe('allow')
+    expect(gate(tree, 'mcp_a_b_c', {}, ctx).decision).toBe('deny')
+  })
+
+  it('keeps an unreadable scope restrictive even without a resolved ladder name', () => {
+    const rule = `${echo}(text:red`
+    expect(
+      gate(
+        tree,
+        'mcp_probe_echo_echo',
+        { text: 'blue' },
+        {
+          mode: 'auto',
+          mcpServers: [],
+          rules: { ask: [rule] }
+        }
+      )
+    ).toMatchObject({ decision: 'force_ask', rule })
+  })
+
+  it('uses only inner Arguments for generic MCP restrictions and refuses unraisable asks', () => {
+    const call = (args: Record<string, unknown>) =>
+      gate(
+        tree,
+        'call_mcp_tool',
+        { ServerName: 'probe echo', ToolName: 'echo', ...args },
+        { rules: scoped }
+      )
+    expect(call({ text: 'red', Arguments: { text: 'blue' } }).decision).toBe('auto_approve')
+    expect(call({ text: 'blue', Arguments: { text: 'red' } })).toMatchObject({
+      decision: 'deny',
+      rule: denyRed
+    })
+    expect(call({ text: 'blue', Arguments: { text: 'rose' } })).toMatchObject({
+      decision: 'deny',
+      source: 'ask-rule',
+      rule: askR
+    })
+    for (const Arguments of [undefined, null, 'not an object', {}, { text: 1 }])
+      expect(call({ text: 'blue', Arguments })).toMatchObject({ decision: 'deny', rule: denyRed })
+  })
+
   it('a server deny rule holds on mcp_<server>_<tool>, a space or dot in the name included', () => {
     expect(
       gate(
@@ -637,6 +716,30 @@ describe('S8 vetted MCP and hosted calls', () => {
       'deny'
     )
     expect(hosted('dispatch_agent', { target }).decision).toBe('deny')
+  })
+  it.each([
+    'mcp__claudeui__session_message',
+    'mcp__claude-ui-sessions__session_message',
+    'session_message'
+  ])('checks %s before allowing a target message, while hand_back remains terminal', (name) => {
+    const ctx = {
+      ...host,
+      mode: 'auto',
+      target: { handBack: true, canMessage: true },
+      rules: {
+        deny: [`${name}(message:red)`, 'mcp__claudeui__hand_back(report:red)'],
+        ask: [`${name}(message:r*)`]
+      }
+    }
+    const send = (message: string) =>
+      gate(tree, 'mcp_claudeui_session_message', { session: 'origin', message }, ctx)
+    expect(send('red').decision).toBe('deny')
+    expect(send('rose')).toMatchObject({ decision: 'force_ask', hostedBare: 'session_message' })
+    expect(send('blue').decision).toBe('auto_approve')
+    expect(gate(tree, 'mcp_claudeui_hand_back', { report: 'red' }, ctx)).toMatchObject({
+      decision: 'auto_approve',
+      source: 'target-hand-back'
+    })
   })
   it.each(['default', 'accept-edits', 'auto', 'plan', null])(
     'child MCP ask in actual mode %s',
