@@ -5,6 +5,7 @@ import {
   CYCLE_S,
   SESSION_DOT_STATES,
   deriveSessionDotState,
+  dotRipples,
   statusDotLabel,
   type SessionDotInput
 } from '../StatusDot'
@@ -46,6 +47,20 @@ describe('deriveSessionDotState', () => {
   it('falls through to watching, then inactive', () => {
     expect(derive({ isWatching: true })).toBe('watching')
     expect(derive({})).toBe('inactive')
+  })
+})
+
+describe('dotRipples', () => {
+  it('ripples for work in progress', () => {
+    expect(dotRipples('running')).toBe(true)
+    expect(dotRipples('subagents')).toBe(true)
+  })
+
+  // A waiting session can sit for hours; a loop there redraws the window for all of it.
+  it('draws attention and every resting state steady', () => {
+    for (const state of ['attention', 'idle', 'watching', 'inactive', 'failed'] as const) {
+      expect(dotRipples(state)).toBe(false)
+    }
   })
 })
 

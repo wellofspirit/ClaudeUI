@@ -354,7 +354,8 @@ card footer, Settings > Harnesses > <engine> > Agent colours); the pure logic (l
 The dot before each session (`Sidebar/StatusDot.tsx`, `deriveSessionDotState`; the agent roster's rows use the
 same element and add a `failed` state, which no session derives, ADR-073) has seven states, first match wins:
 
-1. `attention`: `needsAttention` and not the active session. Amber ripple.
+1. `attention`: `needsAttention` and not the active session. Solid amber (2026-12-21: was an amber ripple; a
+   session can wait for hours and the loop kept the window redrawing every frame).
 2. `running`: `status.state === 'running'`. Green ripple.
 3. `subagents`: a running background task (below). Violet ripple.
 4. `idle`: `sdkActive`. Solid green.
