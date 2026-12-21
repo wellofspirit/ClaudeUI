@@ -56,7 +56,17 @@ const LABELS: Record<SessionDotState, string> = {
   failed: 'Failed'
 }
 
-const RIPPLE: ReadonlySet<SessionDotState> = new Set(['attention', 'running', 'subagents'])
+/**
+ * States that ripple: work in progress only. `attention` is a steady amber dot: a
+ * session can wait on the user for hours, and a looping ripple makes the OS
+ * compositor draw the window every frame for all of that time (ADR-095).
+ */
+const RIPPLE: ReadonlySet<SessionDotState> = new Set(['running', 'subagents'])
+
+/** True when the dot for `state` ripples. */
+export function dotRipples(state: SessionDotState): boolean {
+  return RIPPLE.has(state)
+}
 
 /**
  * Ripple cycle length in seconds — keep in step with the `status-dot-*` animations in app.css
@@ -101,7 +111,7 @@ export function StatusDot({
       aria-label={label}
       style={{ '--dot-phase': phase } as React.CSSProperties}
       className={`status-dot relative inline-block w-[6px] h-[6px] rounded-full ${
-        RIPPLE.has(state) ? 'status-dot--ripple' : ''
+        dotRipples(state) ? 'status-dot--ripple' : ''
       } ${className}`}
     />
   )
