@@ -384,23 +384,30 @@ function insideFolded(target: string, root: string, platform: NodeJS.Platform): 
 }
 
 /**
- * Is `raw` a path whose ladder placement is exactly what agy opens: absolute and already in the
- * form pi's resolution leaves unchanged (no `.`/`..`/`//`, no unicode space pi would fold)? On
- * win32 that is a drive-letter path in its backslash spelling (a `/` is one more spelling pi would
- * rewrite, so it is asked about) that is none of the forms that can name another object than they
- * show: UNC, `\\?\`, a trailing dot or space, an alternate stream, a DOS device name.
+ * The exact spelling of `raw`, or undefined when its ladder placement may not be what agy opens:
+ * absolute and in the form pi's resolution leaves unchanged (no `.`/`..`/`//`, no unicode space pi
+ * would fold). On win32 that is a drive-letter path that is none of the forms that can name another
+ * object than they show (UNC, `\\?\`, a trailing dot or space, an alternate stream, a DOS device
+ * name). A `/` there is a separator to Win32 and to agy alike, so the test runs on the backslash
+ * spelling, which is returned: `D:/a/b` is `D:\a\b`, while `D:/a//b` or `D:/a/../b` stays inexact.
  */
-function isExactPath(raw: string, cwd: string, platform: NodeJS.Platform, home: string): boolean {
+function exactPath(
+  raw: string,
+  cwd: string,
+  platform: NodeJS.Platform,
+  home: string
+): string | undefined {
   const win = platform === 'win32'
-  if (win ? !/^[A-Za-z]:\\/.test(raw) || suspiciousWindowsPath(raw) : !raw.startsWith('/')) {
-    return false
+  const p = win ? raw.replaceAll('/', '\\') : raw
+  if (win ? !/^[A-Za-z]:\\/.test(p) || suspiciousWindowsPath(p) : !p.startsWith('/')) {
+    return undefined
   }
-  const rootLength = win ? path.win32.parse(raw).root.length : 1
-  const spelled = raw.length > rootLength ? raw.replace(win ? /\\+$/ : /\/+$/, '') : raw
+  const rootLength = win ? path.win32.parse(p).root.length : 1
+  const spelled = p.length > rootLength ? p.replace(win ? /\\+$/ : /\/+$/, '') : p
   try {
-    return piResolvePath(raw, cwd, platform, home) === spelled
+    return piResolvePath(p, cwd, platform, home) === spelled ? p : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -837,7 +844,7 @@ class Evaluator {
     }
     const input = { path: raw }
     const facts = pathFacts(tool, input, this.scope)
-    const exact = isExactPath(raw, this.ctx.cwd, this.platform, this.home)
+    const exact = exactPath(raw, this.ctx.cwd, this.platform, this.home) !== undefined
     if (facts) this.facts.push({ tool, input, facts })
     const spellings = facts
       ? [facts.execPath, ...(facts.landing === undefined ? [] : [facts.landing])]
@@ -954,8 +961,8 @@ class Evaluator {
     let cwdFloor: AgyVerdict | undefined
     if (cwdArg !== undefined) {
       const spelled =
-        typeof cwdArg === 'string' && isExactPath(cwdArg, this.ctx.cwd, this.platform, this.home)
-          ? cwdArg
+        typeof cwdArg === 'string'
+          ? exactPath(cwdArg, this.ctx.cwd, this.platform, this.home)
           : undefined
       const facts = spelled ? pathFacts('ls', { path: spelled }, this.scope) : undefined
       if (spelled && facts) this.facts.push({ tool: 'ls', input: { path: spelled }, facts })

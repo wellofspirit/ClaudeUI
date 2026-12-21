@@ -482,9 +482,13 @@ rules do not decide to `agy`: its own ask behaviour in the non-auto modes, its o
   what was seen and the likely causes (a Command Processor `AutoRun`, a blocked `cmd`, a runtime that does not run
   as Node). The switch-off run (`cmd` built-ins only) runs at every gate start, so an `AutoRun` added mid-run
   refuses the next session; only the switch-on pass is cached for the app run, per runtime, script and command.
-- **Paths.** `isExactPath` in `agy-ladder-adapter.ts` treats only a canonical `C:\…` backslash spelling that is
-  not `suspiciousWindowsPath` as exact; a `/` spelling is one pi's resolution rewrites, so it asks. The plan-artifact
-  allowance and a `Cwd` argument inside the workspace use that test.
+- **Paths.** `exactPath` in `agy-ladder-adapter.ts` treats a drive-letter path as exact when its backslash
+  spelling (`/` turned into `\`, which is what Win32 and agy do with it) is not `suspiciousWindowsPath` and is
+  one pi's resolution leaves unchanged; `D:/a/b` is exact, `D:/a//b`, `D:/a/../b`, `//?/…`, `//server/…` and the
+  Git Bash `/c/…` form are not and ask. Agents copy `/` spellings from their briefs, so asking about every one
+  put a person in front of every file call. The plan-artifact allowance and a `Cwd` argument inside the workspace
+  use that test, and a `Cwd` is placed by its backslash spelling. A slash spelling outside the workspace now gets
+  the backslash spelling's answer: in auto that is agy's own monitors, not a card.
 - **Cost.** The user's own `agy` runs ClaudeUI's entry on every tool call (its switch-off branch: built-ins only).
 - **Residuals.** The script writes its answer and the process crashes before exit (two answers, invalid, fails
   open); a hang past agy's 60 s (the script's own deadline is 15 s); intermittent `AutoRun` output after the

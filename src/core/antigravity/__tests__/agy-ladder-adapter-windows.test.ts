@@ -2,8 +2,9 @@
  * @vitest-environment node
  *
  * The agy → ladder adapter on Windows path forms (ADR-126): which spellings count as "exact" (the
- * ones the artifact folder's allowance and the `Cwd` check trust), and which are asked about. On
- * an in-memory win32 filesystem, so every host runs them.
+ * ones the artifact folder's allowance and the `Cwd` check trust), and which are asked about. A
+ * `/` is a separator to Win32 and agy alike, so a drive path may use either. On an in-memory win32
+ * filesystem, so every host runs them.
  */
 import { describe, expect, it, vi } from 'vitest'
 
@@ -73,21 +74,44 @@ const sources = (args: Record<string, unknown>): string[] =>
     ctx()
   ).verdicts.map((v) => v.source)
 
-describe('a Windows path is exact when it is a drive path in its own backslash spelling', () => {
+describe('a Windows path is exact when it is a normalised drive path, in either separator', () => {
   it.each([
     ['as spelled', `${WS}\\notes.txt`],
     ['with a lower-case drive letter', `c:\\t\\ws\\notes.txt`],
-    ['in another case (the volume folds it)', `C:\\T\\WS\\NOTES.TXT`]
+    ['in another case (the volume folds it)', `C:\\T\\WS\\NOTES.TXT`],
+    ['with forward slashes', `C:/t/ws/notes.txt`],
+    ['with mixed separators', `C:\\t/ws\\notes.txt`]
   ])('reads a workspace file %s without a card', (_label, file) => {
     expect(gate('read_file', { Path: file })).toMatchObject({ decision: 'auto_approve' })
   })
 
-  it('takes a trailing backslash on a folder', () => {
+  it('holds a deny or ask rule over the slash spelling of the path it names', () => {
+    for (const mode of ['default', 'auto']) {
+      for (const [tier, decision] of [
+        ['deny', 'deny'],
+        ['ask', 'force_ask']
+      ] as const) {
+        const answer = decideAgyPreTool(
+          hookPayload(tree, 'read_file', { Path: `C:/t/ws/notes.txt` }, { artifactDir: BRAIN }),
+          gateCtx(tree, {
+            mode,
+            platform: 'win32',
+            fs,
+            homeDir: 'C:\\Users\\u',
+            rules: { [tier]: [`Read(${WS}\\notes.txt)`] }
+          })
+        )
+        expect(answer.decision, `${mode} ${tier}`).toBe(decision)
+      }
+    }
+  })
+
+  it('takes a trailing separator on a folder', () => {
     expect(gate('list_dir', { DirectoryPath: `${WS}\\src\\` }).decision).toBe('auto_approve')
+    expect(gate('list_dir', { DirectoryPath: `C:/t/ws/src/` }).decision).toBe('auto_approve')
   })
 
   it.each([
-    ['a forward slash', `C:/t/ws/notes.txt`],
     ['a dot segment', `${WS}\\.\\notes.txt`],
     ['a dot-dot segment', `${WS}\\src\\..\\notes.txt`],
     ['a doubled separator', `${WS}\\\\notes.txt`],
@@ -103,7 +127,17 @@ describe('a Windows path is exact when it is a drive path in its own backslash s
     ['a trailing space', `${WS}\\notes.txt `],
     ['an alternate data stream', `${WS}\\notes.txt::$DATA`],
     ['a DOS device name', `${WS}\\NUL`],
-    ['a DOS device name with an extension', `${WS}\\con.txt`]
+    ['a DOS device name with an extension', `${WS}\\con.txt`],
+    ['a dot-dot segment in slashes', `C:/t/ws/src/../notes.txt`],
+    ['a doubled slash', `C:/t/ws//notes.txt`],
+    ['a rooted slash path', `/t/ws/notes.txt`],
+    ['the extended-length namespace in slashes', `//?/C:/t/ws/notes.txt`],
+    ['a UNC share in slashes', `//server/share/notes.txt`],
+    ['a trailing dot in slashes', `C:/t/ws/notes.txt.`],
+    ['a DOS device name in slashes', `C:/t/ws/NUL`],
+    ['a dot segment in slashes', `C:/t/ws/./notes.txt`],
+    ['an alternate data stream in slashes', `C:/t/ws/notes.txt::$DATA`],
+    ['a Git Bash drive path (pi reads a drive, Windows the current one)', `/c/t/ws/notes.txt`]
   ])('asks about %s, and never auto-approves it', (_label, file) => {
     for (const mode of ['default', 'acceptEdits', 'auto']) {
       const answer = gate('read_file', { Path: file }, mode)
@@ -113,7 +147,7 @@ describe('a Windows path is exact when it is a drive path in its own backslash s
   })
 
   it('asks about a spelling pi would rewrite as inexact, naming the field', () => {
-    for (const file of [`C:/t/ws/notes.txt`, `${WS}\\src\\..\\notes.txt`]) {
+    for (const file of [`C:/t/ws//notes.txt`, `${WS}\\src\\..\\notes.txt`]) {
       expect(
         evaluateAgyCall(
           {
@@ -138,10 +172,16 @@ describe("agy's artifact folder on Windows", () => {
     expect(write(`c:\\T\\GEM\\antigravity-cli\\BRAIN\\${ROOT}\\new.md`).decision).toBe(
       'auto_approve'
     )
+    expect(write(`${BRAIN}\\plan.md`.replaceAll('\\', '/'))).toMatchObject({
+      decision: 'auto_approve'
+    })
   })
 
   it.each([
-    ['a forward slash', `${BRAIN}\\plan.md`.replaceAll('\\', '/')],
+    [
+      'a dot-dot into another conversation in slashes',
+      `${BRAIN}/../${OTHER}/x.md`.replaceAll('\\', '/')
+    ],
     ['a dot-dot into another conversation', `${BRAIN}\\..\\${OTHER}\\x.md`],
     ['another conversation', `${GEM}\\antigravity-cli\\brain\\${OTHER}\\x.md`],
     ['agy’s logs', `${BRAIN}\\.system_generated\\logs\\x.jsonl`],
@@ -151,7 +191,10 @@ describe("agy's artifact folder on Windows", () => {
     ['the extended-length namespace', `\\\\?\\${BRAIN}\\plan.md`],
     ['a link out of the folder', `${BRAIN}\\escape\\x.md`],
     ['a DOS device name', `${BRAIN}\\NUL`],
-    ['the folder of the data root', `${GEM}\\antigravity-cli\\x.md`]
+    ['the folder of the data root', `${GEM}\\antigravity-cli\\x.md`],
+    ['agy’s logs in slashes', `${BRAIN}\\.system_generated\\x.jsonl`.replaceAll('\\', '/')],
+    ['a link out of the folder in slashes', `${BRAIN}\\escape\\x.md`.replaceAll('\\', '/')],
+    ['the data root in slashes', `${GEM}\\antigravity-cli\\x.md`.replaceAll('\\', '/')]
   ])('takes no allowance for %s', (_label, file) => {
     expect(write(file, 'plan').decision).toBe('deny')
     expect(write(file, 'default').decision).toBe('force_ask')
@@ -173,13 +216,15 @@ describe("agy's artifact folder on Windows", () => {
 })
 
 describe('a run_command Cwd on Windows', () => {
-  it('inside the workspace in its exact spelling is a plain command', () => {
+  it('inside the workspace in an exact spelling is a plain command', () => {
     expect(sources({ CommandLine: 'dir', Cwd: `${WS}\\src` })).not.toContain('agy-cwd')
+    expect(sources({ CommandLine: 'dir', Cwd: `C:/t/ws/src` })).not.toContain('agy-cwd')
   })
 
   it.each([
     ['outside the workspace', OUTSIDE],
-    ['a forward-slash spelling', `C:/t/ws/src`],
+    ['a forward-slash spelling outside the workspace', `C:/t/outside`],
+    ['a dot-dot spelling in slashes', `C:/t/ws/src/../../outside`],
     ['a dot-dot spelling', `${WS}\\src\\..\\..\\outside`],
     ['a UNC share', `\\\\server\\share`],
     ['the extended-length namespace', `\\\\?\\${WS}\\src`]
