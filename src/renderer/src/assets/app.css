@@ -201,6 +201,12 @@ html[data-shell='desktop'] #root {
   background: transparent;
 }
 
+/* ...except an opaque window (macOS "Reduce transparency", src/shared/opaque-window.ts):
+   no vibrancy behind the page, so it paints the theme background like a browser tab. */
+html[data-shell='desktop'][data-window='opaque'] body {
+  background: var(--color-bg-primary);
+}
+
 html[data-shell='web'] body {
   min-height: 100vh;
   background: var(--color-bg-primary);

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ClaudeAPI } from '../shared/types'
 import { buildMockupUrl } from '../shared/mockup-url'
 import { verifierHooksEnabled } from '../shared/verifier-hooks'
+import { opaqueWindowRequested } from '../shared/opaque-window'
 import { INVOKE_PROGRESS_EVENT, INVOKE_WITH_PROGRESS_CHANNEL } from '../shared/progress-throttle'
 import type { InvokeProgress } from '../shared/remote-protocol'
 import {
@@ -215,6 +216,15 @@ if (process.contextIsolated) {
   // so the assignment typechecks and the suppression it needed is gone. The cast
   // is what remains necessary: `api` is a structural superset of `ClaudeAPI`.
   window.api = api as unknown as Window['api']
+}
+
+// An opaque window (macOS "Reduce transparency") has no vibrancy behind the page,
+// so the page paints its own theme background. The DOM is shared with the main
+// world, so the attribute is visible to the stylesheet. See shared/opaque-window.ts.
+if (opaqueWindowRequested()) {
+  document.addEventListener('DOMContentLoaded', () => {
+    document.documentElement.dataset.window = 'opaque'
+  })
 }
 
 // Prime the main process with the markdown source of whatever was right-
