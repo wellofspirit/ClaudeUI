@@ -47,7 +47,7 @@ pre .token.table {
   --color-text-muted: #4b5261;
   --color-accent: #6c9eff;
   --color-accent-hover: #8bb4ff;
-  /* Text and icons on an accent fill: dark wherever the accent is too light for white. */
+  /* Text and icons on an accent fill: dark wherever the accent is too light for white (ADR-128). */
   --color-on-accent: #0d1117;
   --color-success: #4ade80;
   --color-danger: #f87171;
@@ -107,7 +107,7 @@ pre .token.table {
   --color-text-secondary: #1a1d24;
   --color-text-muted: #4b5060;
   --color-accent: #3a6fd8;
-  --color-accent-hover: #5284e0;
+  --color-accent-hover: #2f5fc4;
   --color-on-accent: #ffffff;
   --color-success: #15803d;
   --color-danger: #b91c1c;
