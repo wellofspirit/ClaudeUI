@@ -492,6 +492,36 @@ html[data-shell='web'] #root {
 .animate-thinking-wave {
   animation: thinking-wave 2s ease-in-out infinite;
 }
+.animate-pulse-dot {
+  animation: pulse-dot 1.4s infinite;
+}
+.animate-typing-bounce {
+  animation: typing-bounce 1.4s infinite;
+}
+
+/* Every looping animation holds still while the window is in the background
+   (lib/background-motion.ts sets the attribute). Each animated frame is a frame
+   the OS compositor (macOS WindowServer) must draw, even for a window nobody is
+   looking at. Only the loops are listed: pausing a one-shot entrance (fade-in,
+   toast-in) could hold a new element invisible until the window is focused. A new
+   loop belongs here; an inline `animation:` style would escape the rule. */
+html[data-motion='paused']
+  :is(
+    .animate-spin,
+    .animate-spin-slow,
+    .animate-pulse,
+    .animate-ping,
+    .animate-bounce,
+    .animate-cursor-blink,
+    .animate-thinking-wave,
+    .animate-pulse-dot,
+    .animate-typing-bounce,
+    .status-dot--ripple
+  ),
+html[data-motion='paused'] .status-dot--ripple::before,
+html[data-motion='paused'] .status-dot--ripple::after {
+  animation-play-state: paused;
+}
 
 @keyframes toast-in {
   from {

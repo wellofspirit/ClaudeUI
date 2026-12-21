@@ -532,8 +532,8 @@ function LoadingState({
           {[0, 200, 400].map((delay) => (
             <span
               key={delay}
-              className="w-[5px] h-[5px] rounded-full bg-accent"
-              style={{ animation: 'pulse-dot 1.4s infinite', animationDelay: `${delay}ms` }}
+              className="w-[5px] h-[5px] rounded-full bg-accent animate-pulse-dot"
+              style={{ animationDelay: `${delay}ms` }}
             />
           ))}
         </div>
@@ -551,8 +551,8 @@ function TypingIndicator(): React.JSX.Element {
         {[0, 150, 300].map((delay) => (
           <span
             key={delay}
-            className="w-[7px] h-[7px] rounded-full bg-text-muted"
-            style={{ animation: 'typing-bounce 1.4s infinite', animationDelay: `${delay}ms` }}
+            className="w-[7px] h-[7px] rounded-full bg-text-muted animate-typing-bounce"
+            style={{ animationDelay: `${delay}ms` }}
           />
         ))}
       </div>

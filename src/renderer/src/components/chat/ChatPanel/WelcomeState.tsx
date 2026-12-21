@@ -165,8 +165,8 @@ export function WelcomeState(): React.JSX.Element {
             {[0, 200, 400].map((delay) => (
               <span
                 key={delay}
-                className="w-[4px] h-[4px] rounded-full bg-mode-edit"
-                style={{ animation: 'pulse-dot 1.4s infinite', animationDelay: `${delay}ms` }}
+                className="w-[4px] h-[4px] rounded-full bg-mode-edit animate-pulse-dot"
+                style={{ animationDelay: `${delay}ms` }}
               />
             ))}
           </div>
