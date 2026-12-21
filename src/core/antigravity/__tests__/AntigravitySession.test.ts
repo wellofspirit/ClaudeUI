@@ -2082,7 +2082,8 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     )
   }
 
-  // agy's edit approval requires an exact POSIX path; agy is unavailable on Windows.
+  // The edit approval needs an exact path, and WS is a POSIX path: driveless on win32, so never
+  // exact there. The Windows spellings are covered in agy-ladder-adapter-windows.test.ts.
   it.skipIf(process.platform === 'win32')(
     'the gate takes a stricter mode agy reports: acceptEdits, then agy in plan → a write is refused (R1)',
     async () => {
@@ -2143,7 +2144,7 @@ describe('AntigravitySession — the permission gate (ADR-126)', () => {
     }
   )
 
-  // This ordinary root write uses the POSIX-only exact-path arm of the agy adapter.
+  // This ordinary root write needs an exact path, and WS is a POSIX path (driveless on win32).
   it.skipIf(process.platform === 'win32')(
     'during a switch into auto, a root write still asks until auto is active (R4)',
     async () => {
