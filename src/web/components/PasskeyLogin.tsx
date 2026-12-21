@@ -66,7 +66,7 @@ export function PasskeyLogin({
           type="button"
           disabled={busy}
           onClick={() => void submit()}
-          className="w-full px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
+          className="w-full px-4 py-2 rounded-lg bg-accent text-on-accent font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
           {busy ? 'Waiting for your device…' : 'Sign in with passkey'}
         </button>

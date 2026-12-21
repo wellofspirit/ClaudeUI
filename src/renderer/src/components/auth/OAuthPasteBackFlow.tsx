@@ -170,7 +170,7 @@ export function OAuthPasteBackFlow({
   const submitClass =
     tone === 'warning'
       ? 'bg-warning/80 hover:bg-warning text-bg-primary'
-      : 'bg-accent/80 hover:bg-accent text-bg-primary'
+      : 'bg-accent/80 hover:bg-accent text-on-accent'
 
   const submit = (): void => {
     if (!trimmed || busy) return

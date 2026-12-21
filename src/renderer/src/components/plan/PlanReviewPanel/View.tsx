@@ -144,7 +144,7 @@ export function PlanReviewPanelView({
         <div style={tooltipStyle}>
           <button
             onClick={handleStartComment}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-accent text-white text-[11px] font-medium shadow-lg hover:bg-accent/90 transition-colors cursor-default"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-accent text-on-accent text-[11px] font-medium shadow-lg hover:bg-accent/90 transition-colors cursor-default"
           >
             <svg
               width="12"

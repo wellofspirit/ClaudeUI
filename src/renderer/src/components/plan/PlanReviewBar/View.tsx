@@ -24,7 +24,7 @@ export function PlanReviewBarView({
           data-testid="PlanReviewBar.send"
           onClick={onSend}
           disabled={commentCount === 0}
-          className="text-[11px] px-3 py-1 rounded bg-accent text-white hover:bg-accent/90 disabled:opacity-40 disabled:cursor-default transition-colors cursor-default"
+          className="text-[11px] px-3 py-1 rounded bg-accent text-on-accent font-medium hover:bg-accent/90 disabled:opacity-40 disabled:cursor-default transition-colors cursor-default"
         >
           Send Comments
           <span className="ml-1.5 text-[10px] opacity-60">{'\u2318\u21e7\u23ce'}</span>

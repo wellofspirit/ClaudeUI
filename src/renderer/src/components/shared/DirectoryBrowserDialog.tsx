@@ -752,7 +752,7 @@ export function DirectoryBrowserDialog({
                 data-testid="DirectoryBrowserDialog.confirm"
                 onClick={() => void confirm()}
                 disabled={checking || !confirmPath}
-                className="w-full py-2.5 rounded-lg text-[13px] font-medium bg-accent text-bg-primary disabled:opacity-40 transition-colors"
+                className="w-full py-2.5 rounded-lg text-[13px] font-medium bg-accent text-on-accent disabled:opacity-40 transition-colors"
               >
                 {resolvedConfirmLabel}
               </button>
@@ -882,7 +882,7 @@ export function DirectoryBrowserDialog({
               data-testid="DirectoryBrowserDialog.confirm"
               onClick={() => void confirm()}
               disabled={checking || !confirmPath}
-              className="px-3 py-1 rounded text-[12px] font-medium bg-accent text-bg-primary hover:bg-accent-hover disabled:opacity-40 transition-colors cursor-default"
+              className="px-3 py-1 rounded text-[12px] font-medium bg-accent text-on-accent hover:bg-accent-hover disabled:opacity-40 transition-colors cursor-default"
             >
               {resolvedConfirmLabel}
             </button>

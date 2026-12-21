@@ -26,7 +26,7 @@ export function ReviewBarView({
       <button
         data-testid="ReviewBar.send"
         onClick={onSend}
-        className="text-[11px] px-3 py-1 rounded bg-accent text-white hover:bg-accent/90 transition-colors cursor-default"
+        className="text-[11px] px-3 py-1 rounded bg-accent text-on-accent font-medium hover:bg-accent/90 transition-colors cursor-default"
       >
         Send to Chat
         <span className="ml-1.5 text-[10px] opacity-60">{'\u2318\u21e7\u23ce'}</span>

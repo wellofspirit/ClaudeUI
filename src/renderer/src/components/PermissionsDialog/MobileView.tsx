@@ -347,7 +347,7 @@ export function PermissionsMobileView({
             data-testid="PermissionsDialog.save"
             onClick={onSaveAll}
             disabled={saving}
-            className="shrink-0 px-3 py-2 text-[12px] font-medium text-bg-primary bg-accent rounded-md disabled:opacity-50"
+            className="shrink-0 px-3 py-2 text-[12px] font-medium text-on-accent bg-accent rounded-md disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Save'}
           </button>
