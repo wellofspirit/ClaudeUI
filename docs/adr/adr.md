@@ -9,7 +9,7 @@ record, headed by its title and ADR numbers; a superseded or removed one is a li
 `ADR-054 decision 6`) is under the same label inside the section.
 
 Adding or changing a decision: ADR-026, "Decision records" (`development-workflow.md`). The highest
-number here is ADR-127; a new decision takes the next number that is free on every remote branch.
+number here is ADR-128; a new decision takes the next number that is free on every remote branch.
 
 Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git history keeps them:
 `git log --diff-filter=D --name-only -- docs/adr` finds the commit that removed them.
@@ -61,7 +61,7 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
   Governs: `src/core/sync/`, `src/core/shared/sync/`, `src/core/services/sync-host.ts`, `src/core/services/blob-store.ts`, `src/core/services/remote-server.ts`, `src/core/ipc/command-registry.ts`, `src/main/services/sync-port.ts`, `src/renderer/src/sync/`, `src/renderer/src/stores/replica.ts`, `src/web/connection.ts`
 - [terminals-and-worktrees.md](terminals-and-worktrees.md) — Terminals, git worktrees and cleanup. ADRs 002, 003, 060, 062, 112, 114.
   Governs: `src/renderer/src/components/terminal/`, `src/renderer/src/hooks/useTerminalColdCleanup.ts`, `src/core/services/pty-manager.ts`, `src/core/services/terminal-service.ts`, `src/core/ipc/terminal.ipc.ts`, `src/core/services/worktree.ts`, `src/core/services/worktree-detect.ts`, `src/core/services/worktree-fs.ts`, `src/core/services/worktree-holders.ts`, `src/core/services/worktree-root.ts`, `src/core/services/worktree-setup.ts`, `src/main/quit-coordinator.ts`, `src/main/services/quit-worktree-removal.ts`, `src/renderer/src/lib/worktree-start.ts`, `src/shared/worktree-start.ts`, `src/shared/worktree-fold.ts`, `src/shared/claude-project-delete.ts`
-- [ui.md](ui.md) — User interface. ADRs 012, 043, 048, 049, 075, 093, 094, 095, 117.
+- [ui.md](ui.md) — User interface. ADRs 012, 043, 048, 049, 075, 093, 094, 095, 117, 128.
   Governs: `src/renderer/src/components/`, `src/renderer/src/hooks/`, `src/renderer/src/assets/`, `src/web/`, `src/shared/agent-type-colors.ts`, `src/shared/sent-file-url.ts`, `src/core/sent-file-security.ts`, `src/core/shell-security.ts`, `eslint.config.mjs`
 - [voice.md](voice.md) — Voice input. ADRs 098, 101.
   Governs: `src/renderer/src/lib/voice/`, `src/core/voice/`, `src/core/services/voice-relay.ts`, `src/core/services/voice-stream-client.ts`, `src/core/ipc/voice-pack-commands.ts`, `src/shared/voice-pack.ts`, `src/main/voice-worker-launcher.ts`, `src/core/services/dictate-voice-client.ts`
@@ -197,4 +197,5 @@ Until 2026-11-12 each ADR was its own file, `docs/adr/adr-NNN_<slug>.md`. Git hi
 - ADR-125 · current · [A harness's own auto mode decides; ClaudeUI's judge serves only engines without one](auto-mode-judge.md#a-harnesss-own-auto-mode-decides-claudeuis-judge-serves-only-engines-without-one-adr-125) in `auto-mode-judge.md`
 - ADR-126 · current · [Antigravity's approvals: ClaudeUI's rule ladder through a PreToolUse hook, with ACP permission requests as the cards](permissions.md#antigravitys-approvals-claudeuis-rule-ladder-through-a-pretooluse-hook-with-acp-permission-requests-as-the-cards-adr-126) in `permissions.md`
 - ADR-127 · current · [Claude Code runs Anthropic's binary from the managed store; ClaudeUI's only patch opens its `dictate` gate at install time](harness-installs.md#claude-code-runs-anthropics-binary-from-the-managed-store-claudeuis-only-patch-opens-its-dictate-gate-at-install-time-adr-127) in `harness-installs.md`
+- ADR-128 · current · [Text on an accent fill is `text-on-accent` at medium weight, on a solid fill](ui.md#text-on-an-accent-fill-is-text-on-accent-at-medium-weight-on-a-solid-fill-adr-128) in `ui.md`
 <!-- prettier-ignore-end -->
