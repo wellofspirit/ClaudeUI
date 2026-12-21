@@ -610,7 +610,7 @@ export function PermissionsDialogView({
                 data-testid="PermissionsDialog.save"
                 onClick={onSaveAll}
                 disabled={saving}
-                className="px-3 py-1.5 text-[12px] font-medium text-bg-primary bg-accent hover:bg-accent-hover rounded-md transition-colors cursor-default disabled:opacity-50"
+                className="px-3 py-1.5 text-[12px] font-medium text-on-accent bg-accent hover:bg-accent-hover rounded-md transition-colors cursor-default disabled:opacity-50"
               >
                 {saving ? 'Saving...' : 'Save'}
               </button>

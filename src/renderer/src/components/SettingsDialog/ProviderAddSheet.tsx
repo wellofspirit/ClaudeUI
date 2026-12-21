@@ -550,7 +550,7 @@ function StepIndicator({ current }: { current: 1 | 2 }): React.JSX.Element {
             <span
               className={`w-5 h-5 rounded-full border text-[11px] flex items-center justify-center ${
                 on
-                  ? 'bg-accent border-accent text-bg-secondary font-bold'
+                  ? 'bg-accent border-accent text-on-accent font-bold'
                   : 'border-border bg-bg-tertiary'
               }`}
             >

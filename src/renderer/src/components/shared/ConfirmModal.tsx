@@ -114,8 +114,10 @@ export function ConfirmModal({
             data-testid={`${testId}.confirm`}
             onClick={() => run(onConfirm)}
             disabled={busy}
-            className={`px-3 py-1.5 rounded-md text-[12px] text-white disabled:opacity-50 transition-colors cursor-default ${
-              tone === 'primary' ? 'bg-accent hover:bg-accent-hover' : 'bg-red-600 hover:bg-red-700'
+            className={`px-3 py-1.5 rounded-md text-[12px] disabled:opacity-50 transition-colors cursor-default ${
+              tone === 'primary'
+                ? 'bg-accent text-on-accent font-medium hover:bg-accent-hover'
+                : 'bg-red-600 text-white hover:bg-red-700'
             }`}
           >
             {busy ? busyLabel : error ? 'Retry' : confirmLabel}

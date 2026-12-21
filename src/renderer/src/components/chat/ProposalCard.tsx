@@ -231,7 +231,7 @@ export function ProposalCardView({
                 onClick={() => onStart?.(b.grouped)}
                 className={
                   b.primary
-                    ? 'shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-bg-primary hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent'
+                    ? 'shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent'
                     : 'shrink-0 min-h-8 text-[12px] rounded-md px-2.5 py-1 border border-border text-text-secondary hover:text-text-primary transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default'
                 }
               >
@@ -256,7 +256,7 @@ export function ProposalCardView({
             onClick={onOpen}
             disabled={!onOpen}
             title={onOpen ? undefined : openDisabledReason}
-            className="shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-bg-primary hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent"
+            className="shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent"
           >
             Open
           </button>

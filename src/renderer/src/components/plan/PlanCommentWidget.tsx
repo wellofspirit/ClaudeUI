@@ -109,7 +109,7 @@ export function PlanCommentWidget({
             data-testid="PlanCommentWidget.add"
             onClick={handleSave}
             disabled={!text.trim()}
-            className="text-[11px] px-2.5 py-1 rounded bg-accent text-white hover:bg-accent/90 disabled:opacity-40 disabled:cursor-default transition-colors cursor-default"
+            className="text-[11px] px-2.5 py-1 rounded bg-accent text-on-accent font-medium hover:bg-accent-hover disabled:opacity-40 disabled:cursor-default transition-colors cursor-default"
           >
             Add
           </button>

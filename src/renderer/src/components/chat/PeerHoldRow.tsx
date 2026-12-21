@@ -74,7 +74,7 @@ export function PeerHoldRow({
             data-testid="PeerHoldRow.allow"
             disabled={busy}
             onClick={onAllow}
-            className="min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-bg-primary hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default"
+            className="min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-default"
           >
             Allow messages from other Claude sessions here
           </button>

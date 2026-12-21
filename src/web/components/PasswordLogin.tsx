@@ -78,7 +78,7 @@ export function PasswordLogin({
           data-testid="PasswordLogin.submit"
           type="submit"
           disabled={busy || !password}
-          className="w-full px-4 py-2 rounded-lg bg-accent text-white text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
+          className="w-full px-4 py-2 rounded-lg bg-accent text-on-accent font-medium text-sm hover:bg-accent-hover transition-colors disabled:opacity-50"
         >
           {busy ? 'Deriving key…' : 'Connect'}
         </button>

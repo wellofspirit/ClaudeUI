@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<Props, State> {
             <button
               data-testid="ErrorBoundary.reload"
               onClick={this.handleReload}
-              className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
+              className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:opacity-90"
             >
               Reload
             </button>

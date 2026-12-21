@@ -116,7 +116,7 @@ export function SessionCardView({
             onClick={onOpen}
             disabled={!onOpen}
             title={onOpen ? undefined : openDisabledReason}
-            className="shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-bg-primary hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent"
+            className="shrink-0 min-h-8 text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default disabled:hover:bg-accent"
           >
             Open
           </button>

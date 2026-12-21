@@ -152,7 +152,7 @@ export function GitCommitBoxView({
                 <button
                   onClick={onPushWithUpstream}
                   disabled={loading}
-                  className="px-2.5 py-1 text-[11px] rounded-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50"
+                  className="px-2.5 py-1 text-[11px] rounded-md bg-accent text-on-accent font-medium hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50"
                 >
                   Push with -u
                 </button>
@@ -178,7 +178,7 @@ export function GitCommitBoxView({
               data-testid="GitCommitBox.commit"
               onClick={onPrimaryCommit}
               disabled={commitDisabled}
-              className="flex-1 px-2.5 py-1.5 text-[11px] font-medium rounded-l-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50"
+              className="flex-1 px-2.5 py-1.5 text-[11px] font-medium rounded-l-md bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50"
               title={`Ctrl+Enter to ${isPushMode ? 'commit & push' : 'commit'}`}
             >
               {isPushMode ? 'Commit & Push' : 'Commit'}
@@ -188,7 +188,7 @@ export function GitCommitBoxView({
               data-testid="GitCommitBox.dropdownToggle"
               onClick={onToggleDropdown}
               disabled={loading}
-              className="px-1.5 py-1.5 rounded-r-md bg-accent text-white hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50 border-l border-white/20"
+              className="px-1.5 py-1.5 rounded-r-md bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-default disabled:opacity-50 border-l border-on-accent/20"
             >
               <svg width="8" height="8" viewBox="0 0 12 12" fill="currentColor">
                 <path d="M3 4.5l3 3 3-3" />

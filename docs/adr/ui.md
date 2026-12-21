@@ -4,7 +4,7 @@ Governs: `src/renderer/src/components/`, `src/renderer/src/hooks/`, `src/rendere
 
 Renderer rules shared by the desktop app and the web client (one UI build, ADR-099): the mobile surface pattern,
 the image viewer and tool-returned images, the zoom trap, Mermaid sanitisation, the Files widget for
-`SendUserFile`, find-in-chat markers, the agent type tile, the sidebar status dot and hiding task and session notes. Every rule applies to both
+`SendUserFile`, find-in-chat markers, the agent type tile, the sidebar status dot, hiding task and session notes, and text on the accent fill. Every rule applies to both
 surfaces unless its section says otherwise. Related decisions in other records: settings information
 architecture ADR-065 (persistence-and-settings.md); the agent roster and run identity ADR-073
 (agents-and-tasks.md); `data-testid` conventions ADR-027 (development-workflow.md); the mobile terminal ADR-060
@@ -428,3 +428,29 @@ is not filtered.
 Consequences: a new producer of an injected row chooses a `source` deliberately, or none to keep the row always
 visible; a new kind of row that must never be hidden by these settings sets `alert` in core rather than being
 special-cased in the renderer.
+
+## Text on an accent fill is `text-on-accent` at medium weight, on a solid fill (ADR-128)
+
+Every label, icon, toggle and badge drawn on the accent colour (`bg-accent`: primary buttons, a selected toggle,
+a count badge) takes its colour from one theme token, `--color-on-accent` in `assets/app.css`, used as
+`text-on-accent`. It is dark where the accent is too light for white (dark `#0d1117`, Monokai `#272822`) and white
+on the light theme's darker accent. Never a fixed `text-white`, and never a borrowed surface token
+(`text-bg-primary`, `text-bg-secondary`): white holds 2.6:1 on the dark accent and 1.8:1 on Monokai's, and a
+surface token is a background colour that only happens to be dark in some themes.
+
+- **4.5:1 on the fill and on its hover, in every theme.** A label is small text (10–14px), so it needs the AA
+  floor for body text; the hover state is `--color-accent-hover` (`hover:bg-accent-hover`), held to the same
+  floor, which is why the light theme's hover is darker than its accent rather than lighter.
+- **Solid fills only.** A translucent accent (`bg-accent/80`, `hover:bg-accent/90`) mixes with whatever sits
+  under it, so no theme can promise its ratio; text on the accent sits on `bg-accent` or `bg-accent-hover`.
+- **Medium weight (500) for a text label.** WCAG 2's ratio ignores weight and polarity, and dark text on a bright
+  fill reads thinner than its ratio says; a label without a heavier weight takes `font-medium`. Icon-only
+  buttons are exempt, and a label already semibold or bold keeps its weight. On Windows, Segoe UI has no 500
+  face and Chromium draws it as Semibold; that is accepted.
+- `src/shared/__tests__/on-accent-contrast.test.ts` pins the ratios from `app.css` and fails on any component line
+  that pairs an accent fill with a fixed or surface text colour, or puts `text-on-accent` on a translucent accent.
+  It reads one line at a time, so a fill and its text colour written in separate expressions get past it.
+
+Consequences: a new theme defines `--color-on-accent` (and an `--color-accent-hover` that holds the floor) or the
+test fails; a new accent-filled control writes `bg-accent text-on-accent font-medium hover:bg-accent-hover`. A
+non-accent fill (`bg-warning`, `bg-danger`) is outside this rule.

@@ -85,7 +85,7 @@ function EditableComment({
                 <button
                   onClick={handleSave}
                   disabled={!text.trim()}
-                  className="text-[10px] px-2 py-0.5 rounded bg-accent text-white hover:bg-accent/90 disabled:opacity-40 transition-colors cursor-default"
+                  className="text-[10px] px-2 py-0.5 rounded bg-accent text-on-accent font-medium hover:bg-accent-hover disabled:opacity-40 transition-colors cursor-default"
                 >
                   Save
                 </button>

@@ -918,7 +918,7 @@ function AuthTranscriptRow({
             type="button"
             data-testid="AuthTranscriptRow.retry"
             onClick={retry}
-            className="text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-bg-primary hover:bg-accent-hover transition-colors cursor-pointer"
+            className="text-[12px] font-medium rounded-md px-2.5 py-1 bg-accent text-on-accent hover:bg-accent-hover transition-colors cursor-pointer"
           >
             Retry this prompt
           </button>

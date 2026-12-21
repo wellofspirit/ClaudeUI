@@ -184,7 +184,7 @@ export function UpdatesButtonView({
       {(shown === 'available' || shown === 'restart') && model.count > 0 && (
         <span
           data-testid="UpdatesButton.badge"
-          className="absolute -top-px -right-0.5 min-w-3 h-3 px-0.5 rounded-full bg-accent text-bg-secondary text-[8.5px] font-bold leading-3 text-center tabular-nums"
+          className="absolute -top-px -right-0.5 min-w-3 h-3 px-0.5 rounded-full bg-accent text-on-accent text-[8.5px] font-bold leading-3 text-center tabular-nums"
         >
           {model.count}
         </span>
@@ -198,7 +198,7 @@ export function UpdatesButtonView({
 type Tone = 'primary' | 'secondary' | 'warning' | 'link'
 
 const BUTTON_TONE: Record<Tone, string> = {
-  primary: 'px-2.5 bg-accent text-bg-secondary hover:bg-accent-hover',
+  primary: 'px-2.5 bg-accent text-on-accent hover:bg-accent-hover',
   secondary: 'px-2.5 bg-bg-hover text-text-primary hover:bg-bg-hover/70',
   warning: 'px-2.5 bg-warning text-bg-secondary hover:bg-warning/90',
   link: 'px-1.5 text-text-muted hover:text-text-primary'
@@ -260,7 +260,7 @@ function AppLogo(): React.JSX.Element {
   return (
     <span
       aria-hidden="true"
-      className="w-4 h-4 rounded-[4px] shrink-0 inline-flex items-center justify-center text-[9px] font-bold bg-accent text-bg-secondary"
+      className="w-4 h-4 rounded-[4px] shrink-0 inline-flex items-center justify-center text-[9px] font-bold bg-accent text-on-accent"
     >
       C
     </span>

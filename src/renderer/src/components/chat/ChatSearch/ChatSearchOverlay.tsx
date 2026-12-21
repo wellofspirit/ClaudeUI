@@ -204,7 +204,7 @@ export function ChatSearchOverlay({
           title="Case sensitive"
           className={`w-6 h-6 flex items-center justify-center rounded text-[11px] font-mono transition-colors cursor-default ${
             searchCaseSensitive
-              ? 'bg-accent text-bg-primary'
+              ? 'bg-accent text-on-accent'
               : 'text-text-muted hover:text-text-primary hover:bg-bg-hover'
           }`}
         >
@@ -217,7 +217,7 @@ export function ChatSearchOverlay({
           aria-pressed={searchExcludeToolOutput}
           className={`w-6 h-6 flex items-center justify-center rounded transition-colors cursor-default ${
             searchExcludeToolOutput
-              ? 'bg-accent text-bg-primary'
+              ? 'bg-accent text-on-accent'
               : 'text-text-muted hover:text-text-primary hover:bg-bg-hover'
           }`}
         >

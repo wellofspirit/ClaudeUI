@@ -667,7 +667,7 @@ describe('pi Configuration panes', () => {
       // Filled = the one primary action (ADR-065's button vocabulary); the
       // tinted variant keeps the accent as its TEXT colour, never as the ink on
       // an accent fill.
-      expect(saveButton().className).toContain('text-bg-secondary')
+      expect(saveButton().className).toContain('text-on-accent')
     })
 
     it('invalid JSON blocks Save and shows the parser error', async () => {

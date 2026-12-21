@@ -207,7 +207,7 @@ export function RemoteAccessModalView({
                 data-testid="RemoteAccessModal.start"
                 onClick={onStart}
                 disabled={starting}
-                className="px-5 py-2 rounded-lg bg-accent text-white text-[13px] font-medium hover:bg-accent-hover transition-colors disabled:opacity-50"
+                className="px-5 py-2 rounded-lg bg-accent text-on-accent text-[13px] font-medium hover:bg-accent-hover transition-colors disabled:opacity-50"
               >
                 {starting ? 'Starting...' : 'Start Remote Server'}
               </button>

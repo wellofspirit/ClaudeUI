@@ -471,7 +471,7 @@ export function ReplaceModelReferencesDialog({
             data-testid={`${TID}.apply`}
             onClick={() => void apply()}
             disabled={busy || !loaded || !allDecided}
-            className="px-3 py-1.5 rounded-md text-[12px] text-white bg-accent hover:bg-accent-hover disabled:opacity-50 transition-colors cursor-default"
+            className="px-3 py-1.5 rounded-md text-[12px] text-on-accent font-medium bg-accent hover:bg-accent-hover disabled:opacity-50 transition-colors cursor-default"
           >
             {busy ? 'Applying…' : 'Apply and remove'}
           </button>

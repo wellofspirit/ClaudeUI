@@ -1122,7 +1122,7 @@ export function Button({
 }): React.JSX.Element {
   const look =
     variant === 'primary'
-      ? 'bg-accent text-bg-secondary font-semibold hover:bg-accent-hover'
+      ? 'bg-accent text-on-accent font-semibold hover:bg-accent-hover'
       : variant === 'danger'
         ? 'bg-danger/10 text-danger hover:bg-danger/15'
         : variant === 'link'
