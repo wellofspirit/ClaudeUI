@@ -181,10 +181,10 @@ const ANTHROPIC_PRICING: PricingEntry[] = [
       cacheReadPerMTok: 1.5
     }
   },
-  // Opus 5.5 — cli.js 2.1.280 tier_4_20_cache_read_0_20.
-  {
+  // Opus 5.6 / 5.5 — Claude Code 2.1.354 tier_4_20_cache_read_0_20.
+  ...['opus-5-6', 'opus-5-5'].map((match) => ({
     vendorId: 'anthropic',
-    match: 'opus-5-5',
+    match,
     pricing: {
       inputPerMTok: 4,
       outputPerMTok: 20,
@@ -192,7 +192,7 @@ const ANTHROPIC_PRICING: PricingEntry[] = [
       cacheWrite1hPerMTok: 8,
       cacheReadPerMTok: 0.2
     }
-  },
+  })),
   // Opus fallback (assume newer pricing)
   {
     vendorId: 'anthropic',
@@ -205,11 +205,11 @@ const ANTHROPIC_PRICING: PricingEntry[] = [
       cacheReadPerMTok: 0.5
     }
   },
-  // Sonnet 5.5 — cli.js 2.1.306 `tier_2_10_cache_read_0_10` (2.1.296: cache
-  // reads dropped to $0.10/MTok). Must precede both other entries.
-  {
+  // Sonnet 5.6 / 5.5 — Claude Code 2.1.354 tier_2_10_cache_read_0_10.
+  // Must precede Sonnet 5, whose cache reads cost twice as much.
+  ...['sonnet-5-6', 'sonnet-5-5'].map((match) => ({
     vendorId: 'anthropic',
-    match: 'sonnet-5-5',
+    match,
     pricing: {
       inputPerMTok: 2,
       outputPerMTok: 10,
@@ -217,7 +217,7 @@ const ANTHROPIC_PRICING: PricingEntry[] = [
       cacheWrite1hPerMTok: 4,
       cacheReadPerMTok: 0.1
     }
-  },
+  })),
   // Sonnet 5 — cli.js `tier_2_10`. Must precede the generic 'sonnet' entry
   // (first substring match wins).
   {

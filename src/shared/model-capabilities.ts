@@ -54,9 +54,9 @@ function normaliseModelId(model: string | undefined | null): string {
 }
 
 /**
- * Map a model picker value to its canonical id. Mirrors cli.js's baked model
- * catalog aliases at the time of writing (2.1.321):
- *   `opus` → `claude-opus-5-5` (default provider), `sonnet` → `claude-sonnet-5-5`,
+ * Map a model picker value to its canonical id. Mirrors Claude Code's baked model
+ * catalog aliases at the time of writing (2.1.354):
+ *   `opus` → `claude-opus-5-6` (default provider), `sonnet` → `claude-sonnet-5-6`,
  *   `haiku` → `claude-haiku-5-5`, `fable` → `claude-fable-5-2`. (`fable` had no
  *   case until 2.1.321: the unknown-family defaults matched Fable 5.1, but Fable
  *   5.2's `default_effort` is `medium`, so the alias needs its target.)
@@ -73,13 +73,11 @@ export function canonicalizeModelValue(value: string | undefined | null): string
   if (!value) return ''
   switch (value) {
     case 'opus':
-      return 'claude-opus-5-5'
     case 'opus[1m]':
-      return 'claude-opus-5-5'
+      return 'claude-opus-5-6'
     case 'sonnet':
-      return 'claude-sonnet-5-5'
     case 'sonnet[1m]':
-      return 'claude-sonnet-5-5'
+      return 'claude-sonnet-5-6'
     case 'haiku':
       return 'claude-haiku-5-5'
     case 'fable':
@@ -337,7 +335,7 @@ export function modelDefaultEffort(model: ModelCapabilityInput | undefined | nul
   const allowed = modelSupportedEffortLevels(model)
   // Use the id-based default first, judged on the model the row resolves to:
   // `opus` and `default` are opaque to the heuristic, and cli.js defaults Opus
-  // 5.5 to 'medium'. A blanket "xhigh allowed ⇒ xhigh default" rule would
+  // 5.6 to 'medium'. A blanket "xhigh allowed ⇒ xhigh default" rule would
   // over-select for every model but Opus 4.7.
   const fallback = defaultEffort(model?.resolvedModel || model?.value)
   if (allowed.includes(fallback)) return fallback
@@ -696,8 +694,8 @@ export function supportedEffortLevels(model: string | undefined | null): EffortL
 }
 
 /**
- * Mirrors the catalog's `default_effort` (cli.js 2.1.321): `xhigh` for Opus
- * 4.7, `medium` for Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2 and Mythos 5.2,
+ * Mirrors the catalog's `default_effort` (Claude Code 2.1.354): `xhigh` for Opus
+ * 4.7, `medium` for Opus/Sonnet 5.5 and 5.6, Haiku 5.5, Fable 5.2 and Mythos 5.2,
  * `high` for everything else. Picker aliases are resolved through the baked alias table first.
  */
 export function defaultEffort(model: string | undefined | null): EffortLevel {
@@ -705,7 +703,9 @@ export function defaultEffort(model: string | undefined | null): EffortLevel {
   if (id.includes('opus-4-7')) return 'xhigh'
   if (
     id.includes('opus-5-5') ||
+    id.includes('opus-5-6') ||
     id.includes('sonnet-5-5') ||
+    id.includes('sonnet-5-6') ||
     id.includes('haiku-5-5') ||
     id.includes('fable-5-2') ||
     id.includes('mythos-5-2')
@@ -880,8 +880,8 @@ const RECOGNISED_200K_ALIASES = new Set(['best', 'opusplan'])
 
 /**
  * Picker aliases that cli.js's baked catalog resolves to an implicit-1M base model:
- * "fable" → claude-fable-5-2 (as of 2.1.321; claude-fable-5-1 before), "opus" → claude-opus-5-5 (as of 2.1.280),
- * "sonnet" → claude-sonnet-5-5 (as of 2.1.285; Sonnet has been native-1M since 2.1.197),
+ * "fable" → claude-fable-5-2 (as of 2.1.321), "opus" → claude-opus-5-6 and
+ * "sonnet" → claude-sonnet-5-6 (both as of 2.1.354),
  * "haiku" → claude-haiku-5-5 (as of 2.1.293). `default` follows the plan's
  * recommendation — Opus on Max, Sonnet on Pro, both native-1M — so it sizes at
  * 1M too; before this a reloaded `default` session read 200K until its first
@@ -904,7 +904,7 @@ const IMPLICIT_1M_ALIASES = new Set(['default', 'fable', 'haiku', 'opus', 'sonne
  * Aliases are the flip side of that: only cli.js knows what `default` or a
  * family alias points at for this account, so the alias table above is a
  * fallback. A caller holding a `ModelInfo` should pass `resolvedModel`
- * (`default` → `claude-opus-5-5`) rather than `value` so the window follows
+ * (`default` → `claude-opus-5-6`) rather than `value` so the window follows
  * what cli.js actually runs.
  */
 export function resolveContextWindow(modelValue: string | undefined | null): number {

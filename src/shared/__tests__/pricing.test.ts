@@ -56,16 +56,22 @@ describe('equivalentCostUsd — anthropic pricing', () => {
     expect(cost).toBeCloseTo(5.0)
   })
 
-  it('opus-5-5: input/output/cache tier mirrors cli.js 2.1.280', () => {
+  it.each(['claude-opus-5-6', 'claude-opus-5-5'])('%s: $4/$20 and both cache write TTLs', (id) => {
     const cost = equivalentCostUsd(
       'anthropic',
-      'claude-opus-5-5',
-      oneMTok({ inputTokens: 1_000_000, outputTokens: 1_000_000, cacheReadTokens: 1_000_000 })
+      id,
+      oneMTok({
+        inputTokens: 1_000_000,
+        outputTokens: 1_000_000,
+        cacheWriteTokens: 2_000_000,
+        cacheWrite1hTokens: 1_000_000,
+        cacheReadTokens: 1_000_000
+      })
     )
-    expect(cost).toBeCloseTo(24.2)
+    expect(cost).toBeCloseTo(4 + 20 + 5 + 8 + 0.2)
   })
 
-  it('sonnet-5 / sonnet-5-5: tier_2_10 mirrors cli.js, with 5.5 cache reads at $0.10', () => {
+  it('Sonnet 5: $2/$10 with 5.5 and 5.6 cache reads at $0.10', () => {
     const cost = (model: string) =>
       equivalentCostUsd(
         'anthropic',
@@ -73,12 +79,14 @@ describe('equivalentCostUsd — anthropic pricing', () => {
         oneMTok({
           inputTokens: 1_000_000,
           outputTokens: 1_000_000,
-          cacheWriteTokens: 1_000_000,
+          cacheWriteTokens: 2_000_000,
+          cacheWrite1hTokens: 1_000_000,
           cacheReadTokens: 1_000_000
         })
       )
-    expect(cost('claude-sonnet-5')).toBeCloseTo(2 + 10 + 2.5 + 0.2)
-    expect(cost('claude-sonnet-5-5')).toBeCloseTo(2 + 10 + 2.5 + 0.1)
+    expect(cost('claude-sonnet-5')).toBeCloseTo(2 + 10 + 2.5 + 4 + 0.2)
+    expect(cost('claude-sonnet-5-5')).toBeCloseTo(2 + 10 + 2.5 + 4 + 0.1)
+    expect(cost('claude-sonnet-5-6')).toBeCloseTo(2 + 10 + 2.5 + 4 + 0.1)
   })
 
   it('opus-4 (classic): input rate = $15/MTok', () => {
@@ -862,8 +870,10 @@ describe('ANTHROPIC_MODEL_PRICING (the view block-usage derives from)', () => {
       'opus-4-7',
       'opus-4-8',
       'opus-4',
+      'opus-5-6',
       'opus-5-5',
       'opus',
+      'sonnet-5-6',
       'sonnet-5-5',
       'sonnet-5',
       'sonnet',

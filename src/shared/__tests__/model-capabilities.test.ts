@@ -376,11 +376,25 @@ describe('modelDefaultThinkingMode', () => {
 })
 
 describe('canonicalizeModelValue', () => {
-  it('maps known aliases to current canonical ids (mirrors cli.js alias map, 2.1.293)', () => {
-    expect(canonicalizeModelValue('opus')).toBe('claude-opus-5-5')
-    expect(canonicalizeModelValue('opus[1m]')).toBe('claude-opus-5-5')
-    expect(canonicalizeModelValue('sonnet')).toBe('claude-sonnet-5-5')
-    expect(canonicalizeModelValue('sonnet[1m]')).toBe('claude-sonnet-5-5')
+  it.each(['opus', 'sonnet'])('mirrors the 2.1.354 baked %s fallback', (alias) => {
+    const id = `claude-${alias}-5-6`
+    for (const value of [alias, `${alias}[1m]`, id]) {
+      expect(canonicalizeModelValue(value)).toBe(id)
+      expect(defaultEffort(value)).toBe('medium')
+      expect(resolveClaudeCapabilities(value)).toMatchObject({
+        contextWindow: CONTEXT_WINDOW_1M,
+        maxOutput: 128_000,
+        reasoning: {
+          thinking: { modes: expect.arrayContaining(['adaptive']) },
+          effort: { levels: ['low', 'medium', 'high', 'xhigh', 'max'] }
+        }
+      })
+    }
+    const row = { value: alias, resolvedModel: `claude-${alias}-5-5` }
+    expect(claudeAliasForModel(id, [row])).toBe(id)
+    expect(claudeSavedEffort({ [alias]: 'low' }, { value: alias, resolvedModel: id })).toBe('low')
+  })
+  it('keeps Haiku on 5.5', () => {
     expect(canonicalizeModelValue('haiku')).toBe('claude-haiku-5-5')
   })
   it('passes canonical ids through (normalised, date stripped)', () => {
@@ -760,8 +774,8 @@ describe('maxOutputTokens (mirrors cli.js N0e upperLimit)', () => {
     expect(maxOutputTokens('claude-3-5-haiku')).toBe(8_192)
   })
   it('resolves picker aliases via canonicalization', () => {
-    expect(maxOutputTokens('sonnet')).toBe(128_000) // → claude-sonnet-5-5
-    expect(maxOutputTokens('opus')).toBe(128_000) // → claude-opus-5-5
+    expect(maxOutputTokens('sonnet')).toBe(128_000) // → claude-sonnet-5-6
+    expect(maxOutputTokens('opus')).toBe(128_000) // → claude-opus-5-6
     expect(maxOutputTokens('haiku')).toBe(128_000) // → claude-haiku-5-5
   })
   it('resolves dated / provider-prefixed ids by substring', () => {
