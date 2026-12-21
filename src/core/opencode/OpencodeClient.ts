@@ -677,6 +677,16 @@ export class OpencodeClient {
     return (await this.call('shell.get', { params: { id: shellID }, ...opts })).data
   }
 
+  /**
+   * `POST /api/experimental/job/{id}/cancel` — stop a background job. A background shell's job id
+   * is its shell id (`core/src/tool/plugin/shell.ts` `startJob`); cancelling one stops the command
+   * (`shell.exited {status:'killed'}`) and, not quiet, queues the model a `state="cancelled"` notice.
+   * The job service is global, so no location is needed. Cancelling a finished job does nothing.
+   */
+  async cancelJob(jobID: string, opts?: OpencodeRequestOptions): Promise<void> {
+    await this.call('experimental.job.cancel', { params: { id: jobID }, ...opts })
+  }
+
   // ── Catalog ───────────────────────────────────────────────────────────────
 
   /**

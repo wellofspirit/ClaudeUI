@@ -19,6 +19,7 @@
     "packages/schema/src/plugin.ts": "441689cfcbfa37538a244d68705f95b6a24b3a1feff9c96c6e252b3f4e08bd9e",
     "packages/schema/src/server-event.ts": "763922b807a559c3bf4dfda5336656e30ef373bbb1efe0e83d073a44b21caa12",
     "packages/schema/src/llm.ts": "f5c851d7688c0d2e420f712a971f38a0210cc0c6e8b0b9202018f04cddadb915",
-    "packages/schema/src/location.ts": "cc899b5b9430c1edf62f353c8f49611a382511a544c09889e2da24f9ab2ddec4"
+    "packages/schema/src/location.ts": "cc899b5b9430c1edf62f353c8f49611a382511a544c09889e2da24f9ab2ddec4",
+    "packages/schema/src/shell.ts": "28b793ef6fbeb7a223bc4df729b1c37147a889713c85ef52d132f2fa61dca729"
   }
 }

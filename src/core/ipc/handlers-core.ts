@@ -662,16 +662,16 @@ export function unwatchBackground(
   if (s?.capabilities.backgroundTasks) s.unwatchBackground?.(toolUseId)
 }
 
-export function readBackgroundRange(
+export async function readBackgroundRange(
   manager: SessionManager,
   routingId: string,
   toolUseId: string,
   offset: number,
   length: number
-): string {
+): Promise<string> {
   const s = manager.get(routingId)
   if (s?.capabilities.backgroundTasks)
-    return s.readBackgroundRange?.(toolUseId, offset, length) ?? ''
+    return (await s.readBackgroundRange?.(toolUseId, offset, length)) ?? ''
   return ''
 }
 

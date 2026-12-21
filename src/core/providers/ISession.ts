@@ -260,7 +260,8 @@ export interface ISession {
   /** Background tasks (gated by capabilities.backgroundTasks). */
   watchBackground?(toolUseId: string): void
   unwatchBackground?(toolUseId: string): void
-  readBackgroundRange?(toolUseId: string, offset: number, length: number): string
+  /** Claude reads its output file; opencode pages the shell's capture over HTTP. */
+  readBackgroundRange?(toolUseId: string, offset: number, length: number): string | Promise<string>
   /**
    * Stop one agent. `hostNote`: text the caller sends the session's model as a
    * `host-instruction` prompt once the stop took effect (opencode: its upstream

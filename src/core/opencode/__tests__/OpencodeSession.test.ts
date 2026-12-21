@@ -420,6 +420,7 @@ function freshClient(): Record<string, ReturnType<typeof vi.fn>> {
     generate: vi.fn(async () => 'side answer'),
     shellOutput: vi.fn(async () => ({ output: 'hello\n', cursor: 6, size: 6, truncated: false })),
     getShell: vi.fn(async () => ({ status: 'exited' })),
+    cancelJob: vi.fn(async () => {}),
     subscribeEvents: vi.fn((opts: { signal?: AbortSignal }) => h.feed.pull(opts?.signal))
   }
 }
@@ -5971,5 +5972,274 @@ describe('a per-subagent Stop (stopTask)', () => {
     session = makeSession()
     expect(session.capabilities.backgroundTasks).toBe(true)
     expect((session as unknown as { backgroundTask?: unknown }).backgroundTask).toBeUndefined()
+  })
+})
+
+describe('background shells: roster task, idle hold, Stop, output panel, reconnect (ADR-073 §7)', () => {
+  const IDLE_MS = 60_000
+  const MOVED = '/repo/.claude/worktrees/w'
+  afterEach(() => vi.useRealTimers())
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  /** The panel polls the session runs (a teardown must end them all). */
+  const panelPolls = () =>
+    (session as unknown as { backgroundOutput: { active: number } }).backgroundOutput.active
+  /** One panel poll interval (1 s) passes before the read after an exit. */
+  const pollSettles = async () => {
+    await flush()
+    await vi.advanceTimersByTimeAsync(1_100)
+    await flush()
+  }
+  beforeEach(() => {
+    // A finished 6-byte capture, paged by cursor as `GET /api/shell/{id}/output` does.
+    h.client.shellOutput.mockImplementation(async (_id: string, page: { cursor?: number }) =>
+      (page.cursor ?? 0) >= 6
+        ? { output: '', cursor: 6, size: 6, truncated: false }
+        : { output: 'hello\n', cursor: 6, size: 6, truncated: false }
+    )
+  })
+
+  const located = (type: string, data: Record<string, unknown>, directory: string) =>
+    ({ kind: 'event', event: { ...ev(type, data), location: { directory } } }) as OpencodeFeedItem
+  /** A turn whose `shell` call settles backgrounded (`metadata.status: 'running'`), at `directory`. */
+  const backgrounded = (callId = 'call_sh', shellID = 'sh_1', directory = CWD) => [
+    event('session.execution.started', { sessionID: SID }),
+    event('session.step.started', {
+      sessionID: SID,
+      assistantMessageID: MSG,
+      agent: 'build',
+      model: { providerID: 'openai', id: 'gpt-x' },
+      started: clock + 1
+    }),
+    event('session.tool.input.started', {
+      sessionID: SID,
+      assistantMessageID: MSG,
+      id: callId,
+      name: 'shell'
+    }),
+    event('session.tool.called', {
+      sessionID: SID,
+      assistantMessageID: MSG,
+      id: callId,
+      input: { command: 'npm run dev', background: true },
+      executed: false
+    }),
+    located(
+      'session.tool.success',
+      {
+        sessionID: SID,
+        assistantMessageID: MSG,
+        id: callId,
+        content: [
+          { type: 'text', text: `Command moved to the background (shell ID: ${shellID}).` }
+        ],
+        metadata: { status: 'running', truncated: false, shellID, pid: 7 },
+        executed: false
+      },
+      directory
+    ),
+    event('session.step.ended', {
+      sessionID: SID,
+      assistantMessageID: MSG,
+      finish: 'stop',
+      cost: 0,
+      tokens: TOKENS
+    }),
+    event('session.execution.succeeded', { sessionID: SID })
+  ]
+  const exited = (id: string, status: string, exit?: number) =>
+    ({
+      kind: 'event',
+      event: { ...ev('shell.exited', { id, status, ...(exit !== undefined ? { exit } : {}) }) }
+    }) as OpencodeFeedItem
+
+  it('a backgrounded call is a local_bash task that holds the idle timer until shell.exited', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    session = makeSession()
+    const cancel = vi.spyOn(session, 'cancel').mockImplementation(() => {})
+    session.setInactivityTimeout(IDLE_MS)
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    expect(payloads('session:task-started')).toEqual([
+      expect.objectContaining({
+        toolUseId: 'call_sh',
+        taskId: 'sh_1',
+        taskType: 'local_bash',
+        isBackgrounded: true
+      })
+    ])
+    vi.advanceTimersByTime(5 * IDLE_MS)
+    expect(cancel).not.toHaveBeenCalled()
+
+    h.feed.push(exited('sh_1', 'exited', 0))
+    await flush()
+    expect(payloads('session:task-notification')).toMatchObject([
+      { toolUseId: 'call_sh', taskId: 'sh_1', status: 'completed', isBackgrounded: true }
+    ])
+    vi.advanceTimersByTime(IDLE_MS + 1)
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('Stop cancels the shell’s job (not quiet) and hands back a note for the model', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    const result = await session.stopTask('call_sh')
+    expect(h.client.cancelJob).toHaveBeenCalledWith('sh_1')
+    expect(h.client.interrupt).not.toHaveBeenCalled()
+    expect(result).toEqual({
+      success: true,
+      hostNote:
+        'The user stopped the background command started by call call_sh. Do not start it again unless the user asks.'
+    })
+    // The row ends on the kill that follows.
+    h.feed.push(exited('sh_1', 'killed'))
+    await flush()
+    expect(payloads('session:task-notification')).toMatchObject([{ status: 'stopped' }])
+    expect(await session.stopTask('call_sh')).toMatchObject({ success: false })
+  })
+
+  it('a failed cancel reports failure and no note', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    h.client.cancelJob.mockRejectedValueOnce(new Error('boom'))
+    expect(await session.stopTask('call_sh')).toEqual({
+      success: false,
+      error: 'Could not stop the command: boom'
+    })
+  })
+
+  it('the panel reads the shell where it ran, ends at its exit, and a re-watch gets the tail at once', async () => {
+    fakeTimers()
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded('call_sh', 'sh_1', MOVED))
+    await flush()
+    session.watchBackground('call_sh')
+    await pollSettles()
+    expect(h.client.forDirectory).toHaveBeenCalledWith(MOVED)
+    const outputs = payloads('session:background-output')
+    expect(outputs.at(-1)).toEqual({
+      toolUseId: 'call_sh',
+      tail: 'hello\n',
+      totalSize: 6,
+      done: true
+    })
+    const reads = h.client.shellOutput.mock.calls.length
+    session.watchBackground('call_sh')
+    expect(payloads('session:background-output').at(-1)).toEqual(outputs.at(-1))
+    // A finished shell is not polled again.
+    await flush()
+    expect(h.client.shellOutput.mock.calls.length).toBe(reads)
+  })
+
+  it('a watch that arrives before the call settles starts once it does', async () => {
+    fakeTimers()
+    session = makeSession()
+    await startTurn()
+    session.watchBackground('call_sh')
+    expect(h.client.shellOutput).not.toHaveBeenCalled()
+    h.feed.push(...backgrounded())
+    await pollSettles()
+    expect(h.client.shellOutput).toHaveBeenCalledWith('sh_1', expect.any(Object))
+    expect(payloads('session:background-output').at(-1)).toMatchObject({ done: true })
+  })
+
+  it('"load earlier" pages the capture from the offset', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    h.client.shellOutput.mockResolvedValueOnce({
+      output: 'early',
+      cursor: 15,
+      size: 99,
+      truncated: false
+    })
+    expect(await session.readBackgroundRange('call_sh', 10, 5)).toBe('early')
+    expect(h.client.shellOutput).toHaveBeenLastCalledWith('sh_1', { cursor: 10, limit: 5 })
+    expect(await session.readBackgroundRange('call_unknown', 0, 5)).toBe('')
+  })
+
+  it.each([
+    ['still running', { status: 'running' }, 'task-started', undefined],
+    ['exited meanwhile', { status: 'exited', exit: 1 }, 'task-notification', 'failed'],
+    ['gone (404)', null, 'task-notification', 'stopped']
+  ] as const)(
+    'after a feed gap a shell %s is re-announced or ended',
+    async (_label, info, channel, status) => {
+      session = makeSession()
+      await startTurn()
+      h.feed.push(...backgrounded())
+      await flush()
+      if (info) h.client.getShell.mockResolvedValue(info)
+      else
+        h.client.getShell.mockRejectedValue(
+          new OpencodeApiError('shell.get', 404, { _tag: 'NotFoundError' })
+        )
+      const before = payloads(`session:${channel}`).length
+      h.feed.push(connected(true))
+      await flush()
+      expect(h.client.getShell).toHaveBeenCalledWith('sh_1')
+      const after = payloads(`session:${channel}`)
+      expect(after).toHaveLength(before + 1)
+      if (status) expect(after.at(-1)).toMatchObject({ toolUseId: 'call_sh', status })
+      else expect(after.at(-1)).toMatchObject({ toolUseId: 'call_sh', taskType: 'local_bash' })
+    }
+  )
+
+  it('a dead server ends its shells at once, as stopped, and releases the idle hold', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    const onExit = (h.subscribeExit.mock.calls.at(-1) as unknown as [string, () => void])[1]
+    onExit()
+    await flush()
+    expect(payloads('session:task-notification')).toMatchObject([
+      { toolUseId: 'call_sh', status: 'stopped' }
+    ])
+    expect(await session.stopTask('call_sh')).toMatchObject({ success: false })
+  })
+
+  it('a feed give-up stops the panel poll, and the reconnect resumes it for a running shell', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    h.client.getShell.mockResolvedValue({ status: 'running' })
+    session.watchBackground('call_sh')
+    await flush()
+    expect(payloads('session:background-output').at(-1)).toMatchObject({ done: false })
+    expect(panelPolls()).toBe(1)
+    h.feed.push({ throw: new Error('gave-up') })
+    await flush()
+    expect(panelPolls()).toBe(0)
+    const reads = h.client.shellOutput.mock.calls.length
+
+    h.feed.push(connected())
+    await session.run('again')
+    await flush()
+    expect(h.client.shellOutput.mock.calls.length).toBeGreaterThan(reads)
+    // Re-announced: the disconnect cleared the record.
+    expect(payloads('session:task-started').filter((d) => d.toolUseId === 'call_sh')).toHaveLength(
+      2
+    )
+  })
+
+  it('cancel() stops the panel poll', async () => {
+    session = makeSession()
+    await startTurn()
+    h.feed.push(...backgrounded())
+    await flush()
+    h.client.getShell.mockResolvedValue({ status: 'running' })
+    session.watchBackground('call_sh')
+    await flush()
+    expect(panelPolls()).toBe(1)
+    session.cancel()
+    expect(panelPolls()).toBe(0)
   })
 })

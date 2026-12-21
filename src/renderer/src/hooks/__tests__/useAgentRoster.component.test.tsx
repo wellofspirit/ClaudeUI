@@ -794,6 +794,46 @@ describe('useAgentRoster', () => {
       expect(seen?.shells.map((r) => [r.toolUseId, r.isRunning])).toEqual([[A_BG_BASH, false]])
     })
 
+    describe('opencode (its `shell` tool, registered only once backgrounded)', () => {
+      const ocShell = (): Record<string, unknown> => ({
+        ...withEngine('opencode'),
+        messages: [
+          assistantWithTool('m1', 'call_sh', 'shell', { command: 'npm run dev', background: true }),
+          toolResult('m2', 'call_sh')
+        ]
+      })
+
+      it('lists a backgrounded shell from its record', async () => {
+        setSession({
+          ...ocShell(),
+          activeTasks: { call_sh: { taskId: 'sh_1', taskType: 'local_bash', isBackgrounded: true } }
+        })
+        await renderProbe()
+        expect(seen?.shells.map((r) => [r.toolUseId, r.name, r.description])).toEqual([
+          ['call_sh', 'npm', 'npm run dev']
+        ])
+        expect(seen?.runningShellCount).toBe(1)
+      })
+
+      it('keeps a finished one while its entry is open, recognized by its notification', async () => {
+        const notification = {
+          taskId: 'sh_1',
+          toolUseId: 'call_sh',
+          status: 'completed' as const,
+          outputFile: '',
+          summary: '',
+          isBackgrounded: true
+        }
+        setSession({ ...ocShell(), taskNotifications: [notification] })
+        await renderProbe()
+        expect(seen?.shells).toEqual([])
+        await act(async () => {
+          setSession({ openedTaskToolUseIds: ['call_sh'] })
+        })
+        expect(seen?.shells.map((r) => [r.toolUseId, r.isRunning])).toEqual([['call_sh', false]])
+      })
+    })
+
     it('lists no shells in a reopened session', async () => {
       setSession({ ...live(), isHistorical: true })
       await renderProbe()

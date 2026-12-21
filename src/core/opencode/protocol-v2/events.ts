@@ -310,6 +310,16 @@ export interface EphemeralEventData {
    * ephemeral, so a reader re-fetches `opencode.goal/get` after every (re)connect.
    */
   'rpc.opencode.goal.changed': Session & { readonly goal: OpencodeGoalState | null }
+  /**
+   * shell.ts: a shell service command ended, whoever ended it (its own exit, a stop, a timeout,
+   * or `forget()` of one still running). No sessionID: a background shell's end is routed by its
+   * id (`event-mapper.ts` `shellExited`). `exit` is absent when a signal ended it.
+   */
+  'shell.exited': {
+    readonly id: string
+    readonly exit?: number
+    readonly status: 'running' | 'exited' | 'timeout' | 'killed'
+  }
 }
 
 /** `packages/schema/src/goal.ts` State (the fields ClaudeUI reads). */
@@ -410,7 +420,8 @@ export const EVENT_DURABILITY: { readonly [Type in OpencodeEventType]: 'durable'
   'command.updated': 'ephemeral',
   'skill.updated': 'ephemeral',
   'plugin.updated': 'ephemeral',
-  'rpc.opencode.goal.changed': 'ephemeral'
+  'rpc.opencode.goal.changed': 'ephemeral',
+  'shell.exited': 'ephemeral'
 }
 
 /** The catalog events a long-lived client refreshes on (see `EphemeralEventData`). */

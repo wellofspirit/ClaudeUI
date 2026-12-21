@@ -47,6 +47,9 @@
  *               while its background shell runs (its report says `state="running"`), the shell's
  *               end wakes it for a second round (`state="completed"`)
  *   [shellbg]   BACKGROUND `shell` call (`background: true`) of `SHELL_BG_COMMAND`
+ *   [shelltimeout] foreground `shell` call of `SHELL_TIMEOUT_COMMAND` with a 1 s timeout: it moves
+ *               to the background when the timeout passes
+ *   [shellbglong] BACKGROUND `shell` call of `SHELL_BG_LONG_COMMAND` (runs until stopped)
  *   [afterslow] after a tool result, stream slowly instead of answering at once (keeps the turn
  *               running while a background child works)
  *               The same turn flavour answers a woken child (a background grandchild's `state="cancelled"`
@@ -118,6 +121,10 @@ export const HAND_BACK_REPORT = 'contract report from the target'
 export const SHELL_COMMAND = 'echo contract-tool-ran'
 /** `[shellbg]`'s command: long enough that the child's round ends before it. */
 export const SHELL_BG_COMMAND = 'sleep 3; echo contract-bg-done'
+/** `[shelltimeout]`'s command: outlives its 1 s timeout, so it moves to the background. */
+export const SHELL_TIMEOUT_COMMAND = 'sleep 3; echo contract-timeout-done'
+/** `[shellbglong]`'s command: runs until a test stops it. */
+export const SHELL_BG_LONG_COMMAND = 'sleep 120; echo contract-bg-long-done'
 /** `[shellopaque]`'s command: an unterminated quote is opaque to both the bash and the PowerShell scanner (`shell/scan.ts`; 2.3.x failed it before any ask). */
 export const OPAQUE_COMMAND = 'echo "contract-opaque'
 /** `[toolwrite]`'s command: a redirect into the workspace, which the read-only gate never vouches for. */
@@ -462,6 +469,26 @@ export async function startFixtureProvider(
             description: 'contract shell rounds',
             prompt: 'child waits on [shellbg]',
             agent: 'general'
+          }
+        )
+      if (text.includes('[shelltimeout]'))
+        return streamToolCall(
+          res,
+          tools.find((tool) => tool === 'shell'),
+          {
+            command: SHELL_TIMEOUT_COMMAND,
+            description: 'contract shell past its timeout',
+            timeout: 1000
+          }
+        )
+      if (text.includes('[shellbglong]'))
+        return streamToolCall(
+          res,
+          tools.find((tool) => tool === 'shell'),
+          {
+            command: SHELL_BG_LONG_COMMAND,
+            description: 'contract long background shell',
+            background: true
           }
         )
       if (text.includes('[shellbg]'))

@@ -330,6 +330,80 @@ describe('TaskDetailPanel FC', () => {
     })
   })
 
+  describe('an opencode shell that settled in the background', () => {
+    function openOpencodeShell(patch: Record<string, unknown>): void {
+      useSessionStore.getState().openTaskPanel(ROUTE, 'call_sh')
+      useSessionStore.setState((state) => {
+        const current = state.sessions[ROUTE]
+        return {
+          sessions: {
+            ...state.sessions,
+            [ROUTE]: {
+              ...current,
+              status: { ...current.status, engineId: 'opencode' },
+              messages: [
+                {
+                  id: 'm1',
+                  role: 'assistant',
+                  content: [
+                    {
+                      type: 'tool_use',
+                      toolUseId: 'call_sh',
+                      toolName: 'shell',
+                      toolInput: { command: 'npm run dev', background: true }
+                    }
+                  ],
+                  timestamp: 0
+                },
+                {
+                  id: 'm2',
+                  role: 'user',
+                  content: [
+                    {
+                      type: 'tool_result',
+                      toolUseId: 'call_sh',
+                      toolResult: 'Command moved to the background (shell ID: sh_1).',
+                      isError: false
+                    }
+                  ],
+                  timestamp: 1
+                }
+              ],
+              ...patch
+            }
+          }
+        }
+      })
+    }
+
+    it('opens as a background shell while it runs and after it ends', async () => {
+      openOpencodeShell({
+        activeTasks: { call_sh: { taskId: 'sh_1', taskType: 'local_bash', isBackgrounded: true } }
+      })
+      await renderFC()
+      expect(viewProps?.entries).toEqual([{ toolUseId: 'call_sh', kind: 'bash-background' }])
+
+      const notification = {
+        taskId: 'sh_1',
+        toolUseId: 'call_sh',
+        status: 'completed',
+        outputFile: '',
+        summary: '',
+        isBackgrounded: true
+      }
+      await act(async () =>
+        openOpencodeShell({ activeTasks: {}, taskNotifications: [notification] })
+      )
+      expect(viewProps?.entries).toEqual([{ toolUseId: 'call_sh', kind: 'bash-background' }])
+    })
+
+    it('a foreground opencode shell call opens as a task', async () => {
+      openOpencodeShell({})
+      await renderFC()
+      expect(viewProps?.entries).toEqual([{ toolUseId: 'call_sh', kind: 'task' }])
+    })
+  })
+
   it('a roster row toggles its entry, and putting the last away keeps the roster open', async () => {
     useSessionStore.getState().toggleAgentsPanel(ROUTE)
     await renderFC()

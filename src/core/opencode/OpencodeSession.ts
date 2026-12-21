@@ -67,6 +67,7 @@ import type { OpencodeFormField, OpencodeToolResult } from './content'
 import { reconcileAfterReconnect } from './reconnect'
 import { convertOpencodeHistory, readOpencodeHistory } from './history'
 import { ShellOutputPoller } from './shell-output-poller'
+import type { BackgroundShell } from './background-shells'
 import { BaseSession } from '../providers/BaseSession'
 import type {
   EngineSpawnOptions,
@@ -419,6 +420,23 @@ export class OpencodeSession extends BaseSession {
   private shellPoller = new ShellOutputPoller({
     onOutput: (toolUseId, output) => this.bashStreamGate.update(toolUseId, output)
   })
+  /**
+   * The output panel of a background shell (`watchBackground`, ADR-073 §7): followed from the
+   * first watch until the shell ends. The last tail is kept, because a watch (re)opened on a quiet
+   * shell gets nothing from the poll until it prints again (Claude re-sends its file's tail).
+   */
+  private backgroundOutput = new ShellOutputPoller({
+    onOutput: (toolUseId, tail, end) => this.sendBackgroundOutput(toolUseId, tail, end, false),
+    onEnd: (toolUseId, tail, end) => this.sendBackgroundOutput(toolUseId, tail, end, true),
+    // It runs until the shell ends (the host has no per-client watch count), maybe for hours.
+    intervalMs: 1_000
+  })
+  private readonly backgroundTails = new Map<
+    string,
+    { tail: string; totalSize: number; done: boolean }
+  >()
+  /** Watches that arrived before their shell's call settled as backgrounded. */
+  private readonly pendingBackgroundWatches = new Set<string>()
 
   // ── Permissions ────────────────────────────────────────────────────────────
   /** The ruleset last applied to the opencode session (create or PATCH). */
@@ -647,9 +665,17 @@ export class OpencodeSession extends BaseSession {
     return this.permissionMode
   }
 
-  /** A live background subagent keeps the session: its end (and its notification) must find it. */
+  /**
+   * A live background subagent or shell keeps the session: its end (and its notification) must
+   * find it. A shell also needs the lease: the last lease's release ends the server, and with it
+   * the command (unlike Claude, whose idle end stops its shells with the CLI; ADR-073 §7).
+   */
   protected override idleTimerHeld(): boolean {
-    return this.mapper?.hasLiveBackgroundChild() === true || super.idleTimerHeld()
+    return (
+      this.mapper?.hasLiveBackgroundChild() === true ||
+      this.mapper?.hasLiveBackgroundShell() === true ||
+      super.idleTimerHeld()
+    )
   }
 
   /**
@@ -1493,6 +1519,7 @@ export class OpencodeSession extends BaseSession {
       }
       const outputs = await reconcileAfterReconnect(client, mapper)
       for (const output of outputs) this.dispatch(output)
+      await this.reconcileShells(client, mapper)
       await this.adoptUnknownChildren()
     } catch (err) {
       logger.warn('OpencodeSession', `reconnect catch-up failed: ${errText(err)}`)
@@ -1636,7 +1663,7 @@ export class OpencodeSession extends BaseSession {
         return
       case 'shell-started':
         if (!o.ownerToolUseId && this.client)
-          this.shellPoller.start(o.toolUseId, o.shellID, this.client)
+          this.shellPoller.start(o.toolUseId, o.shellID, this.locationClient(o.directory))
         return
       case 'subagent-started':
         this.childJudge.linkCall(o.toolUseId, o.childSessionId)
@@ -1649,6 +1676,9 @@ export class OpencodeSession extends BaseSession {
         this.send('session:task-started', o.data)
         // A run that is (or turned out) background holds the idle timer.
         if (o.data.isBackgrounded) this.backgroundWorkChanged()
+        // The panel asked for this shell's output before its call settled.
+        if (this.pendingBackgroundWatches.delete(o.data.toolUseId))
+          this.watchBackground(o.data.toolUseId)
         return
       case 'task-progress':
         this.send('session:task-progress', o.progress)
@@ -1754,7 +1784,7 @@ export class OpencodeSession extends BaseSession {
 
   // ── Location and leases (D1-D3) ────────────────────────────────────────────
 
-  /** A client for the location-scoped reads (`/api/location`, agents, MCP, commands). */
+  /** A client for the location-scoped reads (`/api/location`, agents, MCP, commands, shells). */
   private locationClient(location = this.location): OpencodeClient {
     const client = this.client!
     return location === client.directory ? client : client.forDirectory(location)
@@ -2429,6 +2459,8 @@ export class OpencodeSession extends BaseSession {
   async stopTask(
     toolUseId: string
   ): Promise<{ success: boolean; error?: string; hostNote?: string }> {
+    const shell = this.mapper?.backgroundShell(toolUseId)
+    if (shell) return this.stopBackgroundShell(toolUseId, shell)
     const client = this.client
     const stop = client && !this.disconnected ? this.mapper?.stopRun(toolUseId) : null
     if (!client || !stop) return { success: false, error: 'No running agent for that card' }
@@ -2466,6 +2498,115 @@ export class OpencodeSession extends BaseSession {
   }
 
   /**
+   * The Stop of a background shell's row or panel entry: cancel its job (the job id is the shell
+   * id). Not quiet: the model gets opencode's `state="cancelled"` notice, and the host note says
+   * the user did it. The row ends on the `shell.exited {status:'killed'}` that follows.
+   */
+  private async stopBackgroundShell(
+    toolUseId: string,
+    shell: BackgroundShell
+  ): Promise<{ success: boolean; error?: string; hostNote?: string }> {
+    const client = this.client
+    if (!client || this.disconnected || shell.ended)
+      return { success: false, error: 'No running command for that entry' }
+    try {
+      await client.cancelJob(shell.shellID)
+    } catch (err) {
+      return { success: false, error: `Could not stop the command: ${errText(err)}` }
+    }
+    const callRef = SAFE_CALL_ID.test(toolUseId) ? `call ${toolUseId}` : 'one of your calls'
+    return {
+      success: true,
+      hostNote: `The user stopped the background command started by ${callRef}. Do not start it again unless the user asks.`
+    }
+  }
+
+  /** ISession.watchBackground: follow a background shell's output for its panel entry. */
+  watchBackground(toolUseId: string): void {
+    const shell = this.mapper?.backgroundShell(toolUseId)
+    if (!shell) {
+      // The panel can open before the call settles as backgrounded (Claude's same race).
+      this.pendingBackgroundWatches.add(toolUseId)
+      return
+    }
+    const last = this.backgroundTails.get(toolUseId)
+    if (last) this.send('session:background-output', { toolUseId, ...last })
+    if (last?.done || !this.client || this.disconnected) return
+    // A second start while one polls is a no-op; a finished shell gets one read and its end.
+    this.backgroundOutput.start(toolUseId, shell.shellID, this.locationClient(shell.directory))
+  }
+
+  /** Polling runs until the shell ends (Claude parity); the renderer's watch count only drops its view. */
+  unwatchBackground(toolUseId: string): void {
+    this.pendingBackgroundWatches.delete(toolUseId)
+  }
+
+  /** "Load earlier" in the panel: `length` bytes of the capture from `offset`. */
+  async readBackgroundRange(toolUseId: string, offset: number, length: number): Promise<string> {
+    const shell = this.mapper?.backgroundShell(toolUseId)
+    if (!shell || !this.client || this.disconnected) return ''
+    try {
+      const page = await this.locationClient(shell.directory).shellOutput(shell.shellID, {
+        cursor: offset,
+        limit: length
+      })
+      return page.output
+    } catch (err) {
+      logger.warn('OpencodeSession', `reading a background shell's output failed: ${errText(err)}`)
+      return ''
+    }
+  }
+
+  private sendBackgroundOutput(toolUseId: string, tail: string, totalSize: number, done: boolean) {
+    const update = { tail, totalSize, done }
+    this.backgroundTails.set(toolUseId, update)
+    this.send('session:background-output', { toolUseId, ...update })
+  }
+
+  /**
+   * After a feed gap: `shell.exited` is ephemeral, so each shell still believed running is asked
+   * for. Ended (or gone: evicted, or the server that ran it died) → its end; still running → its
+   * task start again, since a disconnect cleared the record. A failed read leaves it as it was.
+   */
+  private async reconcileShells(
+    client: OpencodeClient,
+    mapper: OpencodeEventMapper
+  ): Promise<void> {
+    for (const shell of mapper.liveShells()) {
+      const scoped =
+        shell.directory && shell.directory !== client.directory
+          ? client.forDirectory(shell.directory)
+          : client
+      let outputs: OpencodeMapperOutput[]
+      try {
+        const info = await scoped.getShell(shell.shellID)
+        outputs =
+          info.status === 'running'
+            ? mapper.shellStillRunning(shell.shellID)
+            : mapper.shellExited({
+                id: shell.shellID,
+                status: info.status,
+                ...(info.exit !== undefined ? { exit: info.exit } : {})
+              })
+      } catch (err) {
+        if ((err as { status?: unknown } | null)?.status !== 404) {
+          logger.warn(
+            'OpencodeSession',
+            `reading background shell ${shell.shellID} failed: ${errText(err)}`
+          )
+          continue
+        }
+        outputs = mapper.shellExited({ id: shell.shellID, status: 'killed' })
+      }
+      if (this.mapper !== mapper) return
+      for (const output of outputs) this.dispatch(output)
+      // A panel that was following it before the gap (the disconnect stopped every poll).
+      const watched = this.backgroundTails.get(shell.toolUseId)
+      if (!shell.ended && watched && !watched.done) this.watchBackground(shell.toolUseId)
+    }
+  }
+
+  /**
    * Idempotent teardown for every connection LOSS (server death, a feed that
    * gave up): drop the lease (exactly — another session may hold a
    * replacement server), retract what can no longer be answered.
@@ -2480,6 +2621,7 @@ export class OpencodeSession extends BaseSession {
     this.needsCatchUp = true
     this.needsPurge = true
     this.shellPoller.stopAll()
+    this.backgroundOutput.stopAll()
     this.sealOpenItems()
     if (this.isProcessing) {
       this.isProcessing = false
@@ -2496,6 +2638,11 @@ export class OpencodeSession extends BaseSession {
     // A feed that gave up may sit on a LIVE server: stop and take back like a
     // teardown. A dead server has nothing left to stop.
     if (conn) this.endLease(conn, options.serverGone ? null : client)
+    // A dead server took its shells with it: end their rows (and their idle hold) now.
+    if (options.serverGone && this.mapper)
+      for (const shell of this.mapper.liveShells())
+        for (const output of this.mapper.shellExited({ id: shell.shellID, status: 'killed' }))
+          this.dispatch(output)
     this.recallQueuedOnEngineLoss()
     this.dismissAllCards()
     // The cards are gone; asks still pending server-side must come back on the
@@ -2519,6 +2666,9 @@ export class OpencodeSession extends BaseSession {
     this.needsPurge = true
     this.sealOpenItems()
     this.shellPoller.stopAll()
+    this.backgroundOutput.stopAll()
+    this.backgroundTails.clear()
+    this.pendingBackgroundWatches.clear()
     this.bashStreamGate.cancelAll()
     this.applied = null
     this.clearMove()

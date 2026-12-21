@@ -3,6 +3,7 @@ import { useSessionStore, useActiveSession } from '../../stores/session-store'
 import { agentRowLabel, useAgentRoster } from '../../hooks/useAgentRoster'
 import { bashMovedToBackground, latestNotification } from '../chat/task-state'
 import { requestSubagentTranscript } from '../../lib/subagent-prefetch'
+import { isShellTool } from '../chat/tool-registry/engine-tool-maps'
 import { findTaskBlocks } from './utils'
 import { TaskDetailPanelView, type TaskEntryDescriptor } from './View'
 
@@ -22,6 +23,7 @@ export function TaskDetailPanel({
   const isHistorical = useActiveSession((s) => s.isHistorical)
   const activeTasks = useActiveSession((s) => s.activeTasks)
   const taskNotifications = useActiveSession((s) => s.taskNotifications)
+  const engineId = useActiveSession((s) => s.status.engineId) ?? 'claude'
   const closeTaskPanel = useSessionStore((s) => s.closeTaskPanel)
   const toggleTaskInPanel = useSessionStore((s) => s.toggleTaskInPanel)
   const roster = useAgentRoster()
@@ -45,9 +47,10 @@ export function TaskDetailPanel({
           : { toolUseId, kind: 'missing' as const }
       }
       // A Bash cli.js moved to the background is a background shell too: its
-      // tool_result is only the hand-off text, not the command's output.
+      // tool_result is only the hand-off text, not the command's output. So is an
+      // opencode shell call that settled while its command ran on.
       const isBackgroundBash =
-        taskBlock.toolName === 'Bash' &&
+        isShellTool(engineId, taskBlock.toolName) &&
         (!!taskBlock.toolInput?.run_in_background ||
           bashMovedToBackground({
             isHistorical: !!isHistorical,
@@ -77,6 +80,7 @@ export function TaskDetailPanel({
     isHistorical,
     activeTasks,
     taskNotifications,
+    engineId,
     roster.agents
   ])
 

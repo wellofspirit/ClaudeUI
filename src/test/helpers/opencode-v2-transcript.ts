@@ -48,6 +48,11 @@ function upsert(list: ChatMessage[], message: ChatMessage): void {
 /** Apply live outputs in order (mutates and returns `into`). */
 /** Runs re-armed by a `task-started` after their notification, per transcript. */
 const rearmed = new WeakMap<Transcript, Set<string>>()
+/**
+ * Background shell calls (`local_bash` tasks), per transcript. A shell is live-only: the cold
+ * history lists none (ADR-073 §7, as a reopened Claude chat), so its notification is not folded.
+ */
+const shellCalls = new WeakMap<Transcript, Set<string>>()
 
 export function foldOutputs(
   outputs: readonly OpencodeMapperOutput[],
@@ -55,10 +60,16 @@ export function foldOutputs(
 ): Transcript {
   const armed = rearmed.get(into) ?? new Set<string>()
   rearmed.set(into, armed)
+  const shells = shellCalls.get(into) ?? new Set<string>()
+  shellCalls.set(into, shells)
   for (const output of outputs) {
     switch (output.kind) {
       case 'task-started': {
         const { toolUseId, runIndex } = output.data
+        if (output.data.taskType === 'local_bash') {
+          shells.add(toolUseId)
+          break
+        }
         if (
           into.taskNotifications.some((n) => n.toolUseId === toolUseId && n.runIndex === runIndex)
         )
@@ -115,6 +126,7 @@ export function foldOutputs(
       }
       case 'task-notification': {
         const { notification } = output
+        if (shells.has(notification.toolUseId ?? '')) break
         const earlier = into.taskNotifications.findIndex(
           (n) => n.toolUseId === notification.toolUseId
         )

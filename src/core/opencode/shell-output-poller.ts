@@ -26,8 +26,17 @@ export interface ShellOutputSource {
 }
 
 export interface ShellOutputPollerOptions {
-  /** Called with the output so far (its last `tailChars`) whenever it grew. */
-  readonly onOutput: (toolUseId: string, output: string) => void
+  /**
+   * Called with the output so far (its last `tailChars`) whenever it grew. `end`: the byte
+   * offset in the capture where that tail ends (a reader asking for earlier bytes counts back
+   * from it; it trails the capture's size while the poll catches up).
+   */
+  readonly onOutput: (toolUseId: string, output: string, end: number) => void
+  /**
+   * Called once when a poll ends because the shell is no longer running (after its last read) or
+   * is gone, with the tail and its end as in `onOutput`. Not on `stop` or after failed reads.
+   */
+  readonly onEnd?: (toolUseId: string, output: string, end: number) => void
   /** Pause between reads. Default 250 ms. */
   readonly intervalMs?: number
   /** How much of the output is kept and passed on. Default 30 000 characters (1.x's preview size). */
@@ -123,6 +132,12 @@ export class ShellOutputPoller {
     poll: Poll
   ): Promise<void> {
     let failures = 0
+    let gone = false
+    let output = ''
+    let cursor = 0
+    const ended = () => {
+      if (!poll.stopped) this.options.onEnd?.(toolUseId, output, cursor)
+    }
     const read = async (page: { cursor?: number; limit?: number }): Promise<Page | null> => {
       while (!poll.stopped) {
         try {
@@ -130,22 +145,22 @@ export class ShellOutputPoller {
           failures = 0
           return result
         } catch (error) {
-          if (isNotFound(error) || ++failures >= this.maxFailures) return null
+          gone = isNotFound(error)
+          if (gone || ++failures >= this.maxFailures) return null
           await this.sleep(this.intervalMs * failures)
         }
       }
       return null
     }
     const end = await read({ cursor: Number.MAX_SAFE_INTEGER })
-    if (!end || poll.stopped) return
+    if (!end || poll.stopped) return gone ? ended() : undefined
     // Enough bytes for the tail at 4 bytes a character, at worst.
-    let cursor = Math.max(0, end.size - this.tailChars * 4)
+    cursor = Math.max(0, end.size - this.tailChars * 4)
     let dropLeadingCut = cursor > 0
-    let output = ''
     let finalRead = false
     while (!poll.stopped) {
       const page = await read({ cursor, limit: this.pageBytes })
-      if (!page || poll.stopped) return
+      if (!page || poll.stopped) return gone ? ended() : undefined
       let text = page.output
       let next = Math.max(cursor, page.cursor)
       if (text.endsWith(REPLACEMENT) && !finalRead) {
@@ -161,13 +176,13 @@ export class ShellOutputPoller {
         text = text.replace(/^\uFFFD{1,3}/, '')
         dropLeadingCut = false
       }
+      cursor = next
       if (text) {
         output = (output + text).slice(-this.tailChars)
-        this.options.onOutput(toolUseId, output)
+        this.options.onOutput(toolUseId, output, cursor)
       }
-      cursor = next
       const caughtUp = page.cursor >= page.size
-      if (finalRead && caughtUp) return
+      if (finalRead && caughtUp) return ended()
       if (caughtUp && source.getShell) {
         const info = await source
           .getShell(shellID)
