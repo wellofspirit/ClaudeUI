@@ -228,10 +228,11 @@ describeV2('opencode 2.x contract: the task lifecycle of a native subagent', () 
     const sessionID = await r.createSession(ALLOW_ALL)
     const m = mapped(r, sessionID)
     const { from } = await r.turn(sessionID, `[subshellbg] ${nonce('rounds')}`)
-    const [started] = await m.until(
-      () => (m.of('task-started').length > 0 ? m.of('task-started') : undefined),
-      'the run'
-    )
+    // The child's own background shell is a `local_bash` task of its own (ADR-073 §7): only the run here.
+    const runs = () => m.of('task-started').filter((o) => o.data.taskType === 'local_agent')
+    const runNotes = () =>
+      m.of('task-notification').filter((o) => o.notification.toolUseId === started.data.toolUseId)
+    const [started] = await m.until(() => (runs().length > 0 ? runs() : undefined), 'the run')
     const child = started.data.taskId
     // Round one ends with the child's background shell still running.
     const running = await r.feed.waitForReport(sessionID, child, {
@@ -242,9 +243,9 @@ describeV2('opencode 2.x contract: the task lifecycle of a native subagent', () 
     expect(running.state).toBe('running')
     expect(running.text).toContain('Background work still running')
     m.pump()
-    expect(m.of('task-notification')).toHaveLength(1)
+    expect(runNotes()).toHaveLength(1)
     // Re-armed by the report: same run, live again (the idle timer holds).
-    expect(m.of('task-started').map((o) => [o.data.toolUseId, o.data.runIndex])).toEqual([
+    expect(runs().map((o) => [o.data.toolUseId, o.data.runIndex])).toEqual([
       [started.data.toolUseId, 1],
       [started.data.toolUseId, 1]
     ])
@@ -257,7 +258,7 @@ describeV2('opencode 2.x contract: the task lifecycle of a native subagent', () 
     })
     expect(done.state).toBe('completed')
     m.pump()
-    const notes = m.of('task-notification').map((o) => o.notification)
+    const notes = runNotes().map((o) => o.notification)
     expect(notes.map((n) => [n.toolUseId, n.runIndex, n.status])).toEqual([
       [started.data.toolUseId, 1, 'completed'],
       [started.data.toolUseId, 1, 'completed']
@@ -266,6 +267,9 @@ describeV2('opencode 2.x contract: the task lifecycle of a native subagent', () 
     expect(notes[1].usage!.totalTokens).toBeGreaterThan(notes[0].usage!.totalTokens)
     expect(notes[1].summary).not.toBe(notes[0].summary)
     expect(m.mapper.hasLiveBackgroundChild()).toBe(false)
+    // The child's shell was listed and ended (its `shell.exited` woke nothing of ours).
+    expect(m.of('task-started').filter((o) => o.data.taskType === 'local_bash')).toHaveLength(1)
+    expect(m.mapper.hasLiveBackgroundShell()).toBe(false)
     // Neither report (nor the shell's notice to the child) is a user message.
     expect(m.of('user-message')).toHaveLength(1)
   })

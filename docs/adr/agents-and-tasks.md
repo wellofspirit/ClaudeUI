@@ -163,9 +163,17 @@ unlike an entry's own close button (`removeTaskFromPanel`), which closes the pan
   total. The tooltip and `aria-label` carry the breakdown. The tab adds the longest clock.
 - **Background shells: running only.** A shell row exists only while it runs: its `activeTasks[id]` exists, its
   `taskType` is `local_bash` and `isBackgrounded` is `true` (a foreground Bash registers `false` at every depth, so
-  the flag alone means "running in the background"). Only Claude reports shell lifecycles, so only Claude lists
-  shells; a reopened session lists none. A finished shell whose entry is open stays listed until it is put away.
-  A subagent's background command also records its output file (`recordBackgroundOutput`) so its entry can tail it.
+  the flag alone means "running in the background"). Claude and opencode report shell lifecycles (changed
+  2026-12-21: opencode joined); pi and Antigravity list no shells, and a reopened session lists none. A finished
+  shell whose entry is open stays listed until it is put away. A subagent's background command also records its
+  output file (`recordBackgroundOutput`) so its entry can tail it.
+- **opencode shells.** Only a backgrounded call registers: one that settles with `metadata.status: "running"`
+  (`background: true`, or moved there at its timeout). Its end is `shell.exited`, matched by shell id, and after a
+  feed gap a `GET /api/shell/{id}` read. The `<background-result>` notice is not used: a quiet cancel or a `wait`
+  that took the result skips it. Stop cancels the shell's job (not quiet, plus a host note). The entry pages the
+  capture over `GET /api/shell/{id}/output` at the shell's own location, never a file path. Unlike Claude, a live
+  shell holds the session's idle timer: the idle end releases the lease, and the server's last release would kill
+  the command (`src/core/opencode/background-shells.ts`).
 - **Opening a nested row.** `findTaskBlocks` searches the main transcript, then the first bucket holding the call; a
   nested entry renders `subagentMessages[<its id>]`.
 - **Stop guard.** A nested row or entry offers Stop only when `activeTasks[id]` exists; without a record Claude's

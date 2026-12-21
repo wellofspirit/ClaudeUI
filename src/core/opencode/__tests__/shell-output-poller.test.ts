@@ -183,4 +183,51 @@ describe('ShellOutputPoller', () => {
     poller.stopAll()
     expect(poller.active).toBe(0)
   })
+
+  it('passes the byte offset where the tail ends, which trails the size while catching up', async () => {
+    const ends: number[] = []
+    const sizes: number[] = []
+    const poller = new ShellOutputPoller({
+      onOutput: (_id, _out, end) => ends.push(end),
+      sleep: tick,
+      pageBytes: 4,
+      tailChars: 100
+    })
+    const { source } = fakeShell(['abcdefghij'])
+    const read = source.shellOutput
+    source.shellOutput = vi.fn(async (id: string, page: { cursor?: number; limit?: number }) => {
+      const result = await read(id, page)
+      sizes.push(result.size)
+      return result
+    })
+    poller.start('c', 'sh', source)
+    await settle(poller)
+    expect(ends).toEqual([4, 8, 10])
+    expect(sizes.every((size) => size === 10)).toBe(true)
+  })
+
+  it('onEnd: once with the last tail when the shell exits or is gone, never on stop or failures', async () => {
+    const ended: [string, string, number][] = []
+    const onEnd = (id: string, out: string, end: number) => ended.push([id, out, end])
+    const poller = new ShellOutputPoller({ onOutput: () => {}, onEnd, sleep: tick, maxFailures: 2 })
+    poller.start('exits', 'sh', fakeShell(['a\n', 'b\n']).source)
+    poller.start('gone', 'sh', {
+      shellOutput: vi.fn(async () => {
+        throw Object.assign(new Error('not found'), { status: 404 })
+      })
+    })
+    poller.start('flaky', 'sh', {
+      shellOutput: vi.fn(async () => {
+        throw new Error('reset')
+      })
+    })
+    poller.start('stopped', 'sh', fakeShell(['x'], { exitAfter: Infinity }).source)
+    await tick()
+    poller.stop('stopped')
+    await settle(poller)
+    expect(ended).toEqual([
+      ['gone', '', 0],
+      ['exits', 'a\nb\n', 4]
+    ])
+  })
 })

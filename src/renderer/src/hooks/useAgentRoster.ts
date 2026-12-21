@@ -43,7 +43,7 @@ import {
 import { hostedToolName } from '../../../shared/hosted-tools'
 import { ENGINE_META } from '../../../shared/engine-meta'
 import { useActiveSession } from '../stores/session-store'
-import { engineToolMap } from '../components/chat/tool-registry/engine-tool-maps'
+import { engineToolMap, isShellTool } from '../components/chat/tool-registry/engine-tool-maps'
 import {
   bashMovedToBackground,
   deriveTaskState,
@@ -373,16 +373,17 @@ export function scanAgentTree(
  * `local_bash` record whose `isBackgrounded` is true, at any depth. That flag
  * is exactly "running in the background" — `run_in_background`, or a command
  * moved there later — because a foreground Bash registers `false` whatever its
- * depth (cli.js 2.1.280, S0 probe). Only Claude reports shell lifecycles, so
- * only Claude lists shells, and a reopened session lists none.
+ * depth (cli.js 2.1.280, S0 probe). Claude and opencode report shell lifecycles
+ * (opencode registers only backgrounded ones); a reopened session lists none.
  *
  * The one exception keeps a finished shell while its entry is open in the
  * panel (§6: clicking its row again is how the entry is put away). Its record
  * is gone by then, so it is recognized the way the panel recognizes a
- * background Bash: a terminal event, plus `run_in_background` or the
- * moved-to-background result.
+ * background shell: a terminal event, plus `run_in_background`, the
+ * moved-to-background result, or a notification that says it ran in the background.
  */
 function listShells(opts: {
+  engineId: EngineId
   isHistorical: boolean
   activeTasks: Record<string, ActiveTask>
   openedIds: readonly string[]
@@ -433,7 +434,7 @@ function listShells(opts: {
       toolUseId,
       opts.subagentMessages
     )
-    if (taskBlock?.toolName !== 'Bash') continue
+    if (!taskBlock || !isShellTool(opts.engineId, taskBlock.toolName)) continue
     const background =
       !!taskBlock.toolInput?.run_in_background ||
       bashMovedToBackground({
@@ -758,6 +759,7 @@ export function useAgentRoster(): AgentRoster {
     () =>
       messages
         ? listShells({
+            engineId: engineId ?? 'claude',
             isHistorical: !!isHistorical,
             activeTasks: activeTasks ?? {},
             openedIds: openedTaskToolUseIds ?? NO_IDS,
@@ -766,7 +768,15 @@ export function useAgentRoster(): AgentRoster {
             subagentMessages: subagentMessages ?? NO_BUCKETS
           })
         : [],
-    [messages, subagentMessages, activeTasks, openedTaskToolUseIds, taskNotifications, isHistorical]
+    [
+      messages,
+      subagentMessages,
+      activeTasks,
+      openedTaskToolUseIds,
+      taskNotifications,
+      isHistorical,
+      engineId
+    ]
   )
 
   return useMemo(() => {

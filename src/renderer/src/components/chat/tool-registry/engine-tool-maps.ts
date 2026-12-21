@@ -21,3 +21,8 @@ const ENGINE_TOOL_MAP = {
 export function engineToolMap(engineId: EngineId): EngineToolMap {
   return ENGINE_TOOL_MAP[engineId]
 }
+
+/** The engine's shell tool (`command` kind): Claude's `Bash`, opencode's `shell`/`bash`, … */
+export function isShellTool(engineId: EngineId, toolName: string): boolean {
+  return engineToolMap(engineId).kindOf(toolName) === 'command'
+}

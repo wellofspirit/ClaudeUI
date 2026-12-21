@@ -284,6 +284,8 @@ export function bashMovedToBackground({
 }): boolean {
   if (isHistorical) return false
   if (activeTask?.isBackgrounded === true) return true
+  // opencode's shell notification says so itself (Claude's never carries the flag).
+  if (notification?.isBackgrounded === true) return true
   return (
     !!notification && resultText !== undefined && backgroundBashTaskId(resultText) !== undefined
   )

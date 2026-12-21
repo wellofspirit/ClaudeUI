@@ -665,16 +665,29 @@ describeV2('opencode 2.x contract: the S4 mapper on the production client', () =
       const live = normalizeTranscript(foldOutputs(feed.outputs))
       const cold = await coldTranscript(client, sessionID)
       expect(live).toEqual(cold.transcript)
-      // One run, re-armed by the `running` report and notified again by the second round.
-      expect(
+      // One run, re-armed by the `running` report and notified again by the second round (the
+      // child's background shell is a task of its own, ADR-073 §7: started once, ended once).
+      const lifecycle = (toolUseId: string | undefined) =>
         feed.outputs.flatMap((o) =>
-          o.kind === 'task-started'
+          o.kind === 'task-started' && o.data.toolUseId === toolUseId
             ? [`started ${o.data.runIndex}`]
-            : o.kind === 'task-notification'
+            : o.kind === 'task-notification' && o.notification.toolUseId === toolUseId
               ? [`notified ${o.notification.runIndex}`]
               : []
         )
-      ).toEqual(['started 1', 'notified 1', 'started 1', 'notified 1'])
+      expect(lifecycle(started.toolUseId)).toEqual([
+        'started 1',
+        'notified 1',
+        'started 1',
+        'notified 1'
+      ])
+      const shell = feed.outputs.find(
+        (o) => o.kind === 'task-started' && o.data.taskType === 'local_bash'
+      )
+      expect(lifecycle(shell?.kind === 'task-started' ? shell.data.toolUseId : undefined)).toEqual([
+        'started 1',
+        'notified 1'
+      ])
       expect(live.taskNotifications).toMatchObject([
         { toolUseId: started.toolUseId, status: 'completed', runIndex: 1, isBackgrounded: true }
       ])

@@ -111,7 +111,8 @@ export const EVENT_SOURCES = [
   'packages/schema/src/plugin.ts',
   'packages/schema/src/server-event.ts',
   'packages/schema/src/llm.ts',
-  'packages/schema/src/location.ts'
+  'packages/schema/src/location.ts',
+  'packages/schema/src/shell.ts'
 ]
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')

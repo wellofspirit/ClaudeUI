@@ -85,6 +85,7 @@ import {
 import { goalSyntheticID, goalSyntheticNote, type GoalSyntheticPayload } from './opencode-goal'
 import { callsByChild, type OpencodeChildRows } from './history'
 import { lastWorkIdle, SUPERSEDED_SUMMARY, taskSummary, tokenTotal } from './subagent-run'
+import { BackgroundShellTracker, type BackgroundShell, type ShellEnd } from './background-shells'
 
 // --- Outputs ----------------------------------------------------------------
 
@@ -175,11 +176,15 @@ export type OpencodeMapperOutput =
       readonly denial: PermissionDenialBlock
       readonly ownerToolUseId?: string
     }
-  /** A shell call is running: poll `GET /api/shell/{shellID}/output` for live output (2.x pushes none). */
+  /**
+   * A shell call is running: poll `GET /api/shell/{shellID}/output` for live output (2.x pushes none).
+   * `directory`: the location it runs in (shell routes are location-scoped), when the event named it.
+   */
   | {
       readonly kind: 'shell-started'
       readonly toolUseId: string
       readonly shellID: string
+      readonly directory?: string
       readonly ownerToolUseId?: string
     }
   /**
@@ -611,6 +616,10 @@ export class OpencodeEventMapper {
   private readonly goalRounds = new Map<string, number>()
   /** Epoch ms of the event (or stored row) being applied: the clock of `usage.durationMs`. */
   private at = 0
+  /** The location of the live event being applied (none for a stored row). */
+  private eventDirectory: string | undefined
+  /** Shell calls that run on in the background: `local_bash` roster tasks (ADR-073 §7). */
+  private readonly shells = new BackgroundShellTracker()
   /** Open approval cards: request/form id → the asking session and the call it is about. */
   private readonly approvals = new Map<string, { sessionID: string; callID?: string }>()
   private readonly suggest: OpencodeEventMapperOptions['suggest']
@@ -669,9 +678,12 @@ export class OpencodeEventMapper {
 
   map(event: OpencodeEvent): OpencodeMapperOutput[] {
     if (event.type === 'server.connected') return []
+    // Session-less: matched by shell id (any shell of the server, most of them not ours).
+    if (event.type === 'shell.exited') return this.shellExited(event.data)
     const sessionID = eventSessionID(event)
     if (!sessionID) return []
     this.at = event.created
+    this.eventDirectory = event.location?.directory
     const out: Out = []
     // A re-read's takeovers whose child could not be read back: the feed is live again.
     if (this.takeovers.length > 0) this.settleTakeovers(out)
@@ -1233,6 +1245,7 @@ export class OpencodeEventMapper {
         kind: 'shell-started',
         toolUseId: tool.id,
         shellID: metadata.shellID,
+        ...(this.eventDirectory ? { directory: this.eventDirectory } : {}),
         ...this.ownerOf(tool.message)
       })
     }
@@ -1305,11 +1318,14 @@ export class OpencodeEventMapper {
     const pending = this.pending.get(childID)
     this.pending.delete(childID)
     const at = this.at
+    const directory = this.eventDirectory
     for (const event of pending?.buffer ?? []) {
       this.at = event.created ?? this.at
+      this.eventDirectory = event.location?.directory
       this.apply(child, event, out)
     }
     this.at = at
+    this.eventDirectory = directory
   }
 
   /**
@@ -1602,6 +1618,8 @@ export class OpencodeEventMapper {
         },
         ...this.ownerOf(tool.message)
       })
+    if (outcome.ok && SHELL_TOOL_NAMES.has(tool.name))
+      this.shellBackgrounded(tool, outcome.metadata, out)
     if (!SUBAGENT_TOOL_NAMES.has(tool.name)) return
     const childID =
       tool.childSession ??
@@ -1627,6 +1645,57 @@ export class OpencodeEventMapper {
       out,
       result.result
     )
+  }
+
+  /**
+   * A shell call that settled while its command runs on (`background: true`, or moved there at
+   * its timeout): `metadata.status === 'running'`. Not from `seed()`: a resumed chat lists no
+   * shells (Claude's rule), and nothing would end one whose end was never seen. A feed-gap re-read
+   * registers it (no location then: the session's own is used).
+   */
+  private shellBackgrounded(
+    tool: ToolState,
+    metadata: { readonly [key: string]: unknown } | undefined,
+    out: Out
+  ): void {
+    if (this.seeding || metadata?.status !== 'running' || typeof metadata.shellID !== 'string')
+      return
+    const registered = this.shells.register({
+      shellID: metadata.shellID,
+      toolUseId: tool.id,
+      command: typeof tool.input.command === 'string' ? tool.input.command : '',
+      startedAt: tool.startedAt ?? this.at,
+      ...(this.eventDirectory ? { directory: this.eventDirectory } : {})
+    })
+    if (!registered) return
+    out.push({ kind: 'task-started', data: registered.started })
+    if (registered.ended) out.push({ kind: 'task-notification', notification: registered.ended })
+  }
+
+  /** A shell ended (`shell.exited`, or a status read after a gap): its roster task's notification. */
+  shellExited(end: ShellEnd): OpencodeMapperOutput[] {
+    const notification = this.shells.end(end)
+    return notification ? [{ kind: 'task-notification', notification }] : []
+  }
+
+  /** A shell still running after a gap: its task start again (a disconnect cleared the record). */
+  shellStillRunning(shellID: string): OpencodeMapperOutput[] {
+    const data = this.shells.restart(shellID)
+    return data ? [{ kind: 'task-started', data }] : []
+  }
+
+  /** The background shells not seen ending. */
+  liveShells(): readonly BackgroundShell[] {
+    return this.shells.live()
+  }
+
+  /** The background shell a call ran, running or ended. */
+  backgroundShell(toolUseId: string): BackgroundShell | undefined {
+    return this.shells.ofCall(toolUseId)
+  }
+
+  hasLiveBackgroundShell(): boolean {
+    return this.shells.hasLive()
   }
 
   /** The last text a child said in the run of `toolId`: a background run's result. */
@@ -2134,10 +2203,14 @@ export class OpencodeEventMapper {
 
   private ingestRows(s: SessionState, rows: readonly Session_Message_Info[], out: Out): void {
     this.reading = true
+    // A stored row names no location: never the last live event's.
+    const directory = this.eventDirectory
+    this.eventDirectory = undefined
     try {
       this.ingestRowsInner(s, rows, out)
     } finally {
       this.reading = false
+      this.eventDirectory = directory
     }
   }
 
