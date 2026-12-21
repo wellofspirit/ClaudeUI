@@ -8,6 +8,7 @@ import {
   clipboard,
   crashReporter,
   dialog,
+  nativeTheme,
   powerMonitor
 } from 'electron'
 import { join } from 'path'
@@ -107,6 +108,11 @@ import { relaunchStateDir, relaunchTokenFromArgv } from './services/relaunch/pat
 import { desktopAppUpdateHost } from './services/app-update-host'
 import { setSqliteDriver } from '../core/services/sqlite-driver'
 import { verifierHooksEnabled, VERIFIER_HOOKS_SWITCH } from '../shared/verifier-hooks'
+import {
+  OPAQUE_WINDOW_BACKGROUND,
+  OPAQUE_WINDOW_SWITCH,
+  shouldUseOpaqueWindow
+} from '../shared/opaque-window'
 import { betterSqlite3Driver } from '../core/services/sqlite/better-sqlite3-driver'
 import icon from '../../resources/icon.png?asset'
 
@@ -338,6 +344,12 @@ function createWindow(): void {
   const boot = core
   if (!boot) throw new Error('createWindow() called before bootCore()')
   const isMac = process.platform === 'darwin'
+  // "Reduce transparency" on: skip the transparent window, whose every frame
+  // WindowServer must blend with what lies behind it. See shared/opaque-window.ts.
+  const opaqueWindow = shouldUseOpaqueWindow(
+    process.platform,
+    nativeTheme.prefersReducedTransparency
+  )
 
   // Create the browser window.
   const mainWindow = new BrowserWindow({
@@ -347,11 +359,13 @@ function createWindow(): void {
     minHeight: 400,
     show: false,
     autoHideMenuBar: true,
-    // macOS: transparent + vibrancy for frosted glass, hidden inset title bar
+    // macOS: transparent + vibrancy for frosted glass (opaque when the user
+    // reduces transparency), hidden inset title bar
     ...(isMac
       ? {
-          transparent: true,
-          vibrancy: 'under-window',
+          ...(opaqueWindow
+            ? { backgroundColor: OPAQUE_WINDOW_BACKGROUND }
+            : { transparent: true, vibrancy: 'under-window' as const }),
           titleBarStyle: 'hiddenInset',
           trafficLightPosition: { x: 15, y: 16 }
         }
@@ -367,9 +381,13 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       webviewTag: true,
-      // Carries the verifier opt-in into the renderer process, where the preload
-      // reads it off its own argv. Empty (not omitted) in every normal launch.
-      additionalArguments: verifierHooks ? [VERIFIER_HOOKS_SWITCH] : []
+      // Carries the verifier opt-in and the opaque-window choice into the
+      // renderer process, where the preload reads them off its own argv. Empty
+      // (not omitted) in every normal launch.
+      additionalArguments: [
+        ...(verifierHooks ? [VERIFIER_HOOKS_SWITCH] : []),
+        ...(opaqueWindow ? [OPAQUE_WINDOW_SWITCH] : [])
+      ]
     }
   })
   currentWindow = mainWindow
