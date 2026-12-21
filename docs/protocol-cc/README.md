@@ -10,7 +10,7 @@ Reference documentation for the complete wire protocol between ClaudeUI's SDK ha
 
 ## Verified against
 
-**Tested binary: 2.1.353 (2026-12-20); compatibility floor: 2.1.334.** The version below
+**Tested binary: 2.1.354 (2026-12-22); compatibility floor: 2.1.334.** The version below
 identifies the last readable JavaScript, not the managed install.
 
 ```
@@ -33,6 +33,14 @@ upstream SDK:   @anthropic-ai/claude-code 2.1.334 (Bun 1.4.x standalone binary, 
 > bundle — re-locate by string literal.
 
 The doc should be re-verified each time Claude Code's tested version (`src/shared/harness-manifests/claude.json#tested`) bumps. See `12-maintenance.md` for the drift check workflow.
+
+**2.1.354 (2026-12-22, ADR-127).** Both official macOS builds reject `dictate`; both patched
+builds answer offline. The matcher finds one gate on each of six platforms, landing at +8
+on arm64 and +13 on x64. Public flag names are unchanged. Opus and Sonnet now resolve to
+5.6 in the isolated first-party catalog (13 §13.3). [Upstream](https://github.com/anthropics/claude-code/releases/tag/v2.1.354)
+requires retention for the new default Opus unless the organization is confirmed for zero
+retention with it. Sonnet 5.6 rejects `disabled` and `between_tools` thinking overrides
+in `CLAUDE_CODE_EXTRA_BODY`.
 
 **2.1.353 (2026-12-20, ADR-127).** The official macOS binaries still reject `dictate`.
 The new boolean gate has one match per platform; the patched arm64 and x64 copies answer

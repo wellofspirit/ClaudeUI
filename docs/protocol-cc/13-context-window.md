@@ -6,6 +6,13 @@ because it's reverse-engineered cli.js behavior that drifts with Claude Code's
 tested version (`src/shared/harness-manifests/claude.json#tested`) and ClaudeUI
 replicates it independently.
 
+**2.1.354 (2026-12-22):** The official and patched macOS arm64 `initialize.models` replies
+agree. Compared with 2.1.353, `default` and `opus` resolve to Opus 5.6 and no longer report
+`supportsFastMode` in the isolated first-party probe. `sonnet` resolves to Sonnet 5.6.
+Both have a 1M window, 128K output, medium starting effort and the same pricing as their
+5.5 predecessors ($4/$20 and $2/$10 per million input/output tokens respectively).
+ClaudeUI retains explicit alias effort settings across the move (ADR-074 §8).
+
 **2.1.353 (2026-12-20):** `initialize.models` matched 2.1.346 on the official and patched
 macOS binaries. No model ID or context-anchor drift was found in the arm64 string pool.
 The AOT image does not expose a full source-level pricing or capability table.
@@ -196,19 +203,19 @@ resolve most-specific-first (`claude-fable-5-1` before `claude-fable-5`).
 
 Picker aliases resolve to concrete models via the catalog's `aliases` table
 (`default` + `per_provider` overrides) before the window resolver ever sees
-them. As of 2.1.333 (rows say when a target moved):
+them. First-party defaults as of 2.1.354:
 
-| Alias         | Resolves to (first-party default)                                                                                                                                                                                                                               | Window |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| `fable`       | `claude-fable-5-2` since 2.1.321 (`claude-fable-5-1` before; gateway: `claude-fable-5`)                                                                                                                                                                         | 1M     |
-| `opus`        | `claude-opus-5-5` (gateway: `claude-opus-4-7`; foundry: `claude-opus-4-6` before 2.1.333; `claude-opus-5` before Opus 5.5)                                                                                                                                      | 1M     |
-| `sonnet`      | `claude-sonnet-5-5` since 2.1.285 (vertex/foundry: `claude-sonnet-5-5` since 2.1.333; mantle: `claude-sonnet-5` since 2.1.333; bedrock: `claude-sonnet-4-5`, anthropic_aws/gateway: `claude-sonnet-4-6`; vertex/foundry/mantle were `claude-sonnet-4-5` before) | 1M¹    |
-| `haiku`       | `claude-haiku-5-5` since 2.1.293 (every provider and gateway: `claude-haiku-4-5`)                                                                                                                                                                               | 1M¹    |
-| `<alias>[1m]` | resolved model + `[1m]` suffix                                                                                                                                                                                                                                  | 1M     |
+| Alias         | Resolves to (first-party default)                                                       | Window |
+| ------------- | --------------------------------------------------------------------------------------- | ------ |
+| `fable`       | `claude-fable-5-2` since 2.1.321 (`claude-fable-5-1` before; gateway: `claude-fable-5`) | 1M     |
+| `opus`        | `claude-opus-5-6` since 2.1.354                                                         | 1M     |
+| `sonnet`      | `claude-sonnet-5-6` since 2.1.354                                                       | 1M     |
+| `haiku`       | `claude-haiku-5-5` since 2.1.293 (every provider and gateway: `claude-haiku-4-5`)       | 1M¹    |
+| `<alias>[1m]` | resolved model + `[1m]` suffix                                                          | 1M     |
 
-¹ first-party; the bedrock, anthropic_aws and gateway sonnet targets and every per-provider haiku
-target are 200K models (row 4's kelp_forest override may apply to sonnet-4-6). The window of the
-2.1.333 vertex/foundry/mantle sonnet targets was not re-derived.
+¹ Haiku 4.5 has a 200K window. Availability of 5.6 depends on account, provider and region:
+Enterprise requires admin enablement, Mantle lacks 5.6 and some Bedrock regions retain older
+targets. Use the live `resolvedModel` when available (ADR-100).
 
 ## 13.4 ClaudeUI's mirror
 
