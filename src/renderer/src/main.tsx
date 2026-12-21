@@ -11,6 +11,7 @@ import { startDesktopSync } from './sync/desktop-transport'
 import { installVerifierHooks } from './utils/verifier-hooks'
 import { restoreAfterRelaunch } from './lib/restore-state'
 import { startProjectionAudit } from './utils/projection-audit'
+import { installBackgroundMotionPause } from './lib/background-motion'
 
 // Global error handlers — forward uncaught renderer errors to the main process log file
 window.onerror = (message, source, lineno, colno, error): void => {
@@ -59,6 +60,9 @@ startDesktopSync((snapshot, isResync) => {
 // can never hand out a canonical state whose fold has not been wired, and before
 // render so a `page.evaluate` racing the first paint still finds it.
 installVerifierHooks()
+
+// Looping animations hold still while the window is in the background.
+installBackgroundMotionPause()
 
 // Hydrate persisted config from ~/.claude/ui/config.json, then render
 const configHydrated = hydrateConfigFromDisk()

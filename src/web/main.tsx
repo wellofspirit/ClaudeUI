@@ -35,11 +35,14 @@ import { decideAuthEntry, type PasswordParams } from './auth-entry'
 import { pageSessionStorage, reloadOnBuildChange, takeStashedRestore } from './build-reload'
 import type { FullStateSnapshot, RemoteAuthInfo, RemoteAuthMethod } from '../shared/remote-protocol'
 import { restoreCachedTheme } from '@renderer/lib/theme'
+import { installBackgroundMotionPause } from '@renderer/lib/background-motion'
 
 // Before the first paint: the sign-in screens render before the snapshot that
 // carries the theme, and should match what a reconnect shows (data-theme
 // outlives the app unmounting).
 restoreCachedTheme()
+// Looping animations hold still while the tab or browser window is in the background.
+installBackgroundMotionPause()
 
 // The CHANNEL key and a one-time enrollment token ride the URL fragment.
 // Browsers never send the fragment to the server, so neither ever appears in the
