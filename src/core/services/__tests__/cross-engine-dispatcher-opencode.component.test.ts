@@ -1293,8 +1293,8 @@ describe('opencode target — stop, timeout, abort', () => {
     expect(next.text).toBe('target answer')
   })
 
-  it('a Stop pressed on the card ENDS the X-Agent: row stopped, lease released, its opencode session deleted, never resumed', async () => {
-    const removed = vi.fn(async () => {})
+  it('a Stop pressed on the card: row stopped, lease released, its opencode session kept; a message continues that session', async () => {
+    const removed = vi.fn(async () => true)
     const { dispatcher, client, fake, ledger, serverManager } = makeHarness({
       removeHarnessState: removed
     })
@@ -1309,17 +1309,19 @@ describe('opencode target — stop, timeout, abort', () => {
     await tick()
 
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
-    expect(removed).toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'opencode', harnessRef: 'oc-sess-1' })
-    )
+    expect(removed).not.toHaveBeenCalled()
     expect(client.interrupt).toHaveBeenCalledWith('oc-sess-1')
     expect(serverManager.releaseIfCurrent).toHaveBeenCalled()
-    const again = await dispatcher.dispatch(
-      { engine: 'opencode', prompt: 'b', sessionId: 'oc-sess-1' },
-      makeCtx()
-    )
-    expect(again.isError).toBe(true)
-    expect(again.text).toContain('Unknown dispatch session')
+    const created = client.createSession.mock.calls.length
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('opencode', 'oc-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'routing-1', engine: 'claude', title: 'Boss' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('idle'))
+    expect(client.getSession).toHaveBeenCalledWith('oc-sess-1')
+    expect(client.createSession).toHaveBeenCalledTimes(created)
   })
 
   it("the caller's abort cancels the turn", async () => {
@@ -2706,8 +2708,8 @@ describe('opencode target — a Stop before the turn starts (review S9 #1)', () 
     expect(emitted(ctx, 'session:approval-request')).toHaveLength(0)
   })
 
-  it('a CARD Stop while the prompt POST is in flight ends the X-Agent: its session is removed even though the POST has not settled', async () => {
-    const removed = vi.fn(async () => {})
+  it('a CARD Stop while the prompt POST is in flight stops the X-Agent and keeps its session; what the late POST starts is interrupted', async () => {
+    const removed = vi.fn(async () => true)
     const { dispatcher, client, ledger } = makeHarness({ removeHarnessState: removed })
     let admit!: () => void
     const admitted = new Promise<void>((resolve) => (admit = resolve))
@@ -2727,13 +2729,56 @@ describe('opencode target — a Stop before the turn starts (review S9 #1)', () 
     await tick()
 
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
-    expect(removed).toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'opencode', harnessRef: 'oc-sess-1' })
-    )
-    // The POST settling afterwards harms nothing (the session it names is going away).
+    expect(removed).not.toHaveBeenCalled()
+    // The session lives on, so an execution the POST starts afterwards must not run on.
+    client.interrupt.mockClear()
     admit()
     await tick(6)
+    expect(client.interrupt).toHaveBeenCalledWith('oc-sess-1')
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
+  })
+
+  it('a message sent while that late POST is awaited starts its run only after the old stop is over', async () => {
+    const { dispatcher, client, ledger, fake } = makeHarness()
+    fake.setDefault({ hold: true })
+    let admit!: () => void
+    const admitted = new Promise<void>((resolve) => (admit = resolve))
+    const real = client.prompt.getMockImplementation()!
+    client.prompt.mockImplementationOnce(async (sessionID, input) => {
+      await admitted
+      return real(sessionID, input)
+    })
+    const running = dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'x' },
+      makeCtx({ toolUseId: 'tu-1' })
+    )
+    await tick()
+    dispatcher.stopDispatch('tu-1', 'routing-1')
+    await running
+    const message = dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('opencode', 'oc-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'routing-1', engine: 'claude', title: 'Boss' }
+    })
+    await tick(6)
+    expect(client.prompt).toHaveBeenCalledTimes(1)
+    client.interrupt.mockClear()
+    const order: string[] = []
+    const interrupt = client.interrupt.getMockImplementation()!
+    client.interrupt.mockImplementation(async (id) => {
+      order.push('interrupt')
+      return interrupt(id)
+    })
+    client.prompt.mockImplementation(async (sessionID, input) => {
+      order.push('prompt')
+      return real(sessionID, input)
+    })
+    admit()
+    expect(await message).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(order).toContain('prompt'))
+    await tick(6)
+    // The old stop's interrupts, then the new run, which nothing interrupts.
+    expect(order.slice(-2)).toEqual(['interrupt', 'prompt'])
   })
 
   it('an ask from a session whose run is over is never carded or judged', async () => {

@@ -553,6 +553,7 @@ export class ClaudeTargets {
           // continuation re-spawns it with `--resume`.
           endState = 'interrupted'
           entry.abortController.abort()
+          this.host.trackRelease(entry.ledgerId, entry.query.exited)
           if (entry.sessionId) {
             this.host.dismissPendingForTarget(entry.sessionId)
             this.host.targets.delete(entry.sessionId)
@@ -586,6 +587,7 @@ export class ClaudeTargets {
         if (winner.kind === 'err') {
           endState = 'failed'
           entry.abortController.abort()
+          this.host.trackRelease(entry.ledgerId, entry.query.exited)
           if (entry.sessionId) {
             this.host.dismissPendingForTarget(entry.sessionId)
             this.host.targets.delete(entry.sessionId)

@@ -17,7 +17,7 @@ export interface FakeDispatchLedger extends DispatchLedgerStore {
   readonly rows: Map<string, DispatchTargetRow>
   /** `create:<harnessRef>` and `update:<id>` in call order. */
   readonly log: string[]
-  /** Ids of `running` rows another live instance owns (what `ownedByOtherLiveInstance` answers). */
+  /** Ids of rows another live instance owns (what `ownedByOtherLiveInstance` answers). */
   readonly foreignOwned: Set<string>
   /** What `spend` answers for a harness id (default none). */
   spendByHarnessRef: Map<string, { costUsd: number; unpricedTurns: number }>
@@ -72,12 +72,21 @@ export function makeFakeDispatchLedger(): FakeDispatchLedger {
     update(id: string, patch: DispatchTargetPatch) {
       const row = rows.get(id)
       if (!row) return
-      // `stopped` is final, as in the store (db.ts updateDispatchTarget): a late turn state is dropped.
+      // As in the store (db.ts updateDispatchTarget): `ended` is final, `stopped` takes `ended` only.
       const { state: _late, ...kept } = patch
-      rows.set(id, { ...row, ...(row.state === 'stopped' ? kept : patch) })
+      const refused = row.state === 'ended' || (row.state === 'stopped' && patch.state !== 'ended')
+      rows.set(id, { ...row, ...(refused ? kept : patch) })
       log.push(`update:${id}`)
     },
-    ownedByOtherLiveInstance: (id) => foreignOwned.has(id) && rows.get(id)?.state === 'running',
+    reopen(id: string) {
+      const row = rows.get(id)
+      if (row?.state !== 'stopped') return false
+      rows.set(id, { ...row, state: 'interrupted' })
+      log.push(`reopen:${id}`)
+      return true
+    },
+    releaseOwner: (id) => void log.push(`releaseOwner:${id}`),
+    ownedByOtherLiveInstance: (id) => foreignOwned.has(id),
     spend: (harnessRef) => spendByHarnessRef.get(harnessRef) ?? { costUsd: 0, unpricedTurns: 0 }
   }
 }

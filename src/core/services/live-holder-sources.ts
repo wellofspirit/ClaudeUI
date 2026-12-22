@@ -19,7 +19,7 @@ import type { ISession } from '../providers/ISession'
 import type { CanonicalState } from '../shared/sync/state'
 import type { EngineId } from '../../shared/types'
 import { isEngineId } from '../../shared/engine-label'
-import type { DispatchTargetRow } from './dispatch-target-ledger'
+import { isOverState, type DispatchTargetRow } from './dispatch-target-ledger'
 import type {
   HolderSources,
   SessionHolderSource,
@@ -132,7 +132,7 @@ export function createHolderSources(deps: LiveHolderDeps): HolderSources {
       }
       for (const row of rows.values()) {
         // A row naming an engine this build does not ship holds nothing.
-        if (liveIds.has(row.id) || row.state === 'stopped' || !isEngineId(row.engine)) continue
+        if (liveIds.has(row.id) || isOverState(row.state) || !isEngineId(row.engine)) continue
         out.push({
           id: row.id,
           engine: row.engine,

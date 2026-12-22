@@ -955,6 +955,7 @@ export class PiTargets {
         ownerToolUseId: () => entry.ctx.toolUseId,
         emit: () => entry.ctx.emit,
         exitMessage: 'pi target process exited unexpectedly',
+        onStartFailed: (exited) => this.host.trackRelease(row.id, exited),
         logTag: 'CrossEngineDispatcher',
         now: () => this.host.now()
       })

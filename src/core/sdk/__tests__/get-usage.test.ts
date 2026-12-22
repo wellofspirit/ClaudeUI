@@ -8,6 +8,7 @@
  * `behaviors` section, which nothing in the app reads (docs/protocol-cc/
  * 07-control-outbound.md, `get_usage`).
  */
+import { EventEmitter } from 'node:events'
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
@@ -32,7 +33,7 @@ function buildHandle(): {
   const handle = makeHandle(
     new MessageQueue(),
     control,
-    {} as unknown as ChildProcess,
+    new EventEmitter() as ChildProcess,
     {},
     Promise.resolve({}),
     new WireLog(),

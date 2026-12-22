@@ -13,7 +13,10 @@ import {
   closeDb,
   dispatchTargetSpend,
   dispatchTargetsByParent,
-  dispatchTargetsNotStopped,
+  dispatchTargetOwnerOf,
+  dispatchTargetsNotEnded,
+  releaseDispatchTargetOwner,
+  reopenDispatchTarget,
   getDispatchTarget,
   getDispatchTargetByHarnessRef,
   getSessionRef,
@@ -328,7 +331,7 @@ describe('dispatch_target DAO', () => {
     expect(raw).toEqual({ owner_pid: null, owner_boot: null })
   })
 
-  it('stopped is final: a later state or owner write (a run ending in another instance) is ignored', () => {
+  it('stopped ignores a later state or owner write (a run ending in another instance)', () => {
     insertDispatchTarget(row({ id: 's-000001', harnessRef: 'a', state: 'stopped' }), db)
     updateDispatchTarget('s-000001', { state: 'idle', lastActiveAt: 9 }, db)
     expect(getDispatchTarget('s-000001', db)).toMatchObject({ state: 'stopped', lastActiveAt: 9 })
@@ -341,7 +344,32 @@ describe('dispatch_target DAO', () => {
     expect(raw).toEqual({ owner_pid: null, owner_boot: null })
   })
 
-  it('lists every row not ended on purpose (the boot sweep’s candidates)', () => {
+  it('only reopen, or the end, takes a row out of stopped; ended is final', () => {
+    const OWNER = { pid: 7, boot: 'me' }
+    const state = (id: string): string | undefined => getDispatchTarget(id, db)?.state
+    insertDispatchTarget(row({ id: 's-000001', harnessRef: 'a', state: 'stopped' }), db)
+    insertDispatchTarget(row({ id: 's-000002', harnessRef: 'b', state: 'idle' }), db)
+    expect(reopenDispatchTarget('s-000002', OWNER, db)).toBe(false)
+    expect(state('s-000002')).toBe('idle')
+    expect(reopenDispatchTarget('s-000001', OWNER, db)).toBe(true)
+    expect(state('s-000001')).toBe('interrupted')
+    // Held before its process starts, and given up only by its holder.
+    expect(dispatchTargetOwnerOf('s-000001', db)).toEqual(OWNER)
+    releaseDispatchTargetOwner('s-000001', 'someone-else', db)
+    expect(dispatchTargetOwnerOf('s-000001', db)).toEqual(OWNER)
+    releaseDispatchTargetOwner('s-000001', 'me', db)
+    expect(dispatchTargetOwnerOf('s-000001', db)).toBeNull()
+    updateDispatchTarget('s-000001', { state: 'stopped' }, db)
+    updateDispatchTarget('s-000001', { state: 'ended' }, db)
+    // Read back as itself, never as the `failed` an unknown state falls to (that one is resumable).
+    expect(state('s-000001')).toBe('ended')
+    expect(reopenDispatchTarget('s-000001', OWNER, db)).toBe(false)
+    for (const next of ['running', 'idle', 'stopped', 'failed'] as const)
+      updateDispatchTarget('s-000001', { state: next }, db)
+    expect(state('s-000001')).toBe('ended')
+  })
+
+  it('lists every row whose session may still exist, stopped ones too (the boot sweep’s candidates)', () => {
     insertDispatchTarget(row({ id: 's-000001', harnessRef: 'a', state: 'running' }), db)
     insertDispatchTarget(
       row({ id: 's-000002', harnessRef: 'b', state: 'idle', parentSessionId: 'p2' }),
@@ -355,9 +383,14 @@ describe('dispatch_target DAO', () => {
       row({ id: 's-000004', harnessRef: 'd', state: 'interrupted', parentSessionId: 'p4' }),
       db
     )
-    expect(dispatchTargetsNotStopped(db).map((r) => r.id)).toEqual([
+    insertDispatchTarget(
+      row({ id: 's-000005', harnessRef: 'e', state: 'ended', parentSessionId: 'p5' }),
+      db
+    )
+    expect(dispatchTargetsNotEnded(db).map((r) => r.id)).toEqual([
       's-000001',
       's-000002',
+      's-000003',
       's-000004'
     ])
   })
@@ -543,6 +576,20 @@ describe('the store and the hide predicate (singleton DB)', () => {
       dispatchLedger.update(theirs.id, { state: 'idle' })
       expect(dispatchLedger.ownedByOtherLiveInstance(theirs.id, () => true)).toBe(false)
       expect(dispatchLedger.ownedByOtherLiveInstance('s-nothing', () => true)).toBe(false)
+    })
+
+    it('a row stopped while another instance runs it stays that instance’s until its run is over', () => {
+      const theirs = dispatchLedger.create(input('sess-foreign'))
+      updateDispatchTarget(theirs.id, { owner: { pid: 777_005, boot: 'sibling-boot' } })
+      dispatchLedger.update(theirs.id, { state: 'stopped' })
+      expect(dispatchLedger.ownedByOtherLiveInstance(theirs.id, () => true)).toBe(true)
+      // Its turn ends (nudges may follow): still its. Our own release is not its end either.
+      dispatchLedger.update(theirs.id, { state: 'idle' })
+      dispatchLedger.releaseOwner(theirs.id)
+      expect(dispatchLedger.ownedByOtherLiveInstance(theirs.id, () => true)).toBe(true)
+      releaseDispatchTargetOwner(theirs.id, 'sibling-boot')
+      expect(dispatchLedger.ownedByOtherLiveInstance(theirs.id, () => true)).toBe(false)
+      expect(dispatchLedger.get(theirs.id)?.state).toBe('stopped')
     })
 
     it('a Stop is not written over by a late turn state from another instance', () => {

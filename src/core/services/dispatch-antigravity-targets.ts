@@ -97,7 +97,8 @@ export class AntigravityTargets {
   private readonly exits = new Map<string, Promise<boolean>>()
   constructor(private readonly host: DispatchTargetHost) {}
 
-  release(entry: AgyTargetEntry): void {
+  /** Settles true once the process is really gone, false when that cannot be known. */
+  release(entry: AgyTargetEntry): Promise<boolean> {
     entry.settled?.('Antigravity target released')
     entry.runner.dispose()
     const exit = entry.runner.exited.then(
@@ -108,15 +109,17 @@ export class AntigravityTargets {
     void exit.then((ok) => {
       if (ok && this.exits.get(entry.ledgerId) === exit) this.exits.delete(entry.ledgerId)
     })
+    return exit
   }
   private async exited(id: string): Promise<boolean> {
     const pending = this.exits.get(id)
     return !pending || (await settledWithin(pending, EXIT_WAIT_MS)) === true
   }
+  /** True once the target's folder is gone; false when that is left to its process's real exit. */
   async removeAfterExit(
     row: Pick<DispatchTargetRow, 'engine' | 'id' | 'harnessRef'>
-  ): Promise<void> {
-    const remove = () =>
+  ): Promise<boolean> {
+    const remove = (): Promise<boolean> =>
       this.host.deps.removeHarnessState?.(row) ??
       removeHarnessState(row, { home: this.host.deps.agyTargetHome })
     const exit = this.exits.get(row.id)
@@ -135,9 +138,9 @@ export class AntigravityTargets {
             `Delayed cleanup of ${row.id} failed: ${errText(err)}`
           )
         )
-      return
+      return false
     }
-    await remove()
+    return await remove()
   }
 
   async resolveAndRunAntigravity(req: DispatchRequest, ctx: RunContext): Promise<DispatchResult> {
@@ -211,7 +214,7 @@ export class AntigravityTargets {
             ['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? ''))
         ) {
           // Do not ever resume from a replacement at this path. Never delete a linked directory.
-          this.host.ledgerSet(id, { state: 'stopped' })
+          this.host.ledgerSet(id, { state: 'ended' })
           throw new Error(
             'The Antigravity target directory is missing or unsafe. Start a new X-Agent with dispatch_agent.'
           )

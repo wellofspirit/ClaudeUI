@@ -307,8 +307,7 @@ describe('Antigravity target — approval forwarding', () => {
         expect(result.text).toContain('gate tripped')
       }
       expect(f.dispose).toHaveBeenCalled()
-      if (boundary === 'stop')
-        await vi.waitFor(() => expect(existsSync(f.opt().geminiDir!)).toBe(false))
+      expect(existsSync(f.opt().geminiDir!)).toBe(true)
     }
   )
 })
@@ -393,8 +392,12 @@ it('records before prompting, meters each answer once under its parent, releases
   ).toContainEqual({ name: 'echo', origin: 'stored' })
   expect(f.dispatcher.stopDispatch('outer', 'origin')).toBe(true)
   await next
-  await vi.waitFor(() => expect(existsSync(dir)).toBe(false))
+  // The user's Stop keeps the conversation; deleting the parent removes it.
   expect(f.ledger.get(row.id)?.state).toBe('stopped')
+  expect(existsSync(dir)).toBe(true)
+  f.dispatcher.endParent('origin')
+  await vi.waitFor(() => expect(f.ledger.get(row.id)?.state).toBe('ended'))
+  expect(existsSync(dir)).toBe(false)
   expect(getAgyConversationMeta(ROOT)).toBeUndefined()
 })
 
@@ -532,7 +535,7 @@ it('permanently closes a row whose resume folder is missing', async () => {
     isError: true,
     text: expect.stringContaining('Start a new X-Agent')
   })
-  expect(f.ledger.rowFor('antigravity', ROOT)?.state).toBe('stopped')
+  expect(f.ledger.rowFor('antigravity', ROOT)?.state).toBe('ended')
   expect((await f.launch(ROOT)).isError).toBe(true)
   expect(f.start).toHaveBeenCalledTimes(1)
 })
@@ -562,7 +565,9 @@ it.each(['foreign', 'unreadable'])(
       throw Error('locked')
     })
     f.dispatcher.endParent('origin')
-    expect(f.ledger.get(row.id)?.state).toBe(owner === 'foreign' ? 'stopped' : 'idle')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    // Not `ended`: the folder is still there, and the next start's sweep looks at it again.
+    expect(f.ledger.get(row.id)?.state).toBe('stopped')
     expect(existsSync(dir)).toBe(true)
   }
 )
@@ -580,7 +585,7 @@ it('keeps the folder past the exit deadline, then reclaims it on confirmed exit'
   const dir = f.opt().geminiDir!
   vi.useFakeTimers()
   try {
-    f.dispatcher.stopDispatch('outer', 'origin')
+    f.dispatcher.endParent('origin')
     await run
     await vi.advanceTimersByTimeAsync(10_001)
     expect(existsSync(dir)).toBe(true)
@@ -590,6 +595,7 @@ it('keeps the folder past the exit deadline, then reclaims it on confirmed exit'
   }
   signalExit()
   await vi.waitFor(() => expect(existsSync(dir)).toBe(false))
+  await vi.waitFor(() => expect(f.ledger.rowFor('antigravity', ROOT)?.state).toBe('ended'))
 })
 
 it('rolls a failed insert back after confirmed exit, never before', async () => {

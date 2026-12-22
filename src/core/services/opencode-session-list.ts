@@ -260,16 +260,22 @@ export function refreshOpencodeSessionList(
 // ── Deletions that wait for a server ────────────────────────────────────────
 
 /** Sessions to delete the next time a server is reachable (in memory; a quit forgets them). */
-const pendingDeletes = new Set<string>()
+const pendingDeletes = new Map<string, (() => void) | undefined>()
+
+function deletedPending(sessionId: string): void {
+  const onDeleted = pendingDeletes.get(sessionId)
+  pendingDeletes.delete(sessionId)
+  onDeleted?.()
+}
 
 /** Delete every queued session through `client`; a failure keeps it queued, a 404 means it is gone. */
 async function drainPendingDeletes(client: Pick<OpencodeClient, 'deleteSession'>): Promise<void> {
-  for (const sessionId of [...pendingDeletes]) {
+  for (const sessionId of [...pendingDeletes.keys()]) {
     try {
       await client.deleteSession(sessionId)
-      pendingDeletes.delete(sessionId)
+      deletedPending(sessionId)
     } catch (err) {
-      if ((err as { status?: number } | null)?.status === 404) pendingDeletes.delete(sessionId)
+      if ((err as { status?: number } | null)?.status === 404) deletedPending(sessionId)
       else
         logger.debug(
           'OpencodeSessionList',
@@ -284,10 +290,10 @@ async function drainPendingDeletes(client: Pick<OpencodeClient, 'deleteSession'>
  * boot sweep, which must not spin up opencode just to tidy a session (the dispatch
  * session is hidden by its title meanwhile). Goes through a server that is already
  * running now, else waits: every successful list refresh (the sidebar's first listing
- * included) delivers the queue. Never throws.
+ * included) delivers the queue. `onDeleted` runs once the session is really gone. Never throws.
  */
-export function deleteOpencodeSessionWhenServerUp(sessionId: string): void {
-  pendingDeletes.add(sessionId)
+export function deleteOpencodeSessionWhenServerUp(sessionId: string, onDeleted?: () => void): void {
+  pendingDeletes.set(sessionId, onDeleted)
   void (async () => {
     let conn: ServerConnection | null = null
     try {

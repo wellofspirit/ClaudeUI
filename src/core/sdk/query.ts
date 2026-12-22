@@ -901,7 +901,7 @@ export function isCleanExit(
 export function makeHandle(
   queue: MessageQueue,
   control: ControlChannel,
-  _child: ChildProcess,
+  child: ChildProcess,
   options: QueryOptions,
   initResponse: Promise<Record<string, unknown>>,
   wireLog: WireLog,
@@ -913,6 +913,13 @@ export function makeHandle(
     return Array.isArray(v) ? (v as T[]) : []
   }
   const handle: QueryHandle = {
+    exited: new Promise<void>((resolve) => {
+      child.once('exit', () => resolve())
+      // Also emitted when a live child could not be signalled: only a spawn that failed has no pid.
+      child.once('error', () => {
+        if (child.pid === undefined) resolve()
+      })
+    }),
     [Symbol.asyncIterator](): AsyncIterator<SDKMessage> {
       return {
         next: () => queue.next(),

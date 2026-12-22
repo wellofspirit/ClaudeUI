@@ -32,14 +32,14 @@ import { logger } from './logger'
 
 /**
  * A finished row as the status the card understands. `interrupted` has no terminal status
- * of its own on the wire, and `stopped` would read as "never resumed" for an X-Agent that
- * can be: it is the neutral `unfinished` (ADR-073 §5), and the summary says what happened.
+ * of its own on the wire, and `stopped` would say the user stopped an X-Agent they did not: it is the neutral `unfinished` (ADR-073 §5), and the summary says what happened.
  */
 function terminalOf(row: DispatchTargetRow): TaskNotification['status'] {
   switch (row.state) {
     case 'failed':
       return 'failed'
     case 'stopped':
+    case 'ended':
       return 'stopped'
     case 'interrupted':
       return 'unfinished'
@@ -53,7 +53,9 @@ function summaryOf(row: DispatchTargetRow): string {
     case 'failed':
       return 'The X-Agent failed.'
     case 'stopped':
-      return 'The X-Agent was stopped.'
+      return 'The X-Agent was stopped. It can be continued with a message.'
+    case 'ended':
+      return 'The X-Agent was stopped and its session was deleted.'
     case 'interrupted':
       return 'The X-Agent was interrupted before it finished (the app closed or its parent session cancelled). It can be resumed.'
     default:

@@ -109,7 +109,9 @@ describe('the sentences of the other ends', () => {
   })
 
   it('stopped and interrupted', () => {
-    expect(stoppedResultText('rev')).toBe('X-Agent rev was stopped by the user.')
+    expect(stoppedResultText('rev')).toMatch(
+      /^X-Agent rev was stopped by the user\. .*session_message continues it\. .*only if the user wants/
+    )
     expect(interruptedResultText('rev', 's-abc123')).toBe(
       'X-Agent rev was interrupted when ClaudeUI quit; continue it by messaging it with session_message (session: "rev" or "s-abc123").'
     )
