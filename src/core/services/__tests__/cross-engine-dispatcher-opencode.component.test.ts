@@ -3189,6 +3189,35 @@ describe('opencode target — the X-Agent ledger (ADR-105)', () => {
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('failed')
   })
 
+  // #127: a message carries no model, so the default for NEW X-Agents must decide neither whether
+  // an existing one comes back nor which model its turn is recorded under.
+  it.each([
+    ['no default model', { allowedModels: ['openai/gpt-5'] }],
+    [
+      'a default outside the allowlist',
+      { allowedModels: ['openai/gpt-5'], defaultModel: 'anthropic/claude-x' }
+    ]
+  ])('a resume runs and is recorded on its own model with %s', async (_, cfg) => {
+    const { dispatcher, client, recorded } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg })
+    })
+    const ctx = makeCtx({ fromRoutingId: 'parent-A' })
+    const first = await dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'a', model: 'openai/gpt-5' },
+      ctx
+    )
+    dispatcher.disposeFor('parent-A')
+    await tick(5)
+
+    const again = await dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'b', sessionId: first.sessionId },
+      ctx
+    )
+    expect(again.isError).toBeUndefined()
+    expect(client.getSession).toHaveBeenCalledTimes(1)
+    expect(recorded.map((event) => event.modelId)).toEqual(['gpt-5', 'gpt-5'])
+  })
+
   it('a resumed model that left the allowlist is refused, with no session read', async () => {
     const policy: { allowed?: string[] } = {}
     const { dispatcher, client } = makeHarness({
@@ -3917,7 +3946,7 @@ describe('opencode target — a steered message is answered or sent again', () =
   const FROM = { routingId: 'routing-1', engine: 'claude' as const, title: 'Boss' }
   const FRAME = 'Message from "Boss", the session that dispatched you, acting for the user:\n\n'
 
-  async function launched() {
+  async function launched(over: Partial<DispatcherDeps> = {}) {
     const events: Array<{ channel: string; data: Record<string, unknown> }> = []
     const h = makeHarness({
       requireHandBack: true,
@@ -3928,7 +3957,8 @@ describe('opencode target — a steered message is answered or sent again', () =
         session: () => ({ getAutonomyMode: () => 'default', getMessages: () => [] }),
         emit: (_id, channel, data) =>
           events.push({ channel, data: data as Record<string, unknown> })
-      }
+      },
+      ...over
     })
     h.fake.setDefault({ hold: true })
     const ctx = makeCtx({ toolUseId: 'toolu_parent' })
@@ -3972,6 +4002,43 @@ describe('opencode target — a steered message is answered or sent again', () =
     t.fake.finish('oc-sess-1')
     await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
     expect(t.prompts()).toHaveLength(3)
+  })
+
+  it('a run on the live target keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+    const gate: { release: () => void } = { release: () => {} }
+    const cfg: { dispatch: Record<string, unknown> } = {
+      dispatch: { defaultModel: 'openai/gpt-5' }
+    }
+    const t = await launched({
+      loadEngineConfig: () => cfg,
+      parents: {
+        session: () => ({ getAutonomyMode: () => 'default', getMessages: () => [] }),
+        emit: () => {},
+        deliver: () =>
+          new Promise((resolve) => {
+            gate.release = () => resolve({ result: 'delivered' })
+          })
+      }
+    })
+    t.dispatcher.handBackFromOpencode('oc-sess-1', 'the report', undefined)
+    t.fake.finish('oc-sess-1')
+    await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+    cfg.dispatch = { defaultModel: 'anthropic/claude-x', allowedModels: ['anthropic/claude-x'] }
+    expect(await t.message('refused')).toEqual({
+      kind: 'refused',
+      text: 'Model "openai/gpt-5" is not in the user-configured allowlist for opencode dispatch. Allowed models: anthropic/claude-x'
+    })
+    cfg.dispatch = { defaultModel: 'anthropic/claude-x' }
+    expect(await t.message('go on')).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(t.prompts().at(-1)).toContain(`${FRAME}go on`))
+    gate.release()
+    t.dispatcher.handBackFromOpencode('oc-sess-1', 'second', undefined)
+    t.fake.finish('oc-sess-1')
+    await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+    // The live session was used: never read again.
+    expect(t.client.getSession).not.toHaveBeenCalled()
+    expect(t.recorded.map((event) => event.modelId)).toEqual(['gpt-5', 'gpt-5'])
   })
 
   it('a steer promoted into the execution before the report is ANSWERED: not taken back, no run 2', async () => {

@@ -748,6 +748,8 @@ export interface ClaudeTargetEntry extends TargetLedgerFields {
   sessionId: string | null
   fromRoutingId: string
   cwd: string
+  /** The model this target was created with; a continuation keeps it. */
+  model: string
   channel: ClaudeInputChannel
   query: QueryHandle
   iterator: AsyncIterator<SDKMessage>

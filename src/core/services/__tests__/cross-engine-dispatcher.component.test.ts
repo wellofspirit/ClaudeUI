@@ -6511,6 +6511,73 @@ describe('X-Agent ledger — resume review fixes (ADR-105)', () => {
     expect(target.spawnCalls).toHaveLength(1)
   })
 
+  // A message carries no model: what the settings name as the default for NEW X-Agents (nothing, or
+  // a model the allowlist refuses, #127) must not decide whether an existing one comes back.
+  it.each([
+    ['no default model', { allowedModels: ['haiku'] }],
+    ['a default outside the allowlist', { allowedModels: ['haiku'], defaultModel: 'sonnet' }]
+  ])('Claude: a message resumes a finished target on its own model with %s', async (_, cfg) => {
+    const target = makeFakeClaudeTarget()
+    const { dispatcher, ledger } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg }),
+      spawnClaudeQuery: target.spawnClaudeQuery
+    })
+    const ctx = makeCtx({ fromEngine: 'opencode', fromRoutingId: 'parent-A', toolUseId: 'tu-1' })
+    const first = dispatcher.dispatch({ engine: 'claude', prompt: 'one', model: 'haiku' }, ctx)
+    await tick()
+    target.push({ type: 'system', subtype: 'init', session_id: 'claude-sess-1' } as SDKMessage)
+    target.push(resultMsg({ session_id: 'claude-sess-1' }))
+    await first
+    dispatcher.disposeFor('parent-A')
+
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('claude', 'claude-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'parent-A', engine: 'opencode', title: 'P' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    expect(target.spawnCalls[1]).toMatchObject({ resume: 'claude-sess-1', model: 'haiku' })
+  })
+
+  it.each([
+    ['no default model', { allowedModels: ['openai-codex/gpt-5.6-luna'] }],
+    [
+      'a default outside the allowlist',
+      { allowedModels: ['openai-codex/gpt-5.6-luna'], defaultModel: 'openai-codex/other' }
+    ]
+  ])('pi: a message resumes a finished target on its own model with %s', async (_, cfg) => {
+    const pi = makeFakePiTarget({ sessionId: 'pi-sess-A' })
+    const { dispatcher, ledger } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg }),
+      spawnPiTarget: pi.spawnPiTarget
+    })
+    const ctx = makeCtx({ fromEngine: 'claude', fromRoutingId: 'parent-A', toolUseId: 'tu-1' })
+    const p = dispatcher.dispatch(
+      { engine: 'pi', prompt: 'one', model: 'openai-codex/gpt-5.6-luna' },
+      ctx
+    )
+    await tick()
+    pi.pushEvent(piAssistantMessageEnd({ text: 'x' }))
+    pi.pushEvent(PI_AGENT_SETTLED)
+    await p
+    dispatcher.disposeFor('parent-A')
+
+    const row = ledger.rowFor('pi', 'pi-sess-A')!
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: row.id,
+      text: 'go on',
+      from: { routingId: 'parent-A', engine: 'claude', title: 'P' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    expect(pi.spawnCalls).toHaveLength(2)
+    // Both processes were set to it (`set_model`), whatever the settings name now.
+    const models = pi.client.request.mock.calls
+      .map((c: unknown[]) => c[0] as { type?: string; modelId?: string })
+      .filter((cmd) => cmd.type === 'set_model')
+      .map((cmd) => cmd.modelId)
+    expect(models).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna'])
+  })
+
   it('pi: a resumed model that left the allowlist is refused too', async () => {
     const pi = makeFakePiTarget({ sessionId: 'pi-sess-A' })
     const policy: { allowed?: string[] } = {}
@@ -11711,6 +11778,43 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
       expect(t.target.spawnCalls).toHaveLength(1)
     })
 
+    it('a run on the live process keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+      const gate = deferred<void>()
+      const rec = recorder()
+      const cfg: { dispatch: Record<string, unknown> } = { dispatch: { defaultModel: 'haiku' } }
+      const recorded: UsageTurnEvent[] = []
+      const t = setup({
+        loadEngineConfig: () => cfg,
+        recordUsageEvent: (event) => recorded.push(event),
+        parents: {
+          ...rec.parents,
+          deliver: vi.fn(async () => {
+            await gate.promise
+            return { result: 'delivered' } as DispatchResultOutcome
+          })
+        }
+      })
+      const id = await t.launch()
+      await t.report('the report')
+      await t.endTurn()
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+      cfg.dispatch = { defaultModel: 'sonnet', allowedModels: ['sonnet'] }
+      expect(await t.message(id, 'refused')).toEqual({
+        kind: 'refused',
+        text: 'Model "haiku" is not in the user-configured allowlist for Claude dispatch. Allowed models: sonnet'
+      })
+      cfg.dispatch = { defaultModel: 'sonnet' }
+      expect(await t.message(id, 'go on')).toEqual({ kind: 'started' })
+      await t.target.nextSent()
+      gate.resolve()
+      await t.report('second report', 'toolu_hb2')
+      await t.endTurn('toolu_hb2')
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(t.target.spawnCalls).toHaveLength(1)
+      expect(recorded.map((event) => event.modelId)).toEqual(['haiku', 'haiku'])
+    })
+
     it('cli.js saying "not held" (the fold was already under way) changes nothing: still unanswered, still sent again once', async () => {
       const t = setup()
       const id = await t.launch()
@@ -11845,7 +11949,7 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
 
   // ── pi ──────────────────────────────────────────────────────────────────────────────────
   describe('pi target', () => {
-    function setup() {
+    function setup(over: Partial<DispatcherDeps> = {}) {
       const target = makeFakePiTarget()
       const rec = recorder()
       const { dispatcher, ledger } = makeHarness({
@@ -11856,7 +11960,8 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
         loadEngineConfig: vi.fn(() => ({
           dispatch: { defaultModel: 'openai-codex/gpt-5.6-luna' }
         })),
-        spawnPiTarget: target.spawnPiTarget
+        spawnPiTarget: target.spawnPiTarget,
+        ...over
       })
       created.push(dispatcher)
       const ctx = makeCtx({ fromEngine: 'claude', toolUseId: 'toolu_parent' })
@@ -11883,6 +11988,44 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
         dispatcher.messageXAgent({ ledgerId: id, text, from: FROM })
       return { target, dispatcher, ledger, rec, launch, report, message, prompts }
     }
+
+    it('a run on the live process keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+      const gate = deferred<void>()
+      const own = 'openai-codex/gpt-5.6-luna'
+      const other = 'openai-codex/other'
+      const cfg: { dispatch: Record<string, unknown> } = { dispatch: { defaultModel: own } }
+      const recorded: UsageTurnEvent[] = []
+      const t = setup({
+        loadEngineConfig: () => cfg,
+        recordUsageEvent: (event) => recorded.push(event),
+        parents: {
+          ...recorder().parents,
+          deliver: vi.fn(async () => {
+            await gate.promise
+            return { result: 'delivered' } as DispatchResultOutcome
+          })
+        }
+      })
+      const id = await t.launch()
+      await t.report('the report')
+      t.target.pushEvent(PI_AGENT_SETTLED)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+      cfg.dispatch = { defaultModel: other, allowedModels: [other] }
+      expect(await t.message(id, 'refused')).toEqual({
+        kind: 'refused',
+        text: `Model "${own}" is not in the user-configured allowlist for pi dispatch. Allowed models: ${other}`
+      })
+      cfg.dispatch = { defaultModel: other }
+      expect(await t.message(id, 'go on')).toEqual({ kind: 'started' })
+      await vi.waitFor(() => expect(t.prompts().at(-1)).toContain(`${FRAME}go on`))
+      gate.resolve()
+      await t.report('second report', 'hb-2')
+      t.target.pushEvent(PI_AGENT_SETTLED)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(t.target.spawnCalls).toHaveLength(1)
+      expect(recorded.map((event) => event.modelId)).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna'])
+    })
 
     it('a message pi has only deferred (it reaches no later request after a terminating report) starts run 2', async () => {
       const t = setup()

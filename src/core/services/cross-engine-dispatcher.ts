@@ -1154,7 +1154,7 @@ export class CrossEngineDispatcher {
   }
 
   /**
-   * A target resumed from its row runs the model it was created with, which must still
+   * A continued target, live or resumed from its row, runs the model it was created with, which must still
    * pass the engine's allowlist as a fresh dispatch's would (refused with the same text).
    */
   private resumeModelRefusal(

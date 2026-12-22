@@ -83,7 +83,7 @@ import {
   errorResult,
   judgeDescription,
   errText,
-  canonicalDispatchModel,
+  newTargetModel,
   cannotCountNote,
   emitDispatchNotification,
   requestedTargetEffort,
@@ -450,34 +450,10 @@ export class PiTargets {
     stopController: AbortController
   ): Promise<DispatchResult> {
     // ── Model resolution ──────────────────────────────────────────────────
-    // A model is REQUIRED (req.model or dispatch.defaultModel) — same as the
-    // Claude branch, DELIBERATELY UNLIKE PiSession's own "no requested model →
-    // keep pi's own settings default" behavior (doStart() skips set_model
-    // entirely when unset). That soft-degrade exists for an INTERACTIVE
-    // session's UX; a headless dispatch target has no such benefit, and
-    // letting a model-less dispatch silently fall through to "whatever pi
-    // happens to be configured with" would make a configured allowedModels
-    // allowlist UNENFORCEABLE (we'd never know the actual model until AFTER
-    // spawn). Requiring a model keeps the allowlist honest, matching Claude.
+    // A model is REQUIRED for a new target (`newTargetModel`), unlike PiSession's own "no requested
+    // model → keep pi's settings default": that soft-degrade is an interactive session's UX.
     const dispatchCfg = this.host.deps.loadEngineConfig('pi').dispatch
-    const requestedModel = req.model ?? dispatchCfg?.defaultModel
-    if (!requestedModel) {
-      return errorResult(
-        'No model is configured for cross-engine dispatch into pi. Ask the user to set ' +
-          'Settings › Cross-engine dispatch › Dispatch into › pi (the `dispatch.defaultModel` field in ' +
-          '~/.claude/ui/engines/pi.json), or pass `model` explicitly.'
-      )
-    }
-    const allowed = dispatchCfg?.allowedModels
-    if (allowed && allowed.length > 0 && !allowed.includes(requestedModel)) {
-      return errorResult(
-        `Model "${requestedModel}" is not in the user-configured allowlist for pi dispatch. ` +
-          `Allowed models: ${allowed.join(', ')}`
-      )
-    }
-    // Canonical from here on — see canonicalDispatchModel. (A target resumed from its
-    // ledger row runs under the model it was created with.)
-    let model = canonicalDispatchModel('pi', requestedModel)
+    let model: string
 
     // ── Target resolution ─────────────────────────────────────────────────
     let entry: PiTargetEntry
@@ -500,10 +476,10 @@ export class PiTargets {
       }
       const spent = this.host.continuationSpend(cont, dispatchCfg, req.sessionId, 'pi')
       if ('text' in spent) return spent
-      if ('row' in cont) {
-        const refusal = this.host.resumeModelRefusal('pi', cont.row.model, dispatchCfg)
-        if (refusal) return refusal
-      }
+      // The model it was created with, never the request's or the configured default.
+      model = 'row' in cont ? cont.row.model : cont.live.model
+      const refusal = this.host.resumeModelRefusal('pi', model, dispatchCfg)
+      if (refusal) return refusal
       if ('live' in cont) {
         this.host.bindContinuation(ctx, cont)
         cont.live.ctx = ctx
@@ -511,7 +487,6 @@ export class PiTargets {
       } else {
         // The child is gone: respawn it on the same session dir and id — pi opens the
         // session file it finds there, in the directory the target was created in.
-        model = cont.row.model
         // pi given an id it cannot find CREATES a session under it, silently dropping the
         // conversation: a directory that is gone is the end of this target, not a fresh start.
         if (!this.piSessionDirExists(dispatchPiSessionDir(cont.row.id))) {
@@ -532,6 +507,9 @@ export class PiTargets {
         entry.unpricedTurns = spent.unpricedTurns
       }
     } else {
+      const resolved = newTargetModel('pi', req.model, dispatchCfg)
+      if ('refused' in resolved) return resolved.refused
+      model = resolved.model
       try {
         entry = await this.createPiTarget(ctx, model, undefined, req)
       } catch (err) {
