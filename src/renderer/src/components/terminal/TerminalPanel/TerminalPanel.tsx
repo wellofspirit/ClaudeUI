@@ -10,9 +10,11 @@ import { isNeedsStepUpError } from '../../../../../shared/remote-protocol'
 import type { TerminalAvailability } from '../../../../../shared/types'
 import { useIsMobile } from '../../../hooks/useIsMobile'
 import { TerminalStepUpPrompt } from '../TerminalStepUpPrompt'
-import { DESKTOP_AVAILABILITY } from '../terminal-availability'
+import { DESKTOP_AVAILABILITY, isTerminalWalled } from '../terminal-availability'
 import { useTerminalPool } from '../terminal-pool'
 import { nextFreeSlot } from '../pool-slot'
+import { openFirstTerminal } from '../toggle-terminal'
+import { onPresenceProven } from '../../../lib/presence-proven'
 import { sessionWorkdir } from '../../../lib/session-workdir'
 import { TerminalPanelView } from './View'
 import { TerminalMobileView } from './TerminalMobileView'
@@ -112,9 +114,21 @@ export function TerminalPanel({ style = NO_STYLE }: Props): React.JSX.Element {
     }))
   }, [])
 
+  // Asked on mount AND on every open: at desktop width the panel stays mounted while
+  // closed, so its last answer may predate a reconnect or the owner's toggle. The
+  // toggle relies on this panel showing the gate whenever the host would (see
+  // `openFirstTerminal`), so a stale answer here would leave no prompt at all.
+  const panelOpen = useSessionStore((s) => s.terminalPanelOpen)
   useEffect(() => {
     void refreshAvailability()
-  }, [refreshAvailability])
+  }, [refreshAvailability, panelOpen])
+
+  // A proof given to ANY surface arms this connection, so it unlocks this panel
+  // too. Without the re-ask the panel would prompt for a proof the host already has.
+  useEffect(() => {
+    if (!isWeb) return
+    return onPresenceProven(() => void refreshAvailability())
+  }, [isWeb, refreshAvailability])
 
   // The server can revoke under us: the owner flips the toggle off, or the
   // grant decays while the panel sits open. Re-ask rather than leaving a dead
@@ -231,10 +245,8 @@ export function TerminalPanel({ style = NO_STYLE }: Props): React.JSX.Element {
     return unsub
   }, [removeTerminalTab, refreshPool])
 
-  // The step-up WALL, narrowed by ADR-054's read/act split: a connection that
-  // may still watch gets the terminal itself (read-only) rather than a prompt in
-  // front of shells it is entitled to see. `readsAllowed` is absent on an older
-  // host, which therefore keeps the pre-ADR-054 wall exactly as it was.
+  // May still watch but not type: the terminal itself, read-only, rather than a
+  // prompt in front of shells this connection is entitled to see.
   const readOnly = isWeb && !!availability?.readsAllowed && !availability.granted
 
   // Everything both presentations need, resolved once. The two surfaces differ
@@ -254,10 +266,7 @@ export function TerminalPanel({ style = NO_STYLE }: Props): React.JSX.Element {
     onBlockedInput: requestStepUp
   }
 
-  if (
-    isWeb &&
-    (!availability || !availability.allowed || (availability.needsStepUp && !readOnly))
-  ) {
+  if (isWeb && (!availability || isTerminalWalled(availability))) {
     // The gate BODY is shared; only the frame around it differs, so the phone
     // runs the identical ADR-054 ceremony (same component, same testids) inside
     // a takeover instead of inside a 200px strip.
@@ -282,7 +291,7 @@ export function TerminalPanel({ style = NO_STYLE }: Props): React.JSX.Element {
     ) : (
       <TerminalStepUpPrompt
         passkey={availability.passkey}
-        onGranted={() => void refreshAvailability()}
+        onGranted={() => void openFirstTerminal()}
       />
     )
 
