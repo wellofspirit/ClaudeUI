@@ -33,7 +33,8 @@ as-built map: modules, the files they write, the protocols between them, and the
 
 ## Flows
 
-- **Check → download → stage.** The service asks the GitHub API for releases, picks the newest on the channel that
+- **Check → download → stage.** The service asks the GitHub API for releases (`releases/latest` on the stable channel,
+  so any number of pre-releases cannot hide a stable one; the newest 30 on pre-release), picks the newest on the channel that
   carries both manifest files, verifies the manifest (signature under a pinned key, tag, version, channel, never a
   downgrade, asset for this target), downloads the asset through the harness download machinery (host allowlist,
   size cap, sha256), and hands it to the host. The desktop vets a mac zip's central directory (no absolute or `..`
@@ -92,7 +93,9 @@ The release workflows sign `update-manifest.json` with an Ed25519 key; clients t
    the old key in a later release. A leaked key: ship the new pinned key at once (signed with the old one) and revoke
    the old secret; clients that missed that release need a manual reinstall.
 
-Until a key is pinned and the secret exists, releases publish no manifest and no client is offered an update.
+The first key (`c21941023361cc19`) was pinned for 4.0.0 on 2026-12-22. A build from before it pins no key, so it is
+never offered an update and has to be replaced by hand. A release fails while a key is pinned and the secret is missing or does
+not match it.
 
 ## Verified, and what is not
 

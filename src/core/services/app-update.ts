@@ -543,7 +543,7 @@ export function createAppUpdater(deps: AppUpdaterDeps = {}): AppUpdater {
     try {
       await refreshEligibility()
       const fetchFn = await getFetch()
-      const releases = await fetchReleases({ fetch: fetchFn, now: now() })
+      const releases = await fetchReleases({ fetch: fetchFn, channel: onChannel, now: now() })
       const picked = pickRelease(releases, {
         channel: onChannel,
         current,

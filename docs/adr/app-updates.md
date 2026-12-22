@@ -18,7 +18,7 @@ and covers neither local builds nor the server.
 - **Feed and trust.** Each release carries `update-manifest.json` (version, tag, channel, per-target asset name, size,
   sha256) and an Ed25519 signature over its exact bytes. The key is the `UPDATE_SIGNING_KEY` secret of the `release`
   environment; public keys are pinned in `src/shared/update-keys.ts` (a list, for rotation). The release step verifies
-  its own signature against the pinned keys and fails on a mismatch; with no key it publishes no manifest. A client
+  its own signature against the pinned keys and fails on a mismatch, or when a key is pinned and the secret is missing. A client
   accepts a release only when: the signature verifies under a pinned key; the manifest's tag and version match the
   release; the channel matches (stable takes stable only); the version is newer than the running build (never a
   downgrade, so no replay); the asset for its target exists, is at most 1 GiB and is listed by the release on
@@ -26,7 +26,8 @@ and covers neither local builds nor the server.
   bundle to pass `codesign --verify --deep --strict` and its own designated requirement (or one pinned in
   `UPDATE_ACCEPTED_REQUIREMENTS`). Mac release builds fail instead of falling back to ad-hoc signing.
 - **Behaviour.** Checks run 30 s after boot, every 6 h and on Check now, through the GitHub API (rate limits hold the
-  next check until the reset). Settings `appUpdateMode` (download automatically, ask, off; default automatically) and
+  next check until the reset). Stable reads `releases/latest`: in the release list, 30 pre-releases in a row would
+  hide it (changed 2026-12-22). Settings `appUpdateMode` (download automatically, ask, off; default automatically) and
   `appUpdateChannel` (follow the build, stable, pre-release). Nothing installs or restarts without a click. A skipped
   version stays hidden until a newer one appears. Mode, channel and the rebuild source are host-owned: a client's
   settings save keeps the host's values, and only `app-update:set-settings` / `app-update:set-source` (`admin`) change
@@ -34,8 +35,8 @@ and covers neither local builds nor the server.
 - **One Updates panel** in the sidebar footer serves the app and the harnesses (ADR-082 §6): a click opens it and never
   installs; every item has its own action, Later (this client, until the next check) and Skip <version> (host-side).
 
-Consequences: the first build with the updater is installed by hand. Until a signing key is pinned, no client is
-offered an update. Rotating the key ships the new public key in a release signed with the old one first.
+Consequences: the first build with the updater is installed by hand. The first signing key was pinned for 4.0.0
+(2026-12-22); builds from before it are never offered an update. Rotating the key ships the new public key in a release signed with the old one first.
 
 ## Restarts go through a detached helper that waits for health and rolls back (ADR-120)
 

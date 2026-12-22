@@ -20,14 +20,19 @@ describe('text on the accent fill', () => {
   // A translucent fill takes the colour of whatever sits under it, so no theme
   // can promise a ratio for it: the fill and its hover are the two solid tokens.
   it('is always the token, on a solid fill', () => {
-    const root = join(__dirname, '../../')
+    // Only where components live: specs make and delete temp homes under src/core
+    // while this one runs, and a recursive readdir throws when a folder vanishes.
+    const src = join(__dirname, '../../')
+    const files = ['renderer', 'web'].flatMap((dir) =>
+      (readdirSync(join(src, dir), { recursive: true }) as string[]).map((f) => join(dir, f))
+    )
     const fill = /(?<![\w/:-])bg-accent(?:\/\d+)?(?![\w/-])/
     const fixed = /(?<![\w/:-])text-(?:white|bg-primary|bg-secondary)(?![\w/-])/
     const translucent = /(?<![\w/-])bg-accent\/\d+/
     const offenders: string[] = []
-    for (const rel of readdirSync(root, { recursive: true }) as string[]) {
+    for (const rel of files) {
       if (!rel.endsWith('.tsx') || rel.includes('__tests__')) continue
-      readFileSync(join(root, rel), 'utf8')
+      readFileSync(join(src, rel), 'utf8')
         .split('\n')
         .forEach((line, i) => {
           const fixedInk = fill.test(line) && fixed.test(line)

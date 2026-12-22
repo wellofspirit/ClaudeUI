@@ -115,16 +115,20 @@ describe('writeSignedManifest', () => {
       writeSignedManifest({ ...opts(), signingKey: k.pem, keys: other.pinned })
     ).rejects.toThrow(/pinned/)
     expect(fs.readdirSync(out)).toEqual([])
-    // and the shipped (empty) pin list verifies nothing
+    // and an empty pin list verifies nothing
     await expect(writeSignedManifest({ ...opts(), signingKey: k.pem, keys: [] })).rejects.toThrow(
       /pinned/
     )
   })
 
-  it('writes nothing without a key', async () => {
+  it('without a signing key: stops the release once a key is pinned, else writes nothing', async () => {
     putDesktop()
-    expect(await writeSignedManifest({ ...opts(), signingKey: undefined })).toBe(false)
-    expect(await writeSignedManifest({ ...opts(), signingKey: '' })).toBe(false)
+    for (const signingKey of [undefined, '']) {
+      await expect(
+        writeSignedManifest({ ...opts(), signingKey, keys: keyPair().pinned })
+      ).rejects.toThrow(/UPDATE_SIGNING_KEY is not set/)
+      expect(await writeSignedManifest({ ...opts(), signingKey, keys: [] })).toBe(false)
+    }
     expect(fs.readdirSync(out)).toEqual([])
   })
 

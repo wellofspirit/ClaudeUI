@@ -14,7 +14,7 @@ import type { BuildInfo, DevBuildInfo } from '../../../shared/build-info'
 import { UPDATE_MANIFEST_FILE, UPDATE_MANIFEST_SIG_FILE } from '../../../shared/update-manifest'
 import type { AppUpdateHost } from '../../host'
 import { fakeFetch, hangingBody, type Route } from '../../harness/install/__tests__/fixtures'
-import { RELEASES_URL } from '../app-update-feed'
+import { LATEST_STABLE_URL, RELEASES_URL } from '../app-update-feed'
 import {
   CHECK_INTERVAL_MS,
   FIRST_CHECK_DELAY_MS,
@@ -93,11 +93,16 @@ interface Published {
   assetRoute?: Route
 }
 
-/** The routes for a release list holding `releases`, newest first or not. */
+/**
+ * The routes for a repository holding `releases`, newest first or not: the list,
+ * and the first stable one as GitHub's latest release.
+ */
 function github(...releases: Published[]): Record<string, Route> {
   const routes: Record<string, Route> = {
     [RELEASES_URL]: { body: JSON.stringify(releases.map((r) => releaseJson(r.version))) }
   }
+  const latest = releases.find((r) => !r.version.includes('-'))
+  if (latest) routes[LATEST_STABLE_URL] = { body: JSON.stringify(releaseJson(latest.version)) }
   for (const r of releases) {
     const archive = r.archive ?? archiveFor(r.version)
     const pair = signed(manifestFor(r.version, r.manifest ?? {}, archive), r.key ?? KEY)
@@ -382,7 +387,7 @@ describe('mode auto', () => {
     r.timers.fire(FIRST_CHECK_DELAY_MS)
     await r.updater.idle()
 
-    expect(r.calls[0]).toBe(RELEASES_URL)
+    expect(r.calls[0]).toBe(LATEST_STABLE_URL)
     expect(r.calls).toContain(downloadUrl('1.1.0', assetName('1.1.0')))
     expect(r.calls).not.toContain(downloadUrl('1.0.5', UPDATE_MANIFEST_FILE))
     expect(r.host.stage).toHaveBeenCalledWith(archivePath('1.1.0'), '1.1.0')
@@ -412,6 +417,23 @@ describe('mode auto', () => {
     expect(r.changes()).toBeGreaterThan(0)
   })
 
+  it('offers a stable release that newer pre-releases pushed off the release list', async () => {
+    const pres = Array.from({ length: 30 }, (_, i) => releaseJson(`1.1.1-pre.${30 - i}`))
+    const r = rig({
+      routes: {
+        ...github({ version: '1.1.0' }),
+        [RELEASES_URL]: { body: JSON.stringify(pres) }
+      }
+    })
+    r.updater.start()
+    await r.updater.check('user')
+    await r.updater.idle()
+    expect(r.updater.view()).toMatchObject({
+      available: { version: '1.1.0' },
+      download: { phase: 'staged', version: '1.1.0' }
+    })
+  })
+
   it('checks again every six hours, and a check that finds the staged version downloads nothing', async () => {
     const r = rig({ routes: github({ version: '1.1.0' }) })
     r.updater.start()
@@ -420,7 +442,7 @@ describe('mode auto', () => {
     const asked = r.calls.length
     r.timers.fire(CHECK_INTERVAL_MS)
     await r.updater.idle()
-    expect(r.calls.filter((u) => u === RELEASES_URL)).toHaveLength(2)
+    expect(r.calls.filter((u) => u === LATEST_STABLE_URL)).toHaveLength(2)
     expect(r.calls.filter((u) => u.endsWith('.zip'))).toHaveLength(1)
     expect(r.calls.length).toBeGreaterThan(asked)
     expect(r.host.stage).toHaveBeenCalledTimes(1)
@@ -697,7 +719,7 @@ describe('check failures', () => {
     const r = rig({
       routes: {
         ...github({ version: '1.1.0' }),
-        [RELEASES_URL]: {
+        [LATEST_STABLE_URL]: {
           status: 403,
           body: '{"message":"API rate limit exceeded"}',
           headers: { 'x-ratelimit-reset': String(reset), 'x-ratelimit-remaining': '0' }
@@ -710,24 +732,24 @@ describe('check failures', () => {
     expect(r.updater.view().check.error).toBe(
       'GitHub rate limit; next check after 2026-11-24T00:10:00.000Z'
     )
-    expect(r.calls).toEqual([RELEASES_URL])
+    expect(r.calls).toEqual([LATEST_STABLE_URL])
 
     r.clock.t += 300_000
     await r.updater.check('user')
     r.timers.fire(CHECK_INTERVAL_MS)
     await r.updater.idle()
-    expect(r.calls).toEqual([RELEASES_URL])
+    expect(r.calls).toEqual([LATEST_STABLE_URL])
 
     r.clock.t += 301_000
-    r.routes.set(RELEASES_URL, { body: JSON.stringify([releaseJson('1.1.0')]) })
+    r.routes.set(LATEST_STABLE_URL, { body: JSON.stringify(releaseJson('1.1.0')) })
     await r.updater.check('user')
-    expect(r.calls.filter((u) => u === RELEASES_URL)).toHaveLength(2)
+    expect(r.calls.filter((u) => u === LATEST_STABLE_URL)).toHaveLength(2)
     expect(r.updater.view()).toMatchObject({ available: { version: '1.1.0' } })
     expect(r.updater.view().check.error).toBeUndefined()
   })
 
   it('a rate limit with no reset time holds for an hour', async () => {
-    const r = rig({ routes: { [RELEASES_URL]: { status: 429, body: '' } } })
+    const r = rig({ routes: { [LATEST_STABLE_URL]: { status: 429, body: '' } } })
     r.updater.start()
     await r.updater.check('user')
     expect(r.updater.view().check.error).toBe(
@@ -740,7 +762,7 @@ describe('check failures', () => {
     const r = rig({
       routes: {
         ...github({ version: '1.1.0' }),
-        [RELEASES_URL]: () => new Promise<Response>((resolve) => (answer = resolve))
+        [LATEST_STABLE_URL]: () => new Promise<Response>((resolve) => (answer = resolve))
       },
       settings: { mode: 'ask' }
     })
@@ -748,11 +770,11 @@ describe('check failures', () => {
     const first = r.updater.check('user')
     const second = r.updater.check('timer')
     expect(second).toBe(first)
-    await vi.waitFor(() => expect(r.calls).toEqual([RELEASES_URL]))
+    await vi.waitFor(() => expect(r.calls).toEqual([LATEST_STABLE_URL]))
     expect(r.updater.view().check.running).toBe(true)
-    answer(new Response(JSON.stringify([releaseJson('1.1.0')])))
+    answer(new Response(JSON.stringify(releaseJson('1.1.0'))))
     await first
-    expect(r.calls.filter((u) => u === RELEASES_URL)).toHaveLength(1)
+    expect(r.calls.filter((u) => u === LATEST_STABLE_URL)).toHaveLength(1)
     expect(r.updater.view()).toMatchObject({
       check: { running: false },
       available: { version: '1.1.0' }
@@ -782,7 +804,7 @@ describe('skip', () => {
     // A check that finds only the skipped version offers nothing, and fetches no manifest.
     const before = r.calls.length
     await r.updater.check('user')
-    expect(r.calls.slice(before)).toEqual([RELEASES_URL])
+    expect(r.calls.slice(before)).toEqual([LATEST_STABLE_URL])
     expect(r.updater.view().available).toBeUndefined()
 
     for (const [url, route] of Object.entries(github({ version: '1.2.0' }, { version: '1.1.0' })))
@@ -960,7 +982,7 @@ describe('settingsChanged', () => {
     ])
     r.timers.fire(SETTINGS_CHECK_DELAY_MS)
     await r.updater.idle()
-    expect(r.calls).toContain(RELEASES_URL)
+    expect(r.calls).toContain(LATEST_STABLE_URL)
   })
 
   it('the rebuild source moving nudges clients and checks nothing; the view says only whether one is set', () => {
