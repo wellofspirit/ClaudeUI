@@ -34,6 +34,7 @@ class MockTerm {
   focus = vi.fn()
   dispose = vi.fn()
   loadAddon = vi.fn()
+  attachCustomKeyEventHandler = vi.fn()
   open = vi.fn()
   resize = vi.fn((cols: number, rows: number) => {
     this.cols = cols

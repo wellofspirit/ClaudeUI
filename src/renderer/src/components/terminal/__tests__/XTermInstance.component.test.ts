@@ -29,6 +29,7 @@ class MockTerm {
   focus = vi.fn()
   dispose = vi.fn()
   loadAddon = vi.fn()
+  attachCustomKeyEventHandler = vi.fn()
   open = vi.fn()
 
   onData(cb: (data: string) => void): { dispose: () => void } {
@@ -48,8 +49,9 @@ class MockResizeObserver {
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
-    constructor() {
+    constructor(options: Record<string, unknown>) {
       const inst = new MockTerm()
+      inst.options = { ...options }
       termInstances.push(inst)
       return inst as any
     }

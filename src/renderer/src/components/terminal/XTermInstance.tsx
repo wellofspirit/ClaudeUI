@@ -3,8 +3,10 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { TerminalAttachResult } from '../../../../shared/types'
 import { useSessionStore, type ThemeId } from '../../stores/session-store'
+import { attachClipboardKeys } from './terminal-clipboard'
 import { registerTerminalInput } from './terminal-input'
 import { attachTouchScroll } from './terminal-touch-scroll'
+import { attachWebgl, type WebglHandle } from './terminal-webgl'
 import '@xterm/xterm/css/xterm.css'
 
 interface Props {
@@ -46,6 +48,9 @@ interface Props {
    */
   onBlockedInput?: () => void
 }
+
+/** The terminal's font size at `uiFontScale` 1. */
+const BASE_FONT_SIZE = 12
 
 function buildXtermTheme(themeId: ThemeId): Record<string, string> {
   if (themeId === 'light') {
@@ -151,12 +156,13 @@ export function XTermInstance({
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
+  const webglRef = useRef<WebglHandle | null>(null)
   /**
    * The mode-appropriate "our box changed, resync the grid" action, published by
    * the mount effect so the tab-visibility effect can run it without knowing
    * which of the two sizing regimes is in force.
    */
-  const refitRef = useRef<(() => void) | null>(null)
+  const refitRef = useRef<((cellsChanged?: boolean) => void) | null>(null)
   /**
    * The mirrored grid, surfaced as data attributes (ADR-027) so the live DOM
    * says what the phone is rendering without measuring pixels. Only ever set in
@@ -164,6 +170,17 @@ export function XTermInstance({
    */
   const [grid, setGrid] = useState<{ cols: number; rows: number } | null>(null)
   const theme = useSessionStore((s) => s.settings.theme)
+  /**
+   * The app zoom this instance sits under, which it CANCELS on its host box and
+   * applies to the font instead. xterm divides a mouse offset in page px by a cell
+   * size in CSS px, so under any `zoom` but 1 it selects, links and reports the
+   * wrong cell, further off the further from the top-left corner. Upstream does
+   * not support CSS zoom (xterm.js #2584). The mirroring surface is mounted
+   * outside the zoomed root (SessionView), so it has none to cancel.
+   */
+  const uiFontScale = useSessionStore((s) => s.settings.uiFontScale)
+  const appZoom = mirrorGrid ? 1 : uiFontScale
+  const fontSize = BASE_FONT_SIZE * appZoom
   /**
    * Read through a ref for the same reason the input gate is: the mount effect
    * keys on `terminalId` alone. The value is in practice fixed for a mount (the
@@ -188,7 +205,7 @@ export function XTermInstance({
 
     const term = new Terminal({
       fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
-      fontSize: 12,
+      fontSize,
       lineHeight: 1.3,
       cursorBlink: true,
       theme: buildXtermTheme(theme),
@@ -197,6 +214,7 @@ export function XTermInstance({
     const fitAddon = new FitAddon()
     term.loadAddon(fitAddon)
     term.open(containerRef.current)
+    attachClipboardKeys(term)
 
     const mirror = mirrorRef.current === true
     /** Guards the async attach continuation against an unmount that beat it. */
@@ -219,6 +237,28 @@ export function XTermInstance({
     /** Rows our own box can show right now, or the current rows if unmeasurable. */
     const fittedRows = (): number => fitAddon.proposeDimensions()?.rows ?? term.rows
 
+    /** The cells changed size since the scroll offset was last put right. */
+    let resyncDue = false
+
+    /**
+     * Put the scroll offset back on the line on screen after the cells changed size.
+     * xterm keeps the offset in PIXELS and does not rescale it when the cells
+     * change height, so the next wheel notch would jump. Its public scrolling is
+     * relative, and only the top is a known offset: go there (twice the buffer,
+     * as the stale offset is in the old, possibly taller, cells), then to the
+     * line. A frame later, because xterm queues its new scroll height for one.
+     */
+    const resyncScroll = (): void => {
+      if (!resyncDue) return
+      resyncDue = false
+      requestAnimationFrame(() => {
+        if (disposed) return
+        const line = term.buffer.active.viewportY
+        term.scrollLines(-2 * term.buffer.active.length)
+        term.scrollToLine(line)
+      })
+    }
+
     /** Fit BOTH axes and push — the desktop regime, and the mirror fallback. */
     const fitBothAndPush = (): void => {
       fitAddon.fit()
@@ -230,11 +270,16 @@ export function XTermInstance({
      * Our box changed. Desktop: refit both axes. Mirror: rows only — cols belong
      * to the pty, and pushing ours would clamp every other surface's shell to
      * the phone's width, which is the whole bug this mode exists to fix.
+     *
+     * `cellsChanged`: the font or the renderer did, not only the box. Remembered
+     * while the tab is hidden, for the refit that shows it.
      */
-    const refit = (): void => {
+    const refit = (cellsChanged = false): void => {
+      if (cellsChanged) resyncDue = true
       if (containerRef.current?.offsetWidth === 0) return // hidden tab
       if (!mirror || legacyFit) {
         fitBothAndPush()
+        resyncScroll()
         return
       }
       if (ptyCols === null) return // no width to mirror yet — the attach reply owns that
@@ -354,7 +399,7 @@ export function XTermInstance({
     )
 
     // Fit on resize
-    const ro = new ResizeObserver(refit)
+    const ro = new ResizeObserver(() => refit())
     ro.observe(containerRef.current)
 
     // xterm 6 has no touch handling of its own (see terminal-touch-scroll.ts),
@@ -382,6 +427,25 @@ export function XTermInstance({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terminalId])
 
+  // The tab on screen draws on the GPU (terminal-webgl.ts). Not the phone: its
+  // browser drops contexts whenever it is backgrounded.
+  useEffect(() => {
+    const term = termRef.current
+    const host = containerRef.current
+    if (!isActive || mirrorGrid || !term || !host) return
+    const webgl = attachWebgl(term, (renderer) => {
+      // Structural (ADR-027): a canvas grid has no text in the DOM to assert on.
+      host.dataset.renderer = renderer
+      refitRef.current?.(true)
+    })
+    webglRef.current = webgl
+    return () => {
+      webglRef.current = null
+      delete host.dataset.renderer
+      webgl.detach()
+    }
+  }, [isActive, mirrorGrid, terminalId])
+
   // Refit when tab becomes visible (switching tabs, opening panel)
   useEffect(() => {
     if (!isActive) return
@@ -403,12 +467,22 @@ export function XTermInstance({
     }
   }, [theme])
 
+  // Follow the app zoom without reinitializing. The cells changed size, so the
+  // grid has to be fitted again even where the box did not.
+  useEffect(() => {
+    const term = termRef.current
+    if (!term || term.options.fontSize === fontSize) return
+    term.options.fontSize = fontSize
+    webglRef.current?.fontChanged()
+    refitRef.current?.(true)
+  }, [fontSize])
+
   const host = (
     <div
       data-testid="XTermInstance"
       ref={containerRef}
       className="h-full w-full"
-      style={{ padding: '4px 8px' }}
+      style={{ padding: '4px 8px', ...(appZoom !== 1 ? { zoom: 1 / appZoom } : {}) }}
     />
   )
 
