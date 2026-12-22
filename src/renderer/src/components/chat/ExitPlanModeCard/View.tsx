@@ -3,6 +3,8 @@ import { MarkdownRenderer } from '../MarkdownRenderer'
 
 export interface ExitPlanModeCardViewProps {
   planContent: string | null
+  /** The plan text is still streaming: its markdown re-renders throttled. */
+  streaming?: boolean
   hasApproval: boolean
   activeSessionId: string | null
 
@@ -24,6 +26,7 @@ export interface ExitPlanModeCardViewProps {
 
 export function ExitPlanModeCardView({
   planContent,
+  streaming = false,
   hasApproval,
   activeSessionId,
   expanded,
@@ -116,7 +119,7 @@ export function ExitPlanModeCardView({
         <div className="border-t border-border px-3 py-2.5">
           {planContent ? (
             <div className="text-[12px] leading-[1.6]">
-              <MarkdownRenderer content={planContent} />
+              <MarkdownRenderer content={planContent} streaming={streaming} />
             </div>
           ) : (
             <div className="text-[12px] text-text-muted py-2">Could not load plan content.</div>

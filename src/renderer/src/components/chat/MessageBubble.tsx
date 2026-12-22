@@ -66,7 +66,9 @@ function renderToolBlock(
   decision?: ToolReviewBlock | PermissionDenialBlock,
   // The call waits for an earlier call of its own message (cli.js runs a first-party MCP
   // call exclusively): only the task card says so.
-  queued = false
+  queued = false,
+  // The plan's text is still arriving on the item-stream lane (throttled markdown).
+  streaming = false
 ): React.JSX.Element {
   const toolMap = approvalToolMap(baseMap, approval)
   const kind = hostedMcpKind(block.toolName) ?? toolMap.kindOf(block.toolName)
@@ -77,7 +79,15 @@ function renderToolBlock(
 
   // Lifted interaction components — consume the neutral view, not block.toolInput.
   if (kind === 'plan' && view.kind === 'plan') {
-    return <ExitPlanModeCard key={key} block={block} view={view} approval={approval} />
+    return (
+      <ExitPlanModeCard
+        key={key}
+        block={block}
+        view={view}
+        approval={approval}
+        streaming={streaming}
+      />
+    )
   }
   if (kind === 'question' && view.kind === 'question') {
     return (
@@ -167,6 +177,7 @@ export function useTranscriptSessionId(): string | null {
 
 /** Stable identity so the default never re-renders a memoised bubble. */
 const EMPTY_ACTIVE_THINKING: ReadonlyArray<{ index: number; startedAt?: number }> = []
+const EMPTY_STREAMING_BLOCKS: ReadonlyArray<number> = []
 
 interface MessageBubbleProps {
   message: ChatMessage
@@ -177,12 +188,19 @@ interface MessageBubbleProps {
    * `undefined` — not `[]` — for a message with none, so `memo` keeps holding.
    */
   activeThinking?: ReadonlyArray<{ index: number; startedAt?: number }>
+  /**
+   * Content indices of the message's text and plan blocks still streaming, whose
+   * markdown re-renders throttled. `undefined` for a message with none, like
+   * `activeThinking`.
+   */
+  streamingBlocks?: ReadonlyArray<number>
 }
 
 export const MessageBubble = memo(function MessageBubble({
   message,
   pendingApprovals,
-  activeThinking = EMPTY_ACTIVE_THINKING
+  activeThinking = EMPTY_ACTIVE_THINKING,
+  streamingBlocks = EMPTY_STREAMING_BLOCKS
 }: MessageBubbleProps): React.JSX.Element {
   // Hooks must run unconditionally — declared before the role-based early returns.
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
@@ -464,6 +482,9 @@ export const MessageBubble = memo(function MessageBubble({
   // not started: the card says "queued", not "running" (task-state.ts).
   const isQueuedCall = (block: ToolUseBlock): boolean =>
     isQueuedDispatchCall({ engineId, turnRunning, content: message.content, block })
+  // Stream targets address CONTENT slots; the render loop above counts visible ones.
+  const isStreaming = (block: ContentBlock): boolean =>
+    streamingBlocks.length > 0 && streamingBlocks.includes(message.content.indexOf(block))
 
   return (
     <div
@@ -487,7 +508,13 @@ export const MessageBubble = memo(function MessageBubble({
           )
         }
         if (item.kind === 'other') {
-          return <ContentBlockView key={item.index} block={item.block} />
+          return (
+            <ContentBlockView
+              key={item.index}
+              block={item.block}
+              streaming={isStreaming(item.block)}
+            />
+          )
         }
         // Single tool call — render directly
         if (item.blocks.length === 1) {
@@ -502,7 +529,8 @@ export const MessageBubble = memo(function MessageBubble({
             approval,
             index,
             decision,
-            isQueuedCall(block)
+            isQueuedCall(block),
+            isStreaming(block)
           )
         }
         // Multiple tool calls — wrap in bordered group
@@ -522,7 +550,8 @@ export const MessageBubble = memo(function MessageBubble({
                 approval,
                 index,
                 decision,
-                isQueuedCall(block)
+                isQueuedCall(block),
+                isStreaming(block)
               )
             })}
           </div>
@@ -567,9 +596,11 @@ export const MessageBubble = memo(function MessageBubble({
 })
 
 const ContentBlockView = memo(function ContentBlockView({
-  block
+  block,
+  streaming
 }: {
   block: ContentBlock
+  streaming: boolean
 }): React.JSX.Element | null {
   if (block.type === 'text' && block.text) {
     return (
@@ -577,7 +608,7 @@ const ContentBlockView = memo(function ContentBlockView({
         className="text-[13px] text-text-primary leading-[1.6]"
         data-markdown-source={block.text}
       >
-        <MarkdownRenderer content={block.text} />
+        <MarkdownRenderer content={block.text} streaming={streaming} />
       </div>
     )
   }

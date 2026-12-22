@@ -97,6 +97,17 @@ export function ChatPanel(): React.JSX.Element {
     }
     return slots
   }, [itemStreams])
+  // Text and plan slots still streaming, by message: their markdown re-parses throttled.
+  const streamingBlocksByMessage = useMemo(() => {
+    const slots = new Map<string, number[]>()
+    for (const stream of Object.values(itemStreams)) {
+      if (stream.target.ownerToolUseId || stream.target.kind === 'thinking') continue
+      const current = slots.get(stream.target.messageId) ?? []
+      current.push(stream.target.blockIndex)
+      slots.set(stream.target.messageId, current)
+    }
+    return slots
+  }, [itemStreams])
   const hasItemStreams = Object.values(itemStreams).some((s) => !s.target.ownerToolUseId)
   const pendingApprovals = useActiveSession((s) => s.pendingApprovals)
   const status = useActiveSession((s) => s.status)
@@ -395,6 +406,7 @@ export function ChatPanel(): React.JSX.Element {
                             message={msg}
                             pendingApprovals={pendingApprovals}
                             activeThinking={activeThinkingByMessage.get(msg.id)}
+                            streamingBlocks={streamingBlocksByMessage.get(msg.id)}
                           />
                         </div>
                       )

@@ -113,6 +113,7 @@ vi.mock('../tunnel-manager', () => {
 })
 
 import { RemoteServer } from '../remote-server'
+import { STREAM_COALESCE_MS } from '../stream-coalescer'
 import { RemoteDispatcher } from '../remote-dispatcher'
 import { terminalService } from '../terminal-service'
 import { registerRemoteHandlers } from '../../ipc/remote-handlers'
@@ -960,6 +961,9 @@ describe('ADR-054 step-up tiers over the socket', () => {
       emitWatchItem(OTHER, 'other', true)
     }
 
+    /** Appends wait out the socket's coalescing window before they leave. */
+    const APPEND_SETTLE_MS = STREAM_COALESCE_MS + 50
+
     const streamsOf = (c: RawClient): ItemStreamFrame[] =>
       c.frames.filter((f): f is ItemStreamFrame => f.type === 'item-stream')
 
@@ -991,7 +995,7 @@ describe('ADR-054 step-up tiers over the socket', () => {
       c.frames.length = 0
       emitWatchItem(RID, '!')
       emitWatchItem(OTHER, '!')
-      await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, APPEND_SETTLE_MS))
       expect(streamsOf(c)).toEqual([
         expect.objectContaining({
           type: 'item-stream',
@@ -1016,14 +1020,14 @@ describe('ADR-054 step-up tiers over the socket', () => {
       c.frames.length = 0
       emitWatchItem(RID, 'ignored')
       emitWatchItem(OTHER, 'kept')
-      await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, APPEND_SETTLE_MS))
       expect(streamsOf(c).map((f) => (f.op === 'append' ? f.chunk : ''))).toEqual(['kept'])
 
       // The empty set is legal and means "nothing" — how a client stops watching.
       await invoke(c, 'stream:watch', { sessionIds: [] })
       c.frames.length = 0
       emitWatchItem(OTHER, 'gone')
-      await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, APPEND_SETTLE_MS))
       expect(streamsOf(c)).toEqual([])
     })
 
@@ -1043,7 +1047,7 @@ describe('ADR-054 step-up tiers over the socket', () => {
       })
       c.frames.length = 0
       emitWatchItem(RID, 'x')
-      await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, APPEND_SETTLE_MS))
       expect(streamsOf(c).map((f) => (f.op === 'append' ? f.chunk : ''))).toEqual(['x'])
     })
 
@@ -1068,7 +1072,7 @@ describe('ADR-054 step-up tiers over the socket', () => {
       a.frames.length = 0
       b.frames.length = 0
       emitWatchItem(RID, 'private')
-      await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, APPEND_SETTLE_MS))
       expect(streamsOf(a).map((f) => (f.op === 'append' ? f.chunk : ''))).toEqual(['private'])
       expect(streamsOf(b)).toEqual([])
     })

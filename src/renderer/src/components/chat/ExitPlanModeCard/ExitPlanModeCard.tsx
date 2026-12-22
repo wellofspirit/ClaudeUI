@@ -13,9 +13,15 @@ interface ExitPlanModeCardProps {
   block: ToolUseBlock
   view: PlanView
   approval?: PendingApproval
+  /** The plan text is still streaming (throttled markdown). */
+  streaming?: boolean
 }
 
-export function ExitPlanModeCard({ view, approval }: ExitPlanModeCardProps): React.JSX.Element {
+export function ExitPlanModeCard({
+  view,
+  approval,
+  streaming = false
+}: ExitPlanModeCardProps): React.JSX.Element {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const dismissApproval = useSessionStore((s) => s.dismissApproval)
   const clearConversation = useSessionStore((s) => s.clearConversation)
@@ -123,6 +129,7 @@ export function ExitPlanModeCard({ view, approval }: ExitPlanModeCardProps): Rea
   return (
     <ExitPlanModeCardView
       planContent={planContent}
+      streaming={streaming}
       hasApproval={!!approval}
       activeSessionId={activeSessionId}
       expanded={expanded}

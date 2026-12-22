@@ -91,6 +91,12 @@ import {
 // ---------------------------------------------------------------------------
 
 let canonical: CanonicalState = emptyCanonicalState()
+/**
+ * The canonical state the store last reflected. Equal to {@link canonical} except
+ * while an item-stream projection is pending ({@link commitDeferred}); every
+ * projection diffs from HERE, so nothing folded in between is lost.
+ */
+let projected: CanonicalState = canonical
 /** The installed raw-event tap's unsubscribe, or null — see {@link startReplica}. */
 let tapOff: (() => void) | null = null
 /** The item-addressed volatile lane's tap. */
@@ -187,13 +193,15 @@ export function startReplica(): () => void {
   itemStreamTapOff = onSyncItemStreamFrame((frame) => {
     const outcome = applyItemStreamFrame(canonical, frame)
     if (outcome.result === 'mismatch') scheduleRewatch()
-    else if (outcome.result === 'applied') commit(outcome.state)
+    // Folded NOW, projected at the next frame: see {@link commitDeferred}.
+    else if (outcome.result === 'applied') commitDeferred(outcome.state)
   })
   return stopReplica
 }
 
 /** Detach both feeds. One function so the idempotent early return can hand it back. */
 function stopReplica(): void {
+  cancelPendingProjection()
   tapOff?.()
   tapOff = null
   itemStreamTapOff?.()
@@ -731,7 +739,9 @@ export function patchLocalApp(patch: Partial<Omit<CanonicalState, 'sessions'>>):
 
 /** Test seam — production hydrates exactly once per page. */
 export function resetReplicaForTests(): void {
+  cancelPendingProjection()
   canonical = emptyCanonicalState()
+  projected = canonical
   locallyCreated.clear()
   rekeyed.clear()
   observers.clear()
@@ -763,11 +773,66 @@ interface CommitOptions {
   removed?: string | null
 }
 
+/**
+ * Fold `next` into canonical and project it now. A pending item-stream projection
+ * is subsumed: the diff runs from what the store last showed, so the event lands
+ * on top of every append folded before it, in one `set()`.
+ */
 function commit(next: CanonicalState, options: CommitOptions = {}): void {
-  const prev = canonical
   canonical = next
+  project(options)
+}
+
+function project(options: CommitOptions = {}): void {
+  cancelPendingProjection()
+  const prev = projected
+  const next = canonical
+  projected = next
   if (prev === next && !options.force && options.activeSessionId === undefined) return
   useSessionStore.setState((state) => buildPatch(state, prev, next, options))
+}
+
+// --- Item-stream batching ---------------------------------------------------
+//
+// A fast engine delivers a delta per token, and a store commit per delta re-renders
+// the streaming bubble (and re-parses its markdown) per token. Appends are still
+// FOLDED one by one and in order — offsets and generations have to see every frame,
+// and an event arriving in between has to apply on top of the latest text — but the
+// store is written at most once per animation frame. A hidden page gets no frames,
+// so a timer bounds the wait.
+
+/** Bound on a pending projection when no animation frame comes (a hidden tab). */
+const STREAM_PROJECTION_FALLBACK_MS = 100
+
+let pendingRaf: number | null = null
+let pendingTimer: ReturnType<typeof setTimeout> | null = null
+
+function commitDeferred(next: CanonicalState): void {
+  canonical = next
+  if (pendingTimer !== null) return
+  pendingTimer = setTimeout(flushReplicaProjection, STREAM_PROJECTION_FALLBACK_MS)
+  if (typeof requestAnimationFrame === 'function') {
+    pendingRaf = requestAnimationFrame(flushReplicaProjection)
+  }
+}
+
+function cancelPendingProjection(): void {
+  if (pendingTimer !== null) clearTimeout(pendingTimer)
+  pendingTimer = null
+  if (pendingRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(pendingRaf)
+  }
+  pendingRaf = null
+}
+
+/**
+ * Project any pending item-stream appends into the store now. A no-op when none
+ * are pending. For tests and harnesses that assert on the store synchronously
+ * after delivering a frame (`emitSync` calls it).
+ */
+export function flushReplicaProjection(): void {
+  if (pendingTimer === null && projected === canonical) return
+  project()
 }
 
 function buildPatch(

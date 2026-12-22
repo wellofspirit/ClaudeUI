@@ -437,3 +437,43 @@ export function overlayItemStreams(
     return { ...message, content }
   })
 }
+
+type ItemAppendFrame = Extract<ItemStreamFrame, { op: 'append' }>
+
+/**
+ * Coalesce a run of buffered appends into as few frames as the fold allows.
+ *
+ * An append merges into the latest earlier frame of the SAME stream (routing id,
+ * {@link itemStreamKey}, generation) when it continues it exactly
+ * (`offset === prev.offset + prev.chunk.length`); the merged frame carries the
+ * concatenated chunk and the later `atSeq`, so the receiver applies it in one step
+ * and its watermark gate still sees the newest capture. Anything else starts a new
+ * frame. Each stream keeps its own order; frames of different streams fold
+ * independently, so placing a merged frame at its first frame's position reorders
+ * nothing a receiver can observe. A gap is never bridged: the receiver must still
+ * see the mismatch that heals it.
+ *
+ * Pure: the input is not mutated. Only appends belong here; a sender flushes the
+ * run before any other frame (`stream-coalescer.ts`).
+ */
+export function coalesceItemAppends(frames: readonly ItemAppendFrame[]): ItemAppendFrame[] {
+  const out: ItemAppendFrame[] = []
+  /** Index in `out` of each stream's latest frame. */
+  const latest = new Map<string, number>()
+  for (const frame of frames) {
+    const key = JSON.stringify([frame.routingId, itemStreamKey(frame.target), frame.generation])
+    const at = latest.get(key)
+    const prev = at === undefined ? undefined : out[at]
+    if (prev && frame.offset === prev.offset + prev.chunk.length) {
+      out[at!] = {
+        ...prev,
+        atSeq: Math.max(prev.atSeq, frame.atSeq),
+        chunk: prev.chunk + frame.chunk
+      }
+      continue
+    }
+    latest.set(key, out.length)
+    out.push(frame)
+  }
+  return out
+}

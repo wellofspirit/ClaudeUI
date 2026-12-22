@@ -21,7 +21,7 @@
  *    undone by the very next projection.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useSessionStore } from '../session-store'
 import {
   getReplicaState,
@@ -33,11 +33,17 @@ import {
   dropLocalSessions,
   onReplicaApplied,
   resolveRekeyed,
-  isLocallyCreated
+  isLocallyCreated,
+  flushReplicaProjection
 } from '../replica'
-import { seed, seedSession, emitSync, resetReplicaSeam } from '@test/helpers/replica-seed'
+import { seed, seedSession, emitSync, nextSeq, resetReplicaSeam } from '@test/helpers/replica-seed'
 import { toSnapshot } from '../../../../core/shared/sync/state'
-import { overlayItemStreams } from '../../../../core/shared/sync/item-stream'
+import {
+  itemAppendFrame,
+  itemStreamKey,
+  overlayItemStreams
+} from '../../../../core/shared/sync/item-stream'
+import { getSyncClient } from '../../../../core/shared/sync/client-registry'
 import { makeAssistantMessage, makeSessionStatus } from '@test/factories/messages'
 
 const store = (): ReturnType<typeof useSessionStore.getState> => useSessionStore.getState()
@@ -546,5 +552,79 @@ describe('hydration', () => {
 
     expect(store().sessions['r1'].slashCommands).toEqual([{ name: '/a' }])
     expect(store().sessions['r2'].slashCommands).toEqual([{ name: '/b' }])
+  })
+})
+
+describe('item-stream appends project once per animation frame', () => {
+  const target = { messageId: 'fixture-r1-assistant-text', blockIndex: 0, kind: 'text' as const }
+  const key = itemStreamKey(target)
+  let frames: FrameRequestCallback[]
+  let updates: number
+  let unsubscribe: () => void
+
+  beforeEach(() => {
+    frames = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    seed.created('r1', { cwd: '/p' })
+    seed.streamText('r1', 'a') // opens the item; the helper flushes
+    frames = []
+    updates = 0
+    unsubscribe = useSessionStore.subscribe(() => updates++)
+  })
+  afterEach(() => {
+    unsubscribe()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  /** One append exactly as a transport delivers it, without the helper's flush. */
+  const deliver = (chunk: string): void => {
+    const frame = itemAppendFrame(getReplicaState(), 'r1', { target, chunk }, nextSeq() - 1)
+    getSyncClient()!.receiveItemStreamFrame(frame)
+  }
+  const shown = (): string => store().sessions['r1'].itemStreams[key].value
+
+  it('folds every append at once and writes the store once, at the next frame', () => {
+    for (const chunk of ['b', 'c', 'd', 'e']) deliver(chunk)
+    expect(getReplicaState().sessions['r1'].itemStreams[key].value).toBe('abcde')
+    expect(updates).toBe(0)
+    expect(shown()).toBe('a')
+    expect(frames).toHaveLength(1)
+    frames[0](0)
+    expect(updates).toBe(1)
+    expect(shown()).toBe('abcde')
+  })
+
+  it('an event in between projects the pending appends with it, in one write', () => {
+    deliver('b')
+    deliver('c')
+    seed.status('r1', makeSessionStatus({ state: 'running' }))
+    expect(updates).toBe(1)
+    expect(shown()).toBe('abc')
+    expect(store().sessions['r1'].status.state).toBe('running')
+    // The subsumed frame callback finds nothing left to do.
+    frames[0]?.(0)
+    expect(updates).toBe(1)
+  })
+
+  it('a hidden page (no animation frames) still projects within the fallback', () => {
+    // Timers only: the stubbed animation frame never fires, as in a hidden tab.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    deliver('b')
+    vi.advanceTimersByTime(99)
+    expect(updates).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(updates).toBe(1)
+    expect(shown()).toBe('ab')
+  })
+
+  it('flushReplicaProjection writes now and is a no-op when nothing is pending', () => {
+    deliver('b')
+    flushReplicaProjection()
+    expect(updates).toBe(1)
+    expect(shown()).toBe('ab')
+    flushReplicaProjection()
+    expect(updates).toBe(1)
   })
 })

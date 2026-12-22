@@ -36,6 +36,7 @@ import {
   patchLocalSession,
   patchLocalApp,
   getReplicaState,
+  flushReplicaProjection,
   resetReplicaForTests
 } from '../../renderer/src/stores/replica'
 import { isVolatileStream, volatileFlavorOf } from '../../core/shared/sync/channels'
@@ -136,6 +137,8 @@ export function emitSync(channel: string, args: unknown[]): void {
     if (volatileFlavorOf(channel) === 'item-stream') {
       const frame = itemAppendFrame(getReplicaState(), String(args[0]), args[1], seq)
       if (frame) c.receiveItemStreamFrame(frame)
+      // The replica projects appends per animation frame; a test asserts right after.
+      flushReplicaProjection()
       return
     }
     if (volatileFlavorOf(channel) === 'pass-through') {

@@ -7,6 +7,7 @@ import * as fs from 'node:fs'
 import { WebSocketServer, WebSocket } from 'ws'
 import { getAppPath, hostBuildId, serveHostMockup, type HostWindowHandle } from '../host'
 import { syncCore, addSyncSubscriber, addStreamSubscriber } from './sync-host'
+import { createStreamCoalescer } from './stream-coalescer'
 import { logWsFullSync, logFullSyncBreakdown, type FrameSent } from './sync-stats-log'
 import { SYNC_FULL_CHUNK_CHARS, splitSyncFullJson } from '../shared/sync/sync-full-chunks'
 import { RemoteDispatcher } from './remote-dispatcher'
@@ -770,6 +771,12 @@ interface AuthenticatedClient {
    * frame — thousands of them, about a condition that is one fact.
    */
   streamCongested?: boolean
+  /**
+   * Send this connection's buffered stream appends now. The event fan-out calls it
+   * before each event so a reliable frame never overtakes the volatile appends that
+   * preceded it on the same socket.
+   */
+  flushStream?: () => void
 }
 
 /**
@@ -3276,11 +3283,20 @@ export class RemoteServer {
       // heals on the next offset mismatch (the client re-watches and gets the
       // coalesced value), a tail is lossy by contract. The EVENT lane below is
       // never dropped.
-      newClient.unsubscribeStream = addStreamSubscriber(connectionId, (frame) => {
-        if (this.streamCongested(ws, newClient)) return false
-        this.sendTo(ws, frame)
-        return true
+      //
+      // COALESCING: appends wait up to STREAM_COALESCE_MS and leave as one frame per
+      // contiguous run (stream-coalescer.ts), which keeps the congestion verdict at
+      // enqueue time and flushes ahead of every other frame on this socket.
+      const coalescer = createStreamCoalescer({
+        send: (frame) => this.sendTo(ws, frame),
+        congested: () => this.streamCongested(ws, newClient)
       })
+      newClient.flushStream = coalescer.flush
+      const offStream = addStreamSubscriber(connectionId, coalescer.sink)
+      newClient.unsubscribeStream = () => {
+        offStream()
+        coalescer.dispose()
+      }
       // ARM-ON-AUTH (ADR-054 decision 2) — this is what kills the double
       // ceremony: a login that IS a presence proof arms what its tier would
       // otherwise step-up-gate seconds later. A passkey assertion qualifies.
@@ -5390,6 +5406,9 @@ export class RemoteServer {
     // scoped tokens, which are WS-only: they exist to build URLs a browser will
     // fetch, and the desktop reads those files through IPC.
     const decision = this.core.answerSync(lastSeq, epoch)
+    // Buffered appends go out BEFORE the answer, like before every other frame: sent
+    // after a snapshot they would trail its text and cost the client a re-watch.
+    client.flushStream?.()
     if (decision.kind === 'full') {
       const full: WsSyncFull = {
         type: 'sync-full',
@@ -5628,6 +5647,7 @@ export class RemoteServer {
     for (const [ws, client] of this.clients) {
       if (ws.readyState !== WebSocket.OPEN) continue
       if (!this.servedBySyncLane(client)) continue
+      client.flushStream?.()
       if (client.channel.e2e?.isReady) {
         void this.sendOn(ws, client.channel, msg)
       } else {

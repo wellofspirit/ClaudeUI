@@ -1,6 +1,7 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { useThrottledValue } from '../../hooks/useThrottledValue'
 
 const plugins = [remarkGfm]
 
@@ -69,16 +70,33 @@ const components = {
   )
 }
 
+/**
+ * How often a STREAMING block re-parses its growing text. A parse is of the whole
+ * message, so per-token parsing grows quadratically with the reply.
+ */
+export const STREAMING_MARKDOWN_INTERVAL_MS = 100
+
 export const MarkdownRenderer = memo(function MarkdownRenderer({
-  content
+  content,
+  streaming = false
 }: {
   content: string
+  /**
+   * The block is still receiving item-stream appends: render its text at most every
+   * {@link STREAMING_MARKDOWN_INTERVAL_MS}. Dropping it renders the final text at once.
+   */
+  streaming?: boolean
 }): React.JSX.Element {
-  return (
-    <div data-testid="MarkdownRenderer">
+  const shown = useThrottledValue(content, STREAMING_MARKDOWN_INTERVAL_MS, streaming)
+  // The same element while `shown` holds, so React skips the parse on the renders
+  // in between (each new append still re-renders this component).
+  const markdown = useMemo(
+    () => (
       <ReactMarkdown remarkPlugins={plugins} components={components}>
-        {content}
+        {shown}
       </ReactMarkdown>
-    </div>
+    ),
+    [shown]
   )
+  return <div data-testid="MarkdownRenderer">{markdown}</div>
 })

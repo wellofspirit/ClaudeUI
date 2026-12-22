@@ -596,10 +596,14 @@ describe('the volatile lane (phase 5 S1 + S2)', () => {
     // terminal frame cannot take that branch. A missing EVENT is a permanent hole
     // in a seq-ordered stream; a missing stream frame heals or is lossy by
     // contract.
+    // Since the per-connection coalescer, the closure is the coalescer's sink: it
+    // refuses at enqueue when the socket is congested (stream-coalescer.ts).
     const server = readCode('src/core/services/remote-server.ts')
-    expect(server).toMatch(/addStreamSubscriber\(connectionId, \(frame\) => \{/)
-    expect(server).toMatch(/if \(this\.streamCongested\(ws, newClient\)\) return/)
+    expect(server).toMatch(/addStreamSubscriber\(connectionId, coalescer\.sink\)/)
+    expect(server).toMatch(/congested: \(\) => this\.streamCongested\(ws, newClient\)/)
     expect(server).toMatch(/STREAM_BACKPRESSURE_BYTES/)
+    const coalescer = readCode('src/core/services/stream-coalescer.ts')
+    expect(coalescer.match(/if \(options\.congested\(\)\) return false/g)).toHaveLength(2)
     // The desktop MessagePort sink is exempt — no socket, no `bufferedAmount` —
     // and its source says why. Read RAW: the exemption is a comment, which is the
     // honest form for "we deliberately did not do the thing next door does".

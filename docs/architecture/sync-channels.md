@@ -365,6 +365,26 @@ dropped**, because a missing event is a permanent hole in a seq-ordered stream. 
 `MessagePort` sink is exempt: there is no socket, no `bufferedAmount` and no network, so
 the condition cannot arise.
 
+### Coalescing and render batching (2026-12-22)
+
+A fast engine emits a delta per token, and each used to cost the client a frame, a fold and a
+store commit. Two batching steps now sit on the path, neither changing the frame format:
+
+- **WebSocket sink** (`services/stream-coalescer.ts`). Item appends wait up to
+  `STREAM_COALESCE_MS` (50 ms) per connection and leave as one `append` per contiguous run
+  (`coalesceItemAppends`: same routing id, stream key and generation, adjacent offsets; a gap is
+  never bridged). Congestion is still decided at ENQUEUE, so a refused append keeps the
+  pending-set replay above; an accepted one is always sent. Every other stream frame, and every
+  event-lane broadcast, flushes the buffer first, so a seal never overtakes its appends. The
+  desktop `MessagePort` sink is not wrapped.
+- **Replica** (`stores/replica.ts`). Every append is folded into canonical at once and in order;
+  the STORE is projected at most once per animation frame (100 ms timer fallback for a hidden
+  page), diffing from the state it last showed. Any other commit projects the pending appends in
+  the same `set()`. `flushReplicaProjection()` is the synchronous seam for tests.
+
+A streaming text or plan block also re-parses its markdown at most every 100 ms
+(`MarkdownRenderer` `streaming`); its final text renders at once on seal.
+
 **`stream:watch` is the subscription.** A registry QUERY (`chat`, unaudited — a
 subscription toggle has no domain effect), payload
 `{ sessionIds: string[], automationRuns?: string[] }`, **REPLACE**
