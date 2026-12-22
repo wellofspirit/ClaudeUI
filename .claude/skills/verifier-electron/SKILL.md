@@ -456,7 +456,9 @@ extraEnv})` shims `os.homedir()` and strips credential-shaped env names; pass th
   `TopBar.terminal`, which opens slot 0 in the session's cwd. With no session the `+`
   button spawns a shell at `'.'` that the panel never shows (0×0 xterm). Type into
   xterm's own textarea; read output from `.xterm-rows` of the instance whose
-  `getBoundingClientRect().height > 0` (every tab keeps a hidden instance).
+  `getBoundingClientRect().height > 0` (every tab keeps a hidden instance). On a machine
+  with a GPU the visible instance is a canvas (`XTermInstance[data-renderer="webgl"]`) and
+  has no `.xterm-rows`: launch with `--disable-gpu` to read text, or judge the screenshot.
 - **Main-process output.** `app-shot.mjs` reports renderer `consoleErrors` only; for
   crash evidence attach to `app.process().stdout/stderr` in a custom driver.
 - **Native modules from the running app.** Inside `app.evaluate`, load the module with
