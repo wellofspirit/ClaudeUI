@@ -97,7 +97,7 @@ import {
   judgeDescription,
   replyTargetPermission,
   errText,
-  canonicalDispatchModel,
+  newTargetModel,
   cannotCountNote,
   emitDispatchNotification,
   warnEffortDropped
@@ -406,26 +406,8 @@ export class OpencodeTargets {
     ctx: RunContext,
     stopController: AbortController
   ): Promise<DispatchResult> {
-    // ── Model resolution ──────────────────────────────────────────────────
     const dispatchCfg = this.host.deps.loadEngineConfig(req.engine).dispatch
-    const requestedModel = req.model ?? dispatchCfg?.defaultModel
-    if (!requestedModel) {
-      return errorResult(
-        'No model is configured for cross-engine dispatch into opencode. Ask the user to set ' +
-          'Settings › Cross-engine dispatch › Dispatch into › opencode (the `dispatch.defaultModel` field in ' +
-          '~/.claude/ui/engines/opencode.json), or pass `model` explicitly.'
-      )
-    }
-    const allowed = dispatchCfg?.allowedModels
-    if (allowed && allowed.length > 0 && !allowed.includes(requestedModel)) {
-      return errorResult(
-        `Model "${requestedModel}" is not in the user-configured allowlist for opencode dispatch. ` +
-          `Allowed models: ${allowed.join(', ')}`
-      )
-    }
-    // Everything below keys on the CANONICAL spelling — the allowlist is
-    // checked against what the user actually wrote, and nothing else is.
-    const model = canonicalDispatchModel(req.engine, requestedModel)
+    let model: string
 
     // ── Target resolution ─────────────────────────────────────────────────
     let entry: OpencodeTargetEntry
@@ -453,17 +435,18 @@ export class OpencodeTargets {
       // ledger row starts at what its recorded turns cost.
       const spent = this.host.continuationSpend(cont, dispatchCfg, req.sessionId, 'opencode')
       if ('text' in spent) return spent
-      if ('row' in cont) {
-        const refusal = this.host.resumeModelRefusal('opencode', cont.row.model, dispatchCfg)
-        if (refusal) return refusal
-      }
+      // The model it was created with, never the request's or the configured default: the turn's
+      // auth check and its usage are keyed by it too.
+      model = 'row' in cont ? cont.row.model : cont.live.model
+      const refusal = this.host.resumeModelRefusal('opencode', model, dispatchCfg)
+      if (refusal) return refusal
       this.host.bindContinuation(ctx, cont)
       if ('live' in cont) {
         cont.live.ctx = ctx
         entry = cont.live
       } else {
         try {
-          entry = await this.createOpencodeTarget(ctx, cont.row.model, cont.row)
+          entry = await this.createOpencodeTarget(ctx, model, cont.row)
         } catch (err) {
           // A session opencode no longer has will never resume; any other failure (a
           // server that would not start, a lost feed) is worth another try.
@@ -478,6 +461,9 @@ export class OpencodeTargets {
         entry.unpricedTurns = spent.unpricedTurns
       }
     } else {
+      const resolved = newTargetModel('opencode', req.model, dispatchCfg)
+      if ('refused' in resolved) return resolved.refused
+      model = resolved.model
       entry = await this.createOpencodeTarget(ctx, model, undefined, req)
     }
     // The judge's subagent task is the LATEST dispatch prompt (ADR-088).
@@ -1024,9 +1010,7 @@ export class OpencodeTargets {
       // A server still up (only its feed was lost) must not run on unwatched;
       // against a dead one the requests fail at once.
       entry.draining = true
-      void this.stopTargetTurn(entry, entry.pendingPrompt).finally(() =>
-        this.host.deps.serverManager.releaseIfCurrent(entry.cwd, entry.conn)
-      )
+      this.host.trackRelease(entry.ledgerId, this.stopAndGiveUpLease(entry))
     }
   }
 
@@ -1069,13 +1053,25 @@ export class OpencodeTargets {
    * Release a disposed target (already out of `this.targets`): stop what runs on
    * it, then release its lease exactly and its feed record. Its session is KEPT
    * (ADR-105): the ledger row resumes it, and `deleteTargetSession` runs only for
-   * a session that never became a row (a creation rolled back).
+   * a session that never became a row (a creation rolled back). Settles once nothing of the target
+   * runs or interrupts on that session any more (bounded).
    */
-  teardownOpencodeTarget(entry: OpencodeTargetEntry): void {
+  teardownOpencodeTarget(entry: OpencodeTargetEntry): Promise<void> {
     entry.rec.targets.delete(entry)
     this.releaseRecord(entry.rec)
     entry.draining = true
-    void this.stopTargetTurn(entry, entry.pendingPrompt).finally(() =>
+    return this.stopAndGiveUpLease(entry)
+  }
+
+  /**
+   * The last stop of a target that is let go, then its lease. A stop already under way counts too: the
+   * turn's own may still wait for a prompt the server has not answered, and interrupts the session
+   * when it is, while a second stop, with nothing pending any more, is over at once.
+   */
+  private stopAndGiveUpLease(entry: OpencodeTargetEntry): Promise<void> {
+    const before = entry.stopping
+    const last = this.stopTargetTurn(entry, entry.pendingPrompt)
+    return Promise.allSettled([before, last]).then(() =>
       this.host.deps.serverManager.releaseIfCurrent(entry.cwd, entry.conn)
     )
   }

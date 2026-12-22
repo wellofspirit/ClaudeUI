@@ -82,6 +82,7 @@ import { UNKNOWN_ACCOUNT_KEY } from '../../shared/account-key'
 
 import {
   dispatchLedger,
+  isOverState,
   type DispatchLedgerStore,
   type DispatchTargetRow,
   type DispatchTargetState
@@ -279,6 +280,8 @@ const MESSAGE_RUN_END_WAIT_MS = 20_000
 const MESSAGE_START_WAIT_MS = 10_000
 /** How often a message polls an X-Agent that is starting up. */
 const MESSAGE_START_POLL_MS = 25
+/** See {@link DispatcherDeps.releaseWaitMs}. Past pi's 3 s and opencode's two 5 s teardown graces. */
+const RELEASE_WAIT_MS = 12_000
 /** Steer records kept (answered and requeued ones are forgotten first once past it). */
 const MAX_STEER_RECORDS = 64
 /** How long after its run ended a message the X-Agent still holds can start a turn we end as a stray one. */
@@ -513,6 +516,7 @@ export class CrossEngineDispatcher {
   private readonly handBackSettleMs: number
   private readonly handBackReviewMs: number
   private readonly messageRunEndWaitMs: number
+  private readonly releaseWaitMs: number
   private readonly messageStartWaitMs: number
 
   /**
@@ -526,6 +530,14 @@ export class CrossEngineDispatcher {
   private readonly steers = new Map<string, SteerRecord>()
   /** The messages to each X-Agent in flight, one after another (see {@link messageXAgent}). */
   private readonly messageChains = new Map<string, Promise<unknown>>()
+  /** How often each X-Agent was stopped from here: a message sent before the last Stop starts nothing. */
+  private readonly stops = new Map<string, number>()
+  /**
+   * The processes that were told to go and may still be going, by ledger id: true once gone. A run
+   * that resumed the session before that would put two processes on it (or, on opencode, be
+   * interrupted by the old teardown).
+   */
+  private readonly releasing = new Map<string, Promise<boolean>>()
   /** Keyed by target session id (opencode session id, or Claude session UUID). */
   private targets = new Map<string, TargetEntry>()
   /** Per dispatching session, bumped by `disposeFor`: a target created across one is disposed too. */
@@ -594,6 +606,7 @@ export class CrossEngineDispatcher {
     this.handBackSettleMs = deps.handBackSettleMs ?? HAND_BACK_SETTLE_MS
     this.handBackReviewMs = deps.handBackReviewMs ?? HAND_BACK_REVIEW_MS
     this.messageRunEndWaitMs = deps.messageRunEndWaitMs ?? MESSAGE_RUN_END_WAIT_MS
+    this.releaseWaitMs = deps.releaseWaitMs ?? RELEASE_WAIT_MS
     this.messageStartWaitMs = deps.messageStartWaitMs ?? MESSAGE_START_WAIT_MS
     this.parents = deps.parents
 
@@ -644,6 +657,7 @@ export class CrossEngineDispatcher {
       safeRecordUsage: (...args) => d.safeRecordUsage(...args),
       recordTarget: (...args) => d.recordTarget(...args),
       bindContinuation: (...args) => d.bindContinuation(...args),
+      trackRelease: (...args) => d.trackRelease(...args),
       ledgerSet: (...args) => d.ledgerSet(...args),
       ledgerTurnState: (...args) => d.ledgerTurnState(...args),
       findContinuation: (...args) => d.findContinuation(...args),
@@ -790,7 +804,7 @@ export class CrossEngineDispatcher {
       logger.warn('CrossEngineDispatcher', `dispatch ledger lookup failed: ${errText(err)}`)
     }
     for (const row of rows) {
-      if (running.has(row.id) || row.state === 'stopped') continue
+      if (running.has(row.id) || row.state === 'ended') continue
       try {
         this.endTarget(row.id, row)
       } catch (err) {
@@ -1087,7 +1101,7 @@ export class CrossEngineDispatcher {
     } catch (err) {
       logger.warn('CrossEngineDispatcher', `dispatch ledger lookup failed: ${errText(err)}`)
     }
-    if (!row || row.parentSessionId !== ctx.fromRoutingId || row.state === 'stopped') return null
+    if (!row || row.parentSessionId !== ctx.fromRoutingId || isOverState(row.state)) return null
     if (row.callerRestriction !== null && parseCallerRestriction(row.callerRestriction) === null)
       return null
     return { row }
@@ -1154,7 +1168,7 @@ export class CrossEngineDispatcher {
   }
 
   /**
-   * A target resumed from its row runs the model it was created with, which must still
+   * A continued target, live or resumed from its row, runs the model it was created with, which must still
    * pass the engine's allowlist as a fresh dispatch's would (refused with the same text).
    */
   private resumeModelRefusal(
@@ -1200,7 +1214,7 @@ export class CrossEngineDispatcher {
    * and refuses the call before it creates anything.
    *
    * A registry miss on the card (or ledger) id of a `running` row the caller owns is a row nothing
-   * here runs: see {@link endPhantomRow} (it is ended, no intent is armed).
+   * here runs: see {@link stopPhantomRow} (it is stopped, no intent is armed).
    *
    * `opts.blockingOnly` is the parent's OWN interrupt (Esc, pi's interrupt):
    * it ends the blocking calls the parent is waiting on and never a background run,
@@ -1220,7 +1234,7 @@ export class CrossEngineDispatcher {
         'CrossEngineDispatcher',
         `stopDispatch miss: id=${id} not among ${this.runs.size} run(s)`
       )
-      if (routingId !== undefined && !opts?.blockingOnly && this.endPhantomRow(id, routingId))
+      if (routingId !== undefined && !opts?.blockingOnly && this.stopPhantomRow(id, routingId))
         return true
       if (opts?.armIfUnknown) {
         this.pendingStops.set(toolUseId, { routingId })
@@ -1244,8 +1258,8 @@ export class CrossEngineDispatcher {
     }
     // The parent's own interrupt ends the calls it is waiting on, never a background run.
     if (opts?.blockingOnly && run.background) return false
-    // The user's Stop on the card ENDS the X-Agent (Claude Code does not resume a stopped
-    // agent either); the parent's interrupt of a blocking call leaves it resumable.
+    // The user's Stop on the card marks the X-Agent `stopped` (its session is kept, a later message
+    // continues it); the parent's own interrupt of a blocking call leaves it `interrupted`.
     if (!opts?.blockingOnly) run.endRequested = true
     run.stopController.abort()
     return true
@@ -1258,11 +1272,11 @@ export class CrossEngineDispatcher {
    * Nothing would ever end it, so the user's Stop does: the row is `stopped` and the parent gets
    * the terminal notification (the card, the roster and the dot clear). It arms no intent.
    *
-   * The harness's own state (pi's directory, opencode's session) goes only when no other live
-   * instance owns the row: a real second instance may be running the agent on it. `stopped` is
-   * final in the store, so that instance's run end cannot write over the Stop.
+   * A real second instance may be running the agent: a late write of its run cannot undo `stopped`,
+   * and the row keeps that owner until the run there is over, so no message starts a second process
+   * on the session meanwhile.
    */
-  private endPhantomRow(id: string, routingId: string): boolean {
+  private stopPhantomRow(id: string, routingId: string): boolean {
     let row: DispatchTargetRow | undefined
     try {
       row = this.ledger
@@ -1273,18 +1287,7 @@ export class CrossEngineDispatcher {
       return false
     }
     if (!row || this.runs.byLedgerId(row.id)) return false
-    let foreign = false
-    try {
-      foreign = this.ledger.ownedByOtherLiveInstance(row.id)
-    } catch (err) {
-      logger.warn('CrossEngineDispatcher', `dispatch owner lookup failed: ${errText(err)}`)
-    }
-    try {
-      if (foreign) this.ledgerSet(row.id, { state: 'stopped' })
-      else this.endTarget(row.id, row)
-    } catch (err) {
-      logger.warn('CrossEngineDispatcher', `could not end X-Agent ${row.id}: ${errText(err)}`)
-    }
+    this.stopTarget(row.id)
     // A row with no launching call has no card to clear (the notification is keyed by that call).
     if (row.parentToolUseId) {
       this.parents?.emit(this.runs.parentOf(routingId), 'session:task-notification', {
@@ -1332,18 +1335,24 @@ export class CrossEngineDispatcher {
    *    (Claude: a frame pushed into its channel under a uuid of its own, which the turn accounting
    *    ignores; pi: `/cui-deliver`, marked as agent text, appended, never woken; opencode: a steer
    *    prompt).
-   *  - An idle, released, interrupted or ended-with-a-report one is resumed through the one run
+   *  - An idle, released, interrupted, stopped or ended-with-a-report one is resumed through the one run
    *    engine: a new run of its harness session (`findContinuation`, the cost cap, the model
    *    allowlist), in the background, with the message as its input, run n+1 of the card the X-Agent
    *    was launched from. Its report goes to the parent like any other run's.
    *  - A run that cannot take a steer any more (its report was taken, a Stop is pending, the engine
    *    refused the steer) is waited out, bounded, and the message then starts a new run.
    *
-   * Messages to one X-Agent are serialised, so two in a row see the run the first one started.
+   * Messages to one X-Agent are serialised, so two in a row see the run the first one started. What
+   * a Stop means for one is therefore decided by how things stood when it ARRIVED, not at its turn:
+   * a message sent before the user's Stop never undoes it.
    */
   async messageXAgent(request: XAgentMessageRequest): Promise<XAgentMessageOutcome> {
+    const stopsAtArrival = this.stopsOf(request.ledgerId)
+    const stoppedAtArrival = this.rowOf(request.ledgerId)?.state === 'stopped'
+    const mayReopen = (): boolean =>
+      stoppedAtArrival && this.stopsOf(request.ledgerId) === stopsAtArrival
     const previous = this.messageChains.get(request.ledgerId) ?? Promise.resolve()
-    const work = previous.then(() => this.messageXAgentNow(request))
+    const work = previous.then(() => this.messageXAgentNow(request, mayReopen))
     const tail = work.catch(() => undefined)
     this.messageChains.set(request.ledgerId, tail)
     void tail.then(() => {
@@ -1358,16 +1367,31 @@ export class CrossEngineDispatcher {
     }
   }
 
-  private async messageXAgentNow(request: XAgentMessageRequest): Promise<XAgentMessageOutcome> {
-    const refuse = (text: string): XAgentMessageOutcome => ({ kind: 'refused', text })
-    const read = (): DispatchTargetRow | undefined => {
-      try {
-        return this.ledger.get(request.ledgerId)
-      } catch (err) {
-        logger.warn('CrossEngineDispatcher', `dispatch ledger lookup failed: ${errText(err)}`)
-        return undefined
-      }
+  private stopsOf(ledgerId: string): number {
+    return this.stops.get(ledgerId) ?? 0
+  }
+
+  private rowOf(ledgerId: string): DispatchTargetRow | undefined {
+    try {
+      return this.ledger.get(ledgerId)
+    } catch (err) {
+      logger.warn('CrossEngineDispatcher', `dispatch ledger lookup failed: ${errText(err)}`)
+      return undefined
     }
+  }
+
+  /** Is the X-Agent's last process gone (waited for, bounded)? True at once when none is going. */
+  private async released(ledgerId: string): Promise<boolean> {
+    const going = this.releasing.get(ledgerId)
+    return !going || (await settledWithin(going, this.releaseWaitMs)) === true
+  }
+
+  private async messageXAgentNow(
+    request: XAgentMessageRequest,
+    mayReopen: () => boolean
+  ): Promise<XAgentMessageOutcome> {
+    const refuse = (text: string): XAgentMessageOutcome => ({ kind: 'refused', text })
+    const read = (): DispatchTargetRow | undefined => this.rowOf(request.ledgerId)
     let row = read()
     if (!row) return refuse(`There is no X-Agent ${request.ledgerId}.`)
     if (this.runs.parentOf(row.parentSessionId) !== this.runs.parentOf(request.from.routingId))
@@ -1377,8 +1401,17 @@ export class CrossEngineDispatcher {
       return refuse(`X-Agent ${row.name ?? row.id} ran on an engine that is no longer supported.`)
     const framed = xAgentMessageFrame(request.from.title, request.text)
     const ctx = this.contextForRow(row)
-    const stopped = (r: DispatchTargetRow): string =>
-      `X-Agent ${r.name ?? r.id} was stopped; it cannot be messaged.`
+    // Why this row takes no message now, if it does not.
+    const overRefusal = (r: DispatchTargetRow): string | null => {
+      if (r.state === 'ended')
+        return `The session of X-Agent ${r.name ?? r.id} no longer exists; it cannot be messaged.`
+      if (r.state === 'stopped' && !mayReopen())
+        return (
+          `X-Agent ${r.name ?? r.id} was stopped by the user while your message was on its way; nothing ` +
+          'was started. Send it again only if the user wants it continued.'
+        )
+      return null
+    }
     const delivered = (
       r: DispatchTargetRow,
       outcome: XAgentMessageOutcome
@@ -1389,7 +1422,8 @@ export class CrossEngineDispatcher {
     for (let attempt = 0; attempt < MESSAGE_RUN_ATTEMPTS; attempt++) {
       row = read()
       if (!row) return refuse(`There is no X-Agent ${request.ledgerId}.`)
-      if (row.state === 'stopped') return refuse(stopped(row))
+      const over = overRefusal(row)
+      if (over) return refuse(over)
       const run = this.runs.byLedgerId(row.id)
       if (!run) break
       const steered = await this.steerWhenReady(row, run, framed, request.from)
@@ -1407,12 +1441,38 @@ export class CrossEngineDispatcher {
         )
       }
     }
+    if (!(await this.released(row.id)))
+      return refuse(
+        `X-Agent ${row.name ?? row.id} is still shutting down; send the message again in a moment.`
+      )
     row = read()
     if (!row) return refuse(`There is no X-Agent ${request.ledgerId}.`)
-    if (row.state === 'stopped') return refuse(stopped(row))
+    const over = overRefusal(row)
+    if (over) return refuse(over)
     if (this.runs.byLedgerId(row.id))
       return refuse(`X-Agent ${row.name ?? row.id} is busy; send the message again in a moment.`)
-    const outcome = await this.launchMessageRun(row, framed, ctx)
+    // One harness session, one process: another ClaudeUI sharing the database may be running it (also
+    // a row that was stopped from here, which ended nothing there). Throws when it cannot be read.
+    if (this.ledger.ownedByOtherLiveInstance(row.id))
+      return refuse(
+        `X-Agent ${row.name ?? row.id} may still be running in another ClaudeUI; message it from there, ` +
+          'or again once it has finished.'
+      )
+    const reopened = row.state === 'stopped'
+    if (reopened && !this.ledger.reopen(row.id))
+      return refuse(
+        `X-Agent ${row.name ?? row.id} changed while your message was on its way; send it again.`
+      )
+    let outcome: XAgentMessageOutcome | undefined
+    try {
+      outcome = await this.launchMessageRun(row, framed, ctx)
+    } finally {
+      // Nothing started: it is as stopped as it was (unless the attempt found its session gone).
+      if (reopened && outcome?.kind !== 'started') {
+        if (read()?.state === 'interrupted') this.ledgerSet(row.id, { state: 'stopped' })
+        this.releaseOwnerOnceGone(row.id)
+      }
+    }
     return outcome.kind === 'refused' ? outcome : delivered(row, outcome)
   }
 
@@ -1426,6 +1486,9 @@ export class CrossEngineDispatcher {
     framed: string,
     ctx: DispatchContext
   ): Promise<XAgentMessageOutcome> {
+    // Only when a process is really going: with none, launching stays synchronous (`releaseAfterRun`).
+    if (this.releasing.has(row.id) && !(await this.released(row.id)))
+      return { kind: 'refused', text: 'its last process has not exited yet' }
     const description = row.description ?? row.name
     const launch = this.launchRun(
       {
@@ -1768,7 +1831,7 @@ export class CrossEngineDispatcher {
       const sendAgain =
         lost.length > 0 &&
         !!row &&
-        row.state !== 'stopped' &&
+        !isOverState(row.state) &&
         run.terminalStatus === 'completed' &&
         !run.endRequested &&
         !run.parentEnded &&
@@ -2212,9 +2275,30 @@ export class CrossEngineDispatcher {
       } catch (err) {
         logger.warn('CrossEngineDispatcher', `dispatch run release failed: ${errText(err)}`)
       }
+      // Not at the turn's end: a run stopped from another instance goes on to its nudges.
+      if (run.ledgerId) this.releaseOwnerOnceGone(run.ledgerId)
       this.rearmParentIdle(run)
     }
     return result
+  }
+
+  /**
+   * Give up a stopped row this instance held, once its process is really gone (at once when none is
+   * going): another instance reads the owner to know whether it may resume the session. Not while
+   * the next run (a message sent again) holds the row, and never when the exit is not confirmed.
+   */
+  private releaseOwnerOnceGone(ledgerId: string): void {
+    const release = (): void => {
+      if (this.runs.byLedgerId(ledgerId)) return
+      try {
+        this.ledger.releaseOwner(ledgerId)
+      } catch (err) {
+        logger.warn('CrossEngineDispatcher', `dispatch owner release failed: ${errText(err)}`)
+      }
+    }
+    const going = this.releasing.get(ledgerId)
+    if (going) void going.then((gone) => (gone ? release() : undefined))
+    else release()
   }
 
   private runBody(req: DispatchRequest, ctx: RunContext): Promise<DispatchResult> {
@@ -2384,8 +2468,8 @@ export class CrossEngineDispatcher {
   /**
    * Take a live target out of service: out of the table, its approvals dismissed, its
    * row set to `state` (null leaves the row as the last turn wrote it), and its process
-   * or connection released per engine. The harness SESSION stays; ending it for good is
-   * {@link endTarget}'s.
+   * or connection released per engine. The harness SESSION stays; removing it is {@link endTarget}'s.
+   * What is still going afterwards is kept in {@link releasing}.
    */
   private releaseEntry(
     sessionId: string,
@@ -2405,15 +2489,16 @@ export class CrossEngineDispatcher {
       const settle = entry.settled
       entry.settled = null
       settle?.({ kind: 'failed', message: 'the dispatching session was disposed' })
-      this.opencodeTargets.teardownOpencodeTarget(entry)
+      this.trackRelease(entry.ledgerId, this.opencodeTargets.teardownOpencodeTarget(entry))
     } else if (entry.kind === 'claude') {
       entry.itemStreams.sealAll()
       entry.askedHandBacks.clear()
       // Killing the process is the only teardown a Claude target needs —
       // no server ref, no remote session to delete.
       entry.abortController.abort()
+      this.trackRelease(entry.ledgerId, entry.query.exited)
     } else if (entry.kind === 'antigravity') {
-      this.agyTargets.release(entry)
+      this.trackRelease(entry.ledgerId, this.agyTargets.release(entry))
     } else if (entry.kind === 'pi') {
       entry.runner.flush()
       // pi (ADR-033 M4c): kill the child + its OWN per-target bridge host
@@ -2422,7 +2507,20 @@ export class CrossEngineDispatcher {
       // if already torn down), so this is safe even if the process already
       // exited on its own (onExit already disposed the bridge host).
       entry.runner.dispose()
+      this.trackRelease(entry.ledgerId, entry.runner.exited)
     }
+  }
+
+  private trackRelease(ledgerId: string, going: Promise<unknown>): void {
+    // Only Antigravity can say `false` (its exit could not be confirmed): that one is never "gone".
+    const gone = going.then(
+      (ok) => ok !== false,
+      () => false
+    )
+    this.releasing.set(ledgerId, gone)
+    void gone.then((ok) => {
+      if (ok && this.releasing.get(ledgerId) === gone) this.releasing.delete(ledgerId)
+    })
   }
 
   /**
@@ -2447,28 +2545,35 @@ export class CrossEngineDispatcher {
   }
 
   /**
-   * End an X-Agent for good (ADR-105 §5): its process released and approvals dismissed,
-   * its row `stopped` (never resumed again) and the harness's own session removed where
-   * the engine allows (opencode's session, pi's directory; Claude's transcript stays). The run, if there was one, has already settled.
+   * The user's Stop (ADR-105 §5): the process released and approvals dismissed, the row `stopped`.
+   * Nothing of the harness session is removed, on any engine: a later message continues it.
+   */
+  private stopTarget(ledgerId: string): void {
+    this.stops.set(ledgerId, this.stopsOf(ledgerId) + 1)
+    const live = this.liveEntry(ledgerId)
+    if (live) this.releaseEntry(live.sessionId, live.entry, 'stopped')
+    else this.ledgerSet(ledgerId, { state: 'stopped' })
+  }
+
+  /**
+   * End an X-Agent for good, because its parent session is deleted (ADR-105 §5): stopped, then the
+   * harness's own session removed where the engine allows (opencode's session, pi's directory;
+   * Claude's transcript stays) once its process is gone. The row says `ended` only when that is
+   * done: until then it is `stopped`, which the next start's sweep looks at again. The run, if there
+   * was one, has already settled.
    */
   private endTarget(ledgerId: string, known?: DispatchTargetRow): void {
-    let row = known
-    if (!row) {
-      try {
-        row = this.ledger.get(ledgerId)
-      } catch {
-        row = undefined
-      }
-    }
+    const row = known ?? this.rowOf(ledgerId)
     const live = this.liveEntry(ledgerId)
+    const target =
+      row ?? (live ? { id: ledgerId, engine: live.entry.kind, harnessRef: live.sessionId } : null)
+    this.stopTarget(ledgerId)
+    if (!target?.harnessRef) return
     // A second host may still have files open here. Never tear down its gate or
     // backing store while its process is live, or if ownership cannot be read.
-    if (!live && row?.engine === 'antigravity') {
+    if (!live && target.engine === 'antigravity') {
       try {
-        if (this.ledger.ownedByOtherLiveInstance(ledgerId)) {
-          this.ledgerSet(ledgerId, { state: 'stopped' })
-          return
-        }
+        if (this.ledger.ownedByOtherLiveInstance(ledgerId)) return
       } catch (err) {
         logger.warn(
           'CrossEngineDispatcher',
@@ -2477,27 +2582,35 @@ export class CrossEngineDispatcher {
         return
       }
     }
-    if (live) this.releaseEntry(live.sessionId, live.entry, 'stopped')
-    else this.ledgerSet(ledgerId, { state: 'stopped' })
-    const target =
-      row ?? (live ? { id: ledgerId, engine: live.entry.kind, harnessRef: live.sessionId } : null)
-    if (!target?.harnessRef) return
-    // After the release: pi's process must be gone before its directory is.
-    if (target.engine === 'antigravity') void this.agyTargets.removeAfterExit(target)
-    else void (this.deps.removeHarnessState ?? removeHarnessState)(target)
+    const remove = async (): Promise<void> => {
+      const gone =
+        target.engine === 'antigravity'
+          ? await this.agyTargets.removeAfterExit(target)
+          : await (this.deps.removeHarnessState ?? removeHarnessState)(target)
+      if (gone) this.ledgerSet(ledgerId, { state: 'ended' })
+    }
+    const going = this.releasing.get(ledgerId)
+    void (going ? going.then((ok) => (ok ? remove() : undefined)) : remove()).catch(
+      (err: unknown) =>
+        logger.warn(
+          'CrossEngineDispatcher',
+          `could not remove the session of X-Agent ${ledgerId}: ${errText(err)}`
+        )
+    )
   }
 
   /**
    * A run has settled (its body returned and its notification went out): decide what
    * becomes of its target.
-   *  - The user stopped it from its card, or its parent was deleted: it ends.
+   *  - Its parent was deleted: it ends. The user stopped it from its card: it is stopped, and kept.
    *  - Otherwise it stays for now: the process is released later, by {@link releaseAfterRun}, once the
    *    result is delivered. (Nothing continues a target but a message, `session_message`, and that
    *    resumes a released one from its row just as well, so a blocking run parks nothing either.)
    */
   private settleTarget(run: DispatchRun): void {
     if (!run.ledgerId) return
-    if (run.endRequested) this.endTarget(run.ledgerId)
+    if (run.parentEnded) this.endTarget(run.ledgerId)
+    else if (run.endRequested) this.stopTarget(run.ledgerId)
   }
 
   /**
@@ -2669,14 +2782,15 @@ export class CrossEngineDispatcher {
   }
 
   /**
-   * The row reads `stopped` though this run was never asked to end: a Stop the user gave from
-   * another instance sharing the DB (`endPhantomRow`). The parent was told "stopped", so this
-   * run's report is not delivered or held.
+   * The row is stopped or ended though this run was never asked to end: a Stop the user gave in
+   * another instance sharing the DB (`stopPhantomRow`), or the parent was deleted there. The parent
+   * was told, or is gone, so this run's report is not delivered or held.
    */
   private stoppedElsewhere(run: DispatchRun): boolean {
     if (run.endRequested || !run.ledgerId) return false
     try {
-      return this.ledger.get(run.ledgerId)?.state === 'stopped'
+      const row = this.ledger.get(run.ledgerId)
+      return !!row && isOverState(row.state)
     } catch {
       return false
     }

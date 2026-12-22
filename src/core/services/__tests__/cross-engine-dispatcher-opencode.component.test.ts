@@ -1293,8 +1293,8 @@ describe('opencode target — stop, timeout, abort', () => {
     expect(next.text).toBe('target answer')
   })
 
-  it('a Stop pressed on the card ENDS the X-Agent: row stopped, lease released, its opencode session deleted, never resumed', async () => {
-    const removed = vi.fn(async () => {})
+  it('a Stop pressed on the card: row stopped, lease released, its opencode session kept; a message continues that session', async () => {
+    const removed = vi.fn(async () => true)
     const { dispatcher, client, fake, ledger, serverManager } = makeHarness({
       removeHarnessState: removed
     })
@@ -1309,17 +1309,19 @@ describe('opencode target — stop, timeout, abort', () => {
     await tick()
 
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
-    expect(removed).toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'opencode', harnessRef: 'oc-sess-1' })
-    )
+    expect(removed).not.toHaveBeenCalled()
     expect(client.interrupt).toHaveBeenCalledWith('oc-sess-1')
     expect(serverManager.releaseIfCurrent).toHaveBeenCalled()
-    const again = await dispatcher.dispatch(
-      { engine: 'opencode', prompt: 'b', sessionId: 'oc-sess-1' },
-      makeCtx()
-    )
-    expect(again.isError).toBe(true)
-    expect(again.text).toContain('Unknown dispatch session')
+    const created = client.createSession.mock.calls.length
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('opencode', 'oc-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'routing-1', engine: 'claude', title: 'Boss' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('idle'))
+    expect(client.getSession).toHaveBeenCalledWith('oc-sess-1')
+    expect(client.createSession).toHaveBeenCalledTimes(created)
   })
 
   it("the caller's abort cancels the turn", async () => {
@@ -2706,8 +2708,8 @@ describe('opencode target — a Stop before the turn starts (review S9 #1)', () 
     expect(emitted(ctx, 'session:approval-request')).toHaveLength(0)
   })
 
-  it('a CARD Stop while the prompt POST is in flight ends the X-Agent: its session is removed even though the POST has not settled', async () => {
-    const removed = vi.fn(async () => {})
+  it('a CARD Stop while the prompt POST is in flight stops the X-Agent and keeps its session; what the late POST starts is interrupted', async () => {
+    const removed = vi.fn(async () => true)
     const { dispatcher, client, ledger } = makeHarness({ removeHarnessState: removed })
     let admit!: () => void
     const admitted = new Promise<void>((resolve) => (admit = resolve))
@@ -2727,13 +2729,56 @@ describe('opencode target — a Stop before the turn starts (review S9 #1)', () 
     await tick()
 
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
-    expect(removed).toHaveBeenCalledWith(
-      expect.objectContaining({ engine: 'opencode', harnessRef: 'oc-sess-1' })
-    )
-    // The POST settling afterwards harms nothing (the session it names is going away).
+    expect(removed).not.toHaveBeenCalled()
+    // The session lives on, so an execution the POST starts afterwards must not run on.
+    client.interrupt.mockClear()
     admit()
     await tick(6)
+    expect(client.interrupt).toHaveBeenCalledWith('oc-sess-1')
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('stopped')
+  })
+
+  it('a message sent while that late POST is awaited starts its run only after the old stop is over', async () => {
+    const { dispatcher, client, ledger, fake } = makeHarness()
+    fake.setDefault({ hold: true })
+    let admit!: () => void
+    const admitted = new Promise<void>((resolve) => (admit = resolve))
+    const real = client.prompt.getMockImplementation()!
+    client.prompt.mockImplementationOnce(async (sessionID, input) => {
+      await admitted
+      return real(sessionID, input)
+    })
+    const running = dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'x' },
+      makeCtx({ toolUseId: 'tu-1' })
+    )
+    await tick()
+    dispatcher.stopDispatch('tu-1', 'routing-1')
+    await running
+    const message = dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('opencode', 'oc-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'routing-1', engine: 'claude', title: 'Boss' }
+    })
+    await tick(6)
+    expect(client.prompt).toHaveBeenCalledTimes(1)
+    client.interrupt.mockClear()
+    const order: string[] = []
+    const interrupt = client.interrupt.getMockImplementation()!
+    client.interrupt.mockImplementation(async (id) => {
+      order.push('interrupt')
+      return interrupt(id)
+    })
+    client.prompt.mockImplementation(async (sessionID, input) => {
+      order.push('prompt')
+      return real(sessionID, input)
+    })
+    admit()
+    expect(await message).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(order).toContain('prompt'))
+    await tick(6)
+    // The old stop's interrupts, then the new run, which nothing interrupts.
+    expect(order.slice(-2)).toEqual(['interrupt', 'prompt'])
   })
 
   it('an ask from a session whose run is over is never carded or judged', async () => {
@@ -3187,6 +3232,35 @@ describe('opencode target — the X-Agent ledger (ADR-105)', () => {
     const result = await dispatcher.dispatch({ engine: 'opencode', prompt: 'a' }, makeCtx())
     expect(result.isError).toBe(true)
     expect(ledger.rowFor('opencode', 'oc-sess-1')?.state).toBe('failed')
+  })
+
+  // #127: a message carries no model, so the default for NEW X-Agents must decide neither whether
+  // an existing one comes back nor which model its turn is recorded under.
+  it.each([
+    ['no default model', { allowedModels: ['openai/gpt-5'] }],
+    [
+      'a default outside the allowlist',
+      { allowedModels: ['openai/gpt-5'], defaultModel: 'anthropic/claude-x' }
+    ]
+  ])('a resume runs and is recorded on its own model with %s', async (_, cfg) => {
+    const { dispatcher, client, recorded } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg })
+    })
+    const ctx = makeCtx({ fromRoutingId: 'parent-A' })
+    const first = await dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'a', model: 'openai/gpt-5' },
+      ctx
+    )
+    dispatcher.disposeFor('parent-A')
+    await tick(5)
+
+    const again = await dispatcher.dispatch(
+      { engine: 'opencode', prompt: 'b', sessionId: first.sessionId },
+      ctx
+    )
+    expect(again.isError).toBeUndefined()
+    expect(client.getSession).toHaveBeenCalledTimes(1)
+    expect(recorded.map((event) => event.modelId)).toEqual(['gpt-5', 'gpt-5'])
   })
 
   it('a resumed model that left the allowlist is refused, with no session read', async () => {
@@ -3917,7 +3991,7 @@ describe('opencode target — a steered message is answered or sent again', () =
   const FROM = { routingId: 'routing-1', engine: 'claude' as const, title: 'Boss' }
   const FRAME = 'Message from "Boss", the session that dispatched you, acting for the user:\n\n'
 
-  async function launched() {
+  async function launched(over: Partial<DispatcherDeps> = {}) {
     const events: Array<{ channel: string; data: Record<string, unknown> }> = []
     const h = makeHarness({
       requireHandBack: true,
@@ -3928,7 +4002,8 @@ describe('opencode target — a steered message is answered or sent again', () =
         session: () => ({ getAutonomyMode: () => 'default', getMessages: () => [] }),
         emit: (_id, channel, data) =>
           events.push({ channel, data: data as Record<string, unknown> })
-      }
+      },
+      ...over
     })
     h.fake.setDefault({ hold: true })
     const ctx = makeCtx({ toolUseId: 'toolu_parent' })
@@ -3972,6 +4047,43 @@ describe('opencode target — a steered message is answered or sent again', () =
     t.fake.finish('oc-sess-1')
     await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
     expect(t.prompts()).toHaveLength(3)
+  })
+
+  it('a run on the live target keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+    const gate: { release: () => void } = { release: () => {} }
+    const cfg: { dispatch: Record<string, unknown> } = {
+      dispatch: { defaultModel: 'openai/gpt-5' }
+    }
+    const t = await launched({
+      loadEngineConfig: () => cfg,
+      parents: {
+        session: () => ({ getAutonomyMode: () => 'default', getMessages: () => [] }),
+        emit: () => {},
+        deliver: () =>
+          new Promise((resolve) => {
+            gate.release = () => resolve({ result: 'delivered' })
+          })
+      }
+    })
+    t.dispatcher.handBackFromOpencode('oc-sess-1', 'the report', undefined)
+    t.fake.finish('oc-sess-1')
+    await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+    cfg.dispatch = { defaultModel: 'anthropic/claude-x', allowedModels: ['anthropic/claude-x'] }
+    expect(await t.message('refused')).toEqual({
+      kind: 'refused',
+      text: 'Model "openai/gpt-5" is not in the user-configured allowlist for opencode dispatch. Allowed models: anthropic/claude-x'
+    })
+    cfg.dispatch = { defaultModel: 'anthropic/claude-x' }
+    expect(await t.message('go on')).toEqual({ kind: 'started' })
+    await vi.waitFor(() => expect(t.prompts().at(-1)).toContain(`${FRAME}go on`))
+    gate.release()
+    t.dispatcher.handBackFromOpencode('oc-sess-1', 'second', undefined)
+    t.fake.finish('oc-sess-1')
+    await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+    // The live session was used: never read again.
+    expect(t.client.getSession).not.toHaveBeenCalled()
+    expect(t.recorded.map((event) => event.modelId)).toEqual(['gpt-5', 'gpt-5'])
   })
 
   it('a steer promoted into the execution before the report is ANSWERED: not taken back, no run 2', async () => {

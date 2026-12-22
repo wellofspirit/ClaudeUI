@@ -345,28 +345,31 @@ function xAgentResolution(row: DispatchTargetRow): TargetResolution {
   return { ...base, ok: true, xAgent: row }
 }
 
-/** All X-Agents of `caller` (including stopped), newest first. */
-function allOwnXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
+/** The X-Agents of `caller` whose session still exists (stopped ones too), newest first. */
+function ownXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
   if (caller.xAgent) return []
   try {
-    return dispatchLedger.byParent(caller.routingId)
+    return dispatchLedger.byParent(caller.routingId).filter((row) => row.state !== 'ended')
   } catch (err) {
     logger.warn(LOG, `could not list the dispatch ledger: ${errText(err)}`)
     return []
   }
 }
 
-/** The X-Agents of `caller` that can still be messaged (any state but stopped), newest first. */
-function ownXAgents(caller: SessionToolCaller): DispatchTargetRow[] {
-  return allOwnXAgents(caller).filter((row) => row.state !== 'stopped')
+/**
+ * The caller's X-Agents a name can mean: a stopped one frees its name for the next launch, so it is
+ * meant only when no other holds the name.
+ */
+function xAgentsNamed(caller: SessionToolCaller, name: string): DispatchTargetRow[] {
+  const named = ownXAgents(caller).filter((row) => row.name === name)
+  const holding = named.filter((row) => row.state !== 'stopped')
+  return holding.length > 0 ? holding : named
 }
 
 /** Helpful refusal when a non-message session tool (`session_get`, etc.) targets the caller's X-Agent. */
 function xAgentUseMessageHint(row: DispatchTargetRow): string {
   const label = JSON.stringify(row.name ?? row.id)
-  return row.state === 'stopped'
-    ? `${label} is a stopped X-Agent (subagent), not a sidebar session.`
-    : `${label} is an X-Agent (subagent), not a sidebar session; use session_message to message it (or session_list to check its status).`
+  return `${label} is an X-Agent (subagent), not a sidebar session; use session_message to message it (or session_list to check its status).`
 }
 
 /**
@@ -391,7 +394,7 @@ export function resolveTarget(
     ref = origin.parentRef
   } else if (opts.xAgents && !isReservedXAgentName(text)) {
     // A name is resolved among the caller's own X-Agents first, so it never competes with a title.
-    const named = ownXAgents(caller).filter((row) => row.name === text)
+    const named = xAgentsNamed(caller, text)
     if (named.length === 1) return xAgentResolution(named[0])
     if (named.length > 1) {
       const lines = named.map((row) => `${row.id} (${row.engine}, ${row.state})`)
@@ -406,12 +409,12 @@ export function resolveTarget(
     if (isDispatchTarget(found.id)) {
       const row = xAgentRow(found.ref)
       if (opts.xAgents) {
-        if (row && row.state !== 'stopped' && ownsXAgent(caller, row)) return xAgentResolution(row)
+        if (row && row.state !== 'ended' && ownsXAgent(caller, row)) return xAgentResolution(row)
         if (row) {
           return {
             ok: false,
             message: ownsXAgent(caller, row)
-              ? `X-Agent ${row.name ?? row.id} was stopped; it cannot be messaged.`
+              ? `The session of X-Agent ${row.name ?? row.id} no longer exists; it cannot be messaged.`
               : 'That X-Agent belongs to another session; you can message only the X-Agents you launched.'
           }
         }
@@ -430,11 +433,8 @@ export function resolveTarget(
     }
   }
   if (!opts.xAgents && !isReservedXAgentName(text)) {
-    const own = allOwnXAgents(caller).filter((row) => row.name === text)
-    if (own.length > 0) {
-      const active = own.find((row) => row.state !== 'stopped') ?? own[0]
-      return { ok: false, message: xAgentUseMessageHint(active) }
-    }
+    const [own] = xAgentsNamed(caller, text)
+    if (own) return { ok: false, message: xAgentUseMessageHint(own) }
   }
   return { ok: false, message: `No session matches ${JSON.stringify(text)}.` }
 }

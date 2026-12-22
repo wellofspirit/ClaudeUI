@@ -88,6 +88,7 @@ import {
   resolveTurnLiveness,
   turnTimeoutText,
   errorResult,
+  newTargetModel,
   errText,
   emitDispatchNotification,
   settledWithin,
@@ -341,26 +342,8 @@ export class ClaudeTargets {
     ctx: RunContext,
     stopController: AbortController
   ): Promise<DispatchResult> {
-    // ── Model resolution ──────────────────────────────────────────────────
     const dispatchCfg = this.host.deps.loadEngineConfig('claude').dispatch
-    const requestedModel = req.model ?? dispatchCfg?.defaultModel
-    if (!requestedModel) {
-      return errorResult(
-        'No model is configured for cross-engine dispatch into Claude. Ask the user to set ' +
-          'Settings › Cross-engine dispatch › Dispatch into › Claude (the `dispatch.defaultModel` field in ' +
-          '~/.claude/ui/engines/claude.json), or pass `model` explicitly.'
-      )
-    }
-    const allowed = dispatchCfg?.allowedModels
-    if (allowed && allowed.length > 0 && !allowed.includes(requestedModel)) {
-      return errorResult(
-        `Model "${requestedModel}" is not in the user-configured allowlist for Claude dispatch. ` +
-          `Allowed models: ${allowed.join(', ')}`
-      )
-    }
-    // A target resumed from its ledger row runs (and is recorded) under the model it
-    // was created with, as a live one does; the request's only gates the allowlist.
-    let model: string = requestedModel
+    let model: string
 
     // ── Target resolution ─────────────────────────────────────────────────
     let entry: ClaudeTargetEntry
@@ -389,10 +372,10 @@ export class ClaudeTargets {
       const spent = this.host.continuationSpend(cont, dispatchCfg, req.sessionId, 'claude')
       if ('text' in spent) return spent
       const spentUsd = spent.costUsd
-      if ('row' in cont) {
-        const refusal = this.host.resumeModelRefusal('claude', cont.row.model, dispatchCfg)
-        if (refusal) return refusal
-      }
+      // The model it was created with, never the request's or the configured default.
+      model = 'row' in cont ? cont.row.model : cont.live.model
+      const refusal = this.host.resumeModelRefusal('claude', model, dispatchCfg)
+      if (refusal) return refusal
       if ('live' in cont) {
         this.host.bindContinuation(ctx, cont)
         cont.live.ctx = ctx
@@ -421,10 +404,9 @@ export class ClaudeTargets {
             req.sessionId
           )
         }
-        model = row.model
         const account = claudeDispatchAccount()
         this.host.bindContinuation(ctx, cont)
-        const shell = this.createClaudeTargetShell(ctx, row.id, account, row.cwd)
+        const shell = this.createClaudeTargetShell(ctx, row.id, account, row.cwd, model)
         entry = shell.entry
         entry.cumulativeCostUsd = spentUsd
         try {
@@ -447,6 +429,9 @@ export class ClaudeTargets {
         this.host.ledgerSet(row.id, { accountKey: account.accountKey })
       }
     } else {
+      const resolved = newTargetModel('claude', req.model, dispatchCfg)
+      if ('refused' in resolved) return resolved.refused
+      model = resolved.model
       // The harness id is minted HERE and the ledger row written BEFORE the spawn: the
       // transcript is hidden (ADR-105) from its first byte, so no watcher pass can
       // read it before the readers know to skip it.
@@ -464,7 +449,7 @@ export class ClaudeTargets {
           fresh: req,
           handBack: this.host.requireHandBack
         }).id
-        const shell = this.createClaudeTargetShell(ctx, ledgerId, account, cwd)
+        const shell = this.createClaudeTargetShell(ctx, ledgerId, account, cwd, model)
         entry = shell.entry
         await this.spawnClaudeTarget(
           shell,
@@ -568,6 +553,7 @@ export class ClaudeTargets {
           // continuation re-spawns it with `--resume`.
           endState = 'interrupted'
           entry.abortController.abort()
+          this.host.trackRelease(entry.ledgerId, entry.query.exited)
           if (entry.sessionId) {
             this.host.dismissPendingForTarget(entry.sessionId)
             this.host.targets.delete(entry.sessionId)
@@ -601,6 +587,7 @@ export class ClaudeTargets {
         if (winner.kind === 'err') {
           endState = 'failed'
           entry.abortController.abort()
+          this.host.trackRelease(entry.ledgerId, entry.query.exited)
           if (entry.sessionId) {
             this.host.dismissPendingForTarget(entry.sessionId)
             this.host.targets.delete(entry.sessionId)
@@ -1291,7 +1278,8 @@ export class ClaudeTargets {
     ctx: RunContext,
     ledgerId: string,
     account: DispatchTurnAccount,
-    cwd: string
+    cwd: string,
+    model: string
   ): {
     entry: ClaudeTargetEntry
     canUseTool: CanUseTool
@@ -1307,6 +1295,7 @@ export class ClaudeTargets {
       canMessage: sessionToolsAvailable(),
       fromRoutingId: ctx.fromRoutingId,
       cwd,
+      model,
       channel,
       // Populated by the caller immediately after spawnClaudeQuery resolves.
       query: undefined as unknown as QueryHandle,

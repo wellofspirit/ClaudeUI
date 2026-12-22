@@ -11,6 +11,7 @@
  * result, not an error. Answers verbatim from the 2026-09-24 official-binary
  * probe (`official.cancel.jsonl` L101 / L104).
  */
+import { EventEmitter } from 'node:events'
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
@@ -37,7 +38,7 @@ function buildHandle(): {
   const handle = makeHandle(
     new MessageQueue(),
     control,
-    {} as unknown as ChildProcess,
+    new EventEmitter() as ChildProcess,
     {},
     Promise.resolve({}),
     new WireLog(),

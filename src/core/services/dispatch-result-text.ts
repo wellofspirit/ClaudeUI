@@ -122,7 +122,10 @@ export function failedResultText(name: string, reason: string | null): string {
 }
 
 export function stoppedResultText(name: string): string {
-  return `X-Agent ${sentenceLabel(name)} was stopped by the user.`
+  return (
+    `X-Agent ${sentenceLabel(name)} was stopped by the user. Its session is kept: a message to it with ` +
+    'session_message continues it. Do that only if the user wants it continued.'
+  )
 }
 
 /**

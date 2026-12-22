@@ -498,6 +498,8 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
   nextSent: () => Promise<string>
   /** True when nothing more is pushed within a moment (lifecycle fake only). */
   sentIdle: () => Promise<boolean>
+  /** `hold`: an aborted process does not exit until `release`'s functions are called. */
+  exits: { hold: boolean; release: Array<() => void> }
 } {
   const spawnCalls: ClaudeQuerySpawnOpts[] = []
   const setModeCalls: string[] = []
@@ -505,6 +507,7 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
   const flagFail = { count: 0 }
   const cancelCalls: string[] = []
   const cancelAnswer = { cancelled: true }
+  const exits = { hold: false, release: [] as Array<() => void> }
   let interruptCalls = 0
   const queue: SDKMessage[] = []
   let waiting: ((r: IteratorResult<SDKMessage>) => void) | null = null
@@ -522,7 +525,7 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
       )
     }
   }
-  const handle = {
+  const handleBase = {
     [Symbol.asyncIterator]: () => iterator,
     // cli.js answers a rejected `auto` with a control_response error, which
     // QueryHandle.setPermissionMode throws (docs/protocol-cc, ADR-088 F3).
@@ -548,7 +551,7 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
       cancelCalls.push(uuid)
       return { cancelled: cancelAnswer.cancelled }
     })
-  } as unknown as QueryHandle
+  }
 
   // cli.js's queue, modelled when asked: what the dispatcher pushed, and which frames no
   // `started` has been reported for yet.
@@ -572,7 +575,17 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
           sentWake?.()
         }
       })()
-    return handle
+    // The process goes when its controller is aborted; `holdExit` keeps it around.
+    const { signal } = spawnOpts.abortController
+    const exited = new Promise<void>((resolve) => {
+      const exit = (): void => {
+        if (exits.hold) exits.release.push(resolve)
+        else resolve()
+      }
+      if (signal.aborted) exit()
+      else signal.addEventListener('abort', exit, { once: true })
+    })
+    return { ...handleBase, exited } as unknown as QueryHandle
   })
 
   const pushRaw = (full: SDKMessage): void => {
@@ -589,6 +602,7 @@ function makeFakeClaudeTarget(opts: { rejectAuto?: boolean; lifecycle?: boolean 
     ({ type: 'command_lifecycle', command_uuid: uuid, state }) as unknown as SDKMessage
 
   return {
+    exits,
     spawnClaudeQuery,
     spawnCalls,
     flagCalls,
@@ -2606,7 +2620,12 @@ function makeFakePiTarget(
       exitHandlers.push(cb)
       return () => {}
     }),
-    dispose: vi.fn()
+    // pi exits a moment after it is asked to.
+    dispose: vi.fn(() => {
+      queueMicrotask(() => {
+        for (const cb of exitHandlers) cb()
+      })
+    })
   }
   const bridgeDispose = vi.fn()
 
@@ -6511,6 +6530,73 @@ describe('X-Agent ledger — resume review fixes (ADR-105)', () => {
     expect(target.spawnCalls).toHaveLength(1)
   })
 
+  // A message carries no model: what the settings name as the default for NEW X-Agents (nothing, or
+  // a model the allowlist refuses, #127) must not decide whether an existing one comes back.
+  it.each([
+    ['no default model', { allowedModels: ['haiku'] }],
+    ['a default outside the allowlist', { allowedModels: ['haiku'], defaultModel: 'sonnet' }]
+  ])('Claude: a message resumes a finished target on its own model with %s', async (_, cfg) => {
+    const target = makeFakeClaudeTarget()
+    const { dispatcher, ledger } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg }),
+      spawnClaudeQuery: target.spawnClaudeQuery
+    })
+    const ctx = makeCtx({ fromEngine: 'opencode', fromRoutingId: 'parent-A', toolUseId: 'tu-1' })
+    const first = dispatcher.dispatch({ engine: 'claude', prompt: 'one', model: 'haiku' }, ctx)
+    await tick()
+    target.push({ type: 'system', subtype: 'init', session_id: 'claude-sess-1' } as SDKMessage)
+    target.push(resultMsg({ session_id: 'claude-sess-1' }))
+    await first
+    dispatcher.disposeFor('parent-A')
+
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: ledger.rowFor('claude', 'claude-sess-1')!.id,
+      text: 'go on',
+      from: { routingId: 'parent-A', engine: 'opencode', title: 'P' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    expect(target.spawnCalls[1]).toMatchObject({ resume: 'claude-sess-1', model: 'haiku' })
+  })
+
+  it.each([
+    ['no default model', { allowedModels: ['openai-codex/gpt-5.6-luna'] }],
+    [
+      'a default outside the allowlist',
+      { allowedModels: ['openai-codex/gpt-5.6-luna'], defaultModel: 'openai-codex/other' }
+    ]
+  ])('pi: a message resumes a finished target on its own model with %s', async (_, cfg) => {
+    const pi = makeFakePiTarget({ sessionId: 'pi-sess-A' })
+    const { dispatcher, ledger } = makeHarness({
+      loadEngineConfig: () => ({ dispatch: cfg }),
+      spawnPiTarget: pi.spawnPiTarget
+    })
+    const ctx = makeCtx({ fromEngine: 'claude', fromRoutingId: 'parent-A', toolUseId: 'tu-1' })
+    const p = dispatcher.dispatch(
+      { engine: 'pi', prompt: 'one', model: 'openai-codex/gpt-5.6-luna' },
+      ctx
+    )
+    await tick()
+    pi.pushEvent(piAssistantMessageEnd({ text: 'x' }))
+    pi.pushEvent(PI_AGENT_SETTLED)
+    await p
+    dispatcher.disposeFor('parent-A')
+
+    const row = ledger.rowFor('pi', 'pi-sess-A')!
+    const outcome = await dispatcher.messageXAgent({
+      ledgerId: row.id,
+      text: 'go on',
+      from: { routingId: 'parent-A', engine: 'claude', title: 'P' }
+    })
+    expect(outcome).toEqual({ kind: 'started' })
+    expect(pi.spawnCalls).toHaveLength(2)
+    // Both processes were set to it (`set_model`), whatever the settings name now.
+    const models = pi.client.request.mock.calls
+      .map((c: unknown[]) => c[0] as { type?: string; modelId?: string })
+      .filter((cmd) => cmd.type === 'set_model')
+      .map((cmd) => cmd.modelId)
+    expect(models).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna'])
+  })
+
   it('pi: a resumed model that left the allowlist is refused too', async () => {
     const pi = makeFakePiTarget({ sessionId: 'pi-sess-A' })
     const policy: { allowed?: string[] } = {}
@@ -7589,7 +7675,7 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
     describe('a `running` row nothing in this process runs (a crash left it, its pid was reused)', () => {
       /** The row a crash left: `running`, owned by a pid that is alive, with no run in this process. */
       async function phantom(foreign = true) {
-        const removed = vi.fn<NonNullable<DispatcherDeps['removeHarnessState']>>(async () => {})
+        const removed = vi.fn<NonNullable<DispatcherDeps['removeHarnessState']>>(async () => true)
         const t = await launchClaude({ deps: { removeHarnessState: removed } })
         // The launched run is over and its row is released: only a row remains.
         t.dispatcher.stopDispatch(t.row.id, 'routing-1')
@@ -7666,18 +7752,22 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         expect(t.ledger.rows.get(t.phantom.id)!.state).toBe('stopped')
       })
 
-      it('keeps the harness state while another live instance owns the row, removes it when none does', async () => {
-        const live = await phantom(true)
-        live.dispatcher.stopDispatch(live.phantom.id, 'routing-1')
-        expect(live.ledger.rows.get(live.phantom.id)!.state).toBe('stopped')
-        expect(live.removed).not.toHaveBeenCalled()
-
-        const gone = await phantom(false)
-        gone.dispatcher.stopDispatch(gone.phantom.id, 'routing-1')
-        expect(gone.ledger.rows.get(gone.phantom.id)!.state).toBe('stopped')
-        expect(gone.removed).toHaveBeenCalledWith(
-          expect.objectContaining({ id: gone.phantom.id, harnessRef: 'phantom-harness' })
-        )
+      it('keeps the harness state; a message continues it only when no other live instance may be running it', async () => {
+        const from = { routingId: 'routing-1', engine: 'opencode' as EngineId, title: 'P' }
+        for (const foreign of [true, false]) {
+          const t = await phantom(foreign)
+          const spawned = t.target.spawnCalls.length
+          t.dispatcher.stopDispatch(t.phantom.id, 'routing-1')
+          expect(t.ledger.rows.get(t.phantom.id)!.state).toBe('stopped')
+          const out = await t.dispatcher.messageXAgent({ ledgerId: t.phantom.id, text: 'x', from })
+          expect(out.kind).toBe(foreign ? 'refused' : 'started')
+          if (foreign) {
+            expect(out).toMatchObject({ text: expect.stringMatching(/another ClaudeUI/) })
+            expect(t.ledger.rows.get(t.phantom.id)!.state).toBe('stopped')
+          }
+          expect(t.target.spawnCalls).toHaveLength(spawned + (foreign ? 0 : 1))
+          expect(t.removed).not.toHaveBeenCalled()
+        }
       })
     })
 
@@ -7874,7 +7964,7 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
 
     const harnessRemoved = (): ReturnType<
       typeof vi.fn<NonNullable<DispatcherDeps['removeHarnessState']>>
-    > => vi.fn<NonNullable<DispatcherDeps['removeHarnessState']>>(async () => {})
+    > => vi.fn<NonNullable<DispatcherDeps['removeHarnessState']>>(async () => true)
 
     const askTool = (t: Awaited<ReturnType<typeof launchClaude>>): Promise<unknown> => {
       const canUseTool = t.target.lastCanUseTool()!
@@ -8009,8 +8099,8 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
       })
     })
 
-    describe('the user’s Stop on a card ends the X-Agent', () => {
-      it('Claude: row stopped, process released, approvals dismissed, never resumed again', async () => {
+    describe('the user’s Stop on a card stops the X-Agent and keeps its session', () => {
+      it('Claude: row stopped, process released, approvals dismissed; only a message continues it', async () => {
         const removed = harnessRemoved()
         const t = await launchClaude({ deps: { removeHarnessState: removed } })
         await tick()
@@ -8025,9 +8115,7 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         expect(t.target.lastAbortController()!.signal.aborted).toBe(true)
         expect(t.parents.on('session:approval-dismiss')).toHaveLength(1)
         await expect(gate).resolves.toMatchObject({ behavior: 'deny' })
-        expect(removed).toHaveBeenCalledWith(
-          expect.objectContaining({ id: t.row.id, engine: 'claude' })
-        )
+        expect(removed).not.toHaveBeenCalled()
         expect(t.parents.on('session:task-notification')[0].data).toMatchObject({
           status: 'stopped'
         })
@@ -8037,9 +8125,17 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         )
         expect(again.isError).toBe(true)
         expect(again.text).toContain('Unknown dispatch session')
+        await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+        const out = await t.dispatcher.messageXAgent({
+          ledgerId: t.row.id,
+          text: 'go on',
+          from: { routingId: 'routing-1', engine: 'opencode', title: 'P' }
+        })
+        expect(out).toEqual({ kind: 'started' })
+        expect(t.target.spawnCalls.at(-1)).toMatchObject({ resume: t.row.harnessRef })
       })
 
-      it('the same Stop on a BLOCKING run (a card the user stopped) ends it too', async () => {
+      it('the same Stop on a BLOCKING run (a card the user stopped) stops it too', async () => {
         const target = makeFakeClaudeTarget()
         const removed = harnessRemoved()
         const { dispatcher, ledger } = makeHarness({
@@ -8057,7 +8153,7 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         dispatcher.stopDispatch('toolu_fg_s', 'routing-1')
         expect((await pending).text).toBe('Dispatch stopped by user.')
         expect(ledger.rowFor('claude', 'c-fg-s')!.state).toBe('stopped')
-        expect(removed).toHaveBeenCalled()
+        expect(removed).not.toHaveBeenCalled()
       })
 
       it('the parent’s interrupt of a blocking call leaves the target resumable', async () => {
@@ -8087,7 +8183,7 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         expect((await next).text).toBe('back')
       })
 
-      it('pi: the child is disposed and its session directory removed (the row is stopped first)', async () => {
+      it('pi: the child is disposed and its session directory kept; deleting the parent removes it', async () => {
         const target = makeFakePiTarget({ sessionId: 'pi-stop-1' })
         const removed = harnessRemoved()
         const { dispatcher, ledger } = makeHarness({
@@ -8102,14 +8198,18 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         expect(ack.isError).toBeUndefined()
         await tick()
         expect(dispatcher.stopDispatch('toolu_pi_bg', 'routing-1')).toBe(true)
-        await vi.waitFor(() => expect(removed).toHaveBeenCalled())
+        await vi.waitFor(() => expect(dispatcher.inFlightCount).toBe(0))
         const row = [...ledger.rows.values()][0]
         expect(row.state).toBe('stopped')
         expect(target.client.dispose).toHaveBeenCalled()
-        expect(removed).toHaveBeenCalledWith(
-          expect.objectContaining({ id: row.id, engine: 'pi', harnessRef: row.harnessRef })
-        )
-        expect(dispatcher.inFlightCount).toBe(0)
+        expect(removed).not.toHaveBeenCalled()
+
+        dispatcher.endParent('routing-1')
+        await vi.waitFor(() => expect(ledger.rows.get(row.id)!.state).toBe('ended'))
+        dispatcher.endParent('routing-1')
+        expect(removed.mock.calls).toEqual([
+          [expect.objectContaining({ id: row.id, engine: 'pi', harnessRef: row.harnessRef })]
+        ])
       })
     })
 
@@ -8124,6 +8224,9 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         await tick()
         const idleOwn = t.ledger.create(rowOf('routing-1', 'pi-old'))
         t.ledger.update(idleOwn.id, { state: 'idle' })
+        // Stopped earlier: its session was kept, so it is this delete that must remove it.
+        const stoppedOwn = t.ledger.create(rowOf('routing-1', 'pi-stopped'))
+        t.ledger.update(stoppedOwn.id, { state: 'stopped' })
         const others = t.ledger.create(rowOf('routing-9', 'pi-other'))
         t.ledger.update(others.id, { state: 'idle' })
 
@@ -8137,17 +8240,19 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         // The delete paths call this once the engine said yes.
         t.dispatcher.endParent('routing-1')
 
-        await vi.waitFor(() => expect(t.ledger.rows.get(t.row.id)!.state).toBe('stopped'))
-        expect(t.ledger.rows.get(idleOwn.id)!.state).toBe('stopped')
+        const own = [t.row.id, idleOwn.id, stoppedOwn.id]
+        await vi.waitFor(() =>
+          expect(own.map((id) => t.ledger.rows.get(id)!.state)).toEqual(own.map(() => 'ended'))
+        )
         expect(t.ledger.rows.get(others.id)!.state).toBe('idle')
         expect(t.target.lastAbortController()!.signal.aborted).toBe(true)
-        expect(removed.mock.calls.map((c) => c[0].id).sort()).toEqual([t.row.id, idleOwn.id].sort())
+        expect(removed.mock.calls.map((c) => c[0].id).sort()).toEqual(own.sort())
         await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
       })
     })
 
     describe('failure paths', () => {
-      it('a card Stop still ends the X-Agent when the run’s close throws', async () => {
+      it('a card Stop still stops the X-Agent when the run’s close throws', async () => {
         const removed = harnessRemoved()
         const t = await launchClaude({ deps: { removeHarnessState: removed } })
         vi.spyOn(
@@ -8161,11 +8266,10 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         await tick()
         t.dispatcher.stopDispatch('toolu_bg_1', 'routing-1')
         await vi.waitFor(() => expect(t.ledger.rows.get(t.row.id)!.state).toBe('stopped'))
-        expect(removed).toHaveBeenCalledWith(expect.objectContaining({ id: t.row.id }))
         expect(t.dispatcher.inFlightCount).toBe(0)
       })
 
-      it('ending a parent’s X-Agents goes on past one that fails to end', async () => {
+      it('ending a parent’s X-Agents goes on past one that fails to end, which is not recorded as ended', async () => {
         const removed = harnessRemoved()
         removed.mockImplementationOnce(() => {
           throw new Error('disk gone')
@@ -8175,8 +8279,13 @@ describe('CrossEngineDispatcher — runs (ADR-105 B-2a)', () => {
         const b = ledger.create(rowOf('routing-1', 'pi-b'))
         for (const row of [a, b]) ledger.update(row.id, { state: 'idle' })
         dispatcher.endParent('routing-1')
-        expect(ledger.rows.get(a.id)!.state).toBe('stopped')
-        expect(ledger.rows.get(b.id)!.state).toBe('stopped')
+        // Its session is still there: a later delete or the next start's sweep tries again.
+        await vi.waitFor(() =>
+          expect([a, b].map((row) => ledger.rows.get(row.id)!.state).sort()).toEqual([
+            'ended',
+            'stopped'
+          ])
+        )
         expect(removed).toHaveBeenCalledTimes(2)
       })
     })
@@ -9605,7 +9714,7 @@ describe('CrossEngineDispatcher — results delivered into the parent (ADR-105 �
     await launch()
     expect(dispatcher.stopDispatch('toolu_bgr', 'routing-1')).toBe(true)
     await vi.waitFor(() => expect(delivered).toHaveLength(1))
-    expect(delivered[0].item.text).toBe('X-Agent rev was stopped by the user.')
+    expect(delivered[0].item.text).toMatch(/^X-Agent rev was stopped by the user\. /)
   })
 
   it('a run whose row was stopped from another instance ends without delivering its report', async () => {
@@ -10855,7 +10964,7 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
       expect(deliveriesOf(t.target).map((d) => d.text)).toEqual([expect.stringContaining('second')])
     })
 
-    it('refuses a stopped X-Agent, an unknown one and another session’s, and starts nothing', async () => {
+    it('refuses one whose session is gone, an unknown one and another session’s, and starts nothing', async () => {
       const t = setup()
       const { id } = await t.launch()
       await t.finishRun('r')
@@ -10873,10 +10982,10 @@ describe('CrossEngineDispatcher — messages with X-Agents (ADR-105 §4, B-4)', 
         kind: 'refused',
         text: expect.stringMatching(/There is no X-Agent/)
       })
-      t.ledger.rows.get(id)!.state = 'stopped'
+      t.ledger.rows.get(id)!.state = 'ended'
       expect(await t.message(id)).toMatchObject({
         kind: 'refused',
-        text: expect.stringMatching(/was stopped/)
+        text: expect.stringMatching(/no longer exists/)
       })
       expect(t.dispatcher.inFlightCount).toBe(0)
       expect(t.target.spawnCalls).toHaveLength(1)
@@ -11711,6 +11820,138 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
       expect(t.target.spawnCalls).toHaveLength(1)
     })
 
+    it('a run on the live process keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+      const gate = deferred<void>()
+      const rec = recorder()
+      const cfg: { dispatch: Record<string, unknown> } = { dispatch: { defaultModel: 'haiku' } }
+      const recorded: UsageTurnEvent[] = []
+      const t = setup({
+        loadEngineConfig: () => cfg,
+        recordUsageEvent: (event) => recorded.push(event),
+        parents: {
+          ...rec.parents,
+          deliver: vi.fn(async () => {
+            await gate.promise
+            return { result: 'delivered' } as DispatchResultOutcome
+          })
+        }
+      })
+      const id = await t.launch()
+      await t.report('the report')
+      await t.endTurn()
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+      cfg.dispatch = { defaultModel: 'sonnet', allowedModels: ['sonnet'] }
+      expect(await t.message(id, 'refused')).toEqual({
+        kind: 'refused',
+        text: 'Model "haiku" is not in the user-configured allowlist for Claude dispatch. Allowed models: sonnet'
+      })
+      cfg.dispatch = { defaultModel: 'sonnet' }
+      expect(await t.message(id, 'go on')).toEqual({ kind: 'started' })
+      await t.target.nextSent()
+      gate.resolve()
+      await t.report('second report', 'toolu_hb2')
+      await t.endTurn('toolu_hb2')
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(t.target.spawnCalls).toHaveLength(1)
+      expect(recorded.map((event) => event.modelId)).toEqual(['haiku', 'haiku'])
+    })
+
+    // ── a Stop and the messages around it ──
+    const stop = (t: ReturnType<typeof setup>): boolean =>
+      t.dispatcher.stopDispatch('toolu_parent', 'routing-1')
+    const stateOf = (t: ReturnType<typeof setup>): string => t.ledger.rowFor('claude', 'c-1')!.state
+
+    it('messages sent before the Stop start nothing, however many were queued', async () => {
+      const t = setup()
+      const id = await t.launch()
+      // The report is in, so none of them can steer: they wait for the run to end, one after another.
+      await t.report('the report')
+      const sent = ['one', 'two', 'three'].map((text) => t.message(id, text))
+      await tick()
+      expect(stop(t)).toBe(true)
+      await t.endTurn()
+      for (const outcome of await Promise.all(sent))
+        expect(outcome).toMatchObject({
+          kind: 'refused',
+          text: expect.stringMatching(/while your message was on its way/)
+        })
+      expect(stateOf(t)).toBe('stopped')
+      expect(t.target.spawnCalls).toHaveLength(1)
+    })
+
+    it('of messages sent after a Stop, one restarts it, and a second Stop ends it for the rest', async () => {
+      const t = setup()
+      const id = await t.launch()
+      stop(t)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      const first = t.message(id, 'go on')
+      const second = t.message(id, 'and this')
+      expect(await first).toEqual({ kind: 'started' })
+      expect(stop(t)).toBe(true)
+      expect(await second).toMatchObject({ kind: 'refused' })
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(stateOf(t)).toBe('stopped')
+      expect(t.target.spawnCalls).toHaveLength(2)
+      // Sent now, it does.
+      expect(await t.message(id, 'again')).toEqual({ kind: 'started' })
+      expect(t.target.spawnCalls).toHaveLength(3)
+    })
+
+    it('a message right after a Stop waits for the old process to go; one that never goes is refused', async () => {
+      const t = setup({ releaseWaitMs: 80 })
+      const id = await t.launch()
+      t.target.exits.hold = true
+      stop(t)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(await t.message(id, 'too soon')).toMatchObject({
+        kind: 'refused',
+        text: expect.stringMatching(/still shutting down/)
+      })
+      expect(stateOf(t)).toBe('stopped')
+      const pending = t.message(id, 'go on')
+      await tick()
+      expect(t.target.spawnCalls).toHaveLength(1)
+      for (const exit of t.target.exits.release) exit()
+      expect(await pending).toEqual({ kind: 'started' })
+      expect(t.target.spawnCalls).toHaveLength(2)
+      expect(t.target.spawnCalls[1]).toMatchObject({ resume: 'c-1' })
+    })
+
+    it('the row is given up to other instances only once the process is gone', async () => {
+      const t = setup()
+      const id = await t.launch()
+      t.target.exits.hold = true
+      stop(t)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      await tick()
+      expect(t.ledger.log).not.toContain(`releaseOwner:${id}`)
+      for (const exit of t.target.exits.release) exit()
+      await vi.waitFor(() => expect(t.ledger.log).toContain(`releaseOwner:${id}`))
+    })
+
+    it('a message whose run cannot start leaves it stopped, also when the launch throws', async () => {
+      let cap = 5
+      const t = setup({
+        resolveMaxConcurrent: () => {
+          if (cap < 0) throw new Error('settings unreadable')
+          return cap
+        }
+      })
+      const id = await t.launch()
+      stop(t)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      cap = 0
+      expect(await t.message(id, 'go on')).toMatchObject({
+        kind: 'refused',
+        text: expect.stringMatching(/Too many concurrent dispatches/)
+      })
+      expect(stateOf(t)).toBe('stopped')
+      cap = -1
+      expect(await t.message(id, 'go on')).toMatchObject({ kind: 'refused' })
+      expect(stateOf(t)).toBe('stopped')
+    })
+
     it('cli.js saying "not held" (the fold was already under way) changes nothing: still unanswered, still sent again once', async () => {
       const t = setup()
       const id = await t.launch()
@@ -11845,7 +12086,7 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
 
   // ── pi ──────────────────────────────────────────────────────────────────────────────────
   describe('pi target', () => {
-    function setup() {
+    function setup(over: Partial<DispatcherDeps> = {}) {
       const target = makeFakePiTarget()
       const rec = recorder()
       const { dispatcher, ledger } = makeHarness({
@@ -11856,7 +12097,8 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
         loadEngineConfig: vi.fn(() => ({
           dispatch: { defaultModel: 'openai-codex/gpt-5.6-luna' }
         })),
-        spawnPiTarget: target.spawnPiTarget
+        spawnPiTarget: target.spawnPiTarget,
+        ...over
       })
       created.push(dispatcher)
       const ctx = makeCtx({ fromEngine: 'claude', toolUseId: 'toolu_parent' })
@@ -11883,6 +12125,75 @@ describe('CrossEngineDispatcher — a message steered into a run is answered, or
         dispatcher.messageXAgent({ ledgerId: id, text, from: FROM })
       return { target, dispatcher, ledger, rec, launch, report, message, prompts }
     }
+
+    it('a run on the live process keeps its own model: refused when that left the allowlist, whatever the default is, and recorded under it', async () => {
+      const gate = deferred<void>()
+      const own = 'openai-codex/gpt-5.6-luna'
+      const other = 'openai-codex/other'
+      const cfg: { dispatch: Record<string, unknown> } = { dispatch: { defaultModel: own } }
+      const recorded: UsageTurnEvent[] = []
+      const t = setup({
+        loadEngineConfig: () => cfg,
+        recordUsageEvent: (event) => recorded.push(event),
+        parents: {
+          ...recorder().parents,
+          deliver: vi.fn(async () => {
+            await gate.promise
+            return { result: 'delivered' } as DispatchResultOutcome
+          })
+        }
+      })
+      const id = await t.launch()
+      await t.report('the report')
+      t.target.pushEvent(PI_AGENT_SETTLED)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+
+      cfg.dispatch = { defaultModel: other, allowedModels: [other] }
+      expect(await t.message(id, 'refused')).toEqual({
+        kind: 'refused',
+        text: `Model "${own}" is not in the user-configured allowlist for pi dispatch. Allowed models: ${other}`
+      })
+      cfg.dispatch = { defaultModel: other }
+      expect(await t.message(id, 'go on')).toEqual({ kind: 'started' })
+      await vi.waitFor(() => expect(t.prompts().at(-1)).toContain(`${FRAME}go on`))
+      gate.resolve()
+      await t.report('second report', 'hb-2')
+      t.target.pushEvent(PI_AGENT_SETTLED)
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      expect(t.target.spawnCalls).toHaveLength(1)
+      expect(recorded.map((event) => event.modelId)).toEqual(['gpt-5.6-luna', 'gpt-5.6-luna'])
+    })
+
+    it('a message waits for the old pi to exit, after a Stop and after a resume that failed to start', async () => {
+      const t = setup()
+      const id = await t.launch()
+      t.target.client.dispose.mockImplementation(() => {})
+      t.dispatcher.stopDispatch('toolu_parent', 'routing-1')
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      const answer = t.target.client.request.getMockImplementation() as (
+        cmd: Record<string, unknown>
+      ) => Promise<unknown>
+      const next = async (): Promise<unknown> => {
+        const spawned = t.target.spawnCalls.length
+        const out = t.message(id, 'go on')
+        await tick()
+        expect(t.target.spawnCalls).toHaveLength(spawned)
+        t.target.triggerExit()
+        const outcome = await out
+        expect(t.target.spawnCalls).toHaveLength(spawned + 1)
+        return outcome
+      }
+      // The resume starts pi, which then refuses its model: that pi is still going too.
+      t.target.client.request.mockImplementation(async (cmd: Record<string, unknown>) =>
+        cmd.type === 'set_model'
+          ? { type: 'response', command: 'set_model', success: false, error: 'no such model' }
+          : answer(cmd)
+      )
+      await next()
+      await vi.waitFor(() => expect(t.dispatcher.inFlightCount).toBe(0))
+      t.target.client.request.mockImplementation(answer)
+      expect(await next()).toEqual({ kind: 'started' })
+    })
 
     it('a message pi has only deferred (it reaches no later request after a terminating report) starts run 2', async () => {
       const t = setup()

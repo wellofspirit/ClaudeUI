@@ -179,6 +179,8 @@ export interface PiChildRunnerOpts {
   onToolResult?: (out: Extract<PiMapperOutput, { kind: 'tool_result' }>) => void
   /** Called last when the process exits (after the turn was settled and the bridge disposed). */
   onExit?: () => void
+  /** pi started but the runner did not: it was told to go, and `exited` settles once it has. */
+  onStartFailed?: (exited: Promise<void>) => void
   /** The error a turn in flight settles with when the process dies. */
   exitMessage?: string
   /** Logger tag for the runner's own warnings (the dispatcher keeps its own). */
@@ -342,6 +344,8 @@ export class PiChildRunner {
   /** The turn in flight's promise, for `abortTurn`'s bounded wait. */
   private currentTurn: Promise<PiTurnOutcome> | null = null
   private disposed = false
+  /** Settles once pi's process is gone; `dispose()` only asks it to go (`PI_DISPOSE_GRACE_MS`). */
+  exited: Promise<void> = Promise.resolve()
   private readonly now: () => number
   private readonly logTag: string
 
@@ -406,6 +410,7 @@ export class PiChildRunner {
       if (opts.effort) await runner.applyEffort(opts.effort)
     } catch (err) {
       runner.dispose()
+      opts.onStartFailed?.(runner.exited)
       throw err instanceof Error ? err : new Error(String(err))
     }
     return runner
@@ -429,6 +434,7 @@ export class PiChildRunner {
   }
 
   private wire(): void {
+    this.exited = new Promise((resolve) => this.client.onExit(() => resolve()))
     this.client.onEvent((ev) => {
       // Proof of life for the inactivity watchdog, taken BEFORE the mapper so
       // an event it drops as `ignore` still counts (see `lastActivityAt`).

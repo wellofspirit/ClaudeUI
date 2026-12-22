@@ -852,6 +852,8 @@ export interface DictateReply {
  * Matches the shape `for await (const msg of q) { ... }` + `q.interrupt()`.
  */
 export interface QueryHandle extends AsyncIterable<SDKMessage> {
+  /** Settles once the process is gone (its exit, or a spawn that failed). Never rejects. */
+  readonly exited: Promise<void>
   // --- Turn / session control ---------------------------------------------
   interrupt(): Promise<unknown>
   /**

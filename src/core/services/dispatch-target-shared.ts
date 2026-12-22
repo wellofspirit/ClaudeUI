@@ -301,6 +301,41 @@ export function canonicalDispatchModel(engine: string, model: string): string {
 }
 
 /**
+ * The model a NEW target starts on, in its canonical spelling, or the refusal the launch gets.
+ * A model is required (the call's, else `dispatch.defaultModel`): a target left to its engine's own
+ * default would make `allowedModels` unenforceable. The allowlist is checked against what the user
+ * wrote. A continuation never comes here: it runs the model its target was created with, whatever
+ * the default is now or whether there is one (`resumeModelRefusal` is its allowlist check).
+ */
+export function newTargetModel(
+  engine: 'claude' | 'opencode' | 'pi',
+  requested: string | undefined,
+  cfg: DispatchConfig | undefined
+): { model: string } | { refused: DispatchResult } {
+  const label = engine === 'claude' ? 'Claude' : engine
+  const model = requested ?? cfg?.defaultModel
+  if (!model) {
+    return {
+      refused: errorResult(
+        `No model is configured for cross-engine dispatch into ${label}. Ask the user to set ` +
+          `Settings › Cross-engine dispatch › Dispatch into › ${label} (the \`dispatch.defaultModel\` field in ` +
+          `~/.claude/ui/engines/${engine}.json), or pass \`model\` explicitly.`
+      )
+    }
+  }
+  const allowed = cfg?.allowedModels
+  if (allowed && allowed.length > 0 && !allowed.includes(model)) {
+    return {
+      refused: errorResult(
+        `Model "${model}" is not in the user-configured allowlist for ${label} dispatch. ` +
+          `Allowed models: ${allowed.join(', ')}`
+      )
+    }
+  }
+  return { model: canonicalDispatchModel(engine, model) }
+}
+
+/**
  * The line a turn's tool result carries when the cap is configured but this
  * turn's cost could not be resolved (ADR-030 / ADR-071 §2): the dispatching
  * model is told the limit is not counting, instead of being left to assume a
