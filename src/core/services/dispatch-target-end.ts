@@ -1,11 +1,13 @@
 /**
  * Ending an X-Agent for good (ADR-105 §5), as far as the ledger row alone can do it.
  *
- * An X-Agent ends when the user stops it from its card or when its parent session is
- * deleted. The dispatcher does the live part (stop the run, release the process, dismiss
- * its approvals); what is left is state on disk that a row can name: the ledger row goes
- * `stopped` (never resumed again) and the harness's own session is removed where the
- * engine allows it. Claude's transcript stays (the user's to delete).
+ * An X-Agent ends when its parent session is deleted. (The user's Stop on its card ends its RUN
+ * and keeps the session: the row is `stopped` and a message continues it.) The dispatcher does the
+ * live part (stop the run, release the process, dismiss its approvals); what is left is state on
+ * disk that a row can name: the harness's own session is removed where the engine allows it, and
+ * only then does the row go `ended` (never resumed again), so a removal that failed or was cut
+ * short leaves a `stopped` row the next sweep still finds. Claude's transcript stays (the user's
+ * to delete).
  *
  * This is also what the boot sweep uses for a parent that no longer exists, so it lives
  * apart from the dispatcher (which cannot be imported at seed time).
@@ -31,7 +33,7 @@ const LOG = 'DispatchEnd'
 
 export interface HarnessCleanupDeps {
   /** opencode's `DELETE /api/session/{id}` (best effort, never throws). */
-  deleteOpencodeSession?: (sessionId: string) => Promise<void>
+  deleteOpencodeSession?: (sessionId: string) => Promise<boolean>
   /** Remove a pi X-Agent's session directory. */
   removeDir?: (dir: string) => Promise<void>
   /** Remove a pi X-Agent's scratchpad by its key (link-safe, never throws). */
@@ -115,16 +117,16 @@ export async function sweepAgyOrphanFolders(
 
 /**
  * Remove the harness-side state of an X-Agent that has ended: opencode's session, pi's
- * or Antigravity's private session directory. Best effort — a failure is logged and leaves the state behind (the
- * row says `stopped`, so nothing resumes it). Never throws.
+ * or Antigravity's private session directory. Best effort: a failure is logged and leaves the state
+ * behind. Resolves true when nothing is left to remove. Never throws.
  */
 export async function removeHarnessState(
   row: Pick<DispatchTargetRow, 'id' | 'engine' | 'harnessRef'>,
   deps: HarnessCleanupDeps = {}
-): Promise<void> {
+): Promise<boolean> {
   try {
     if (row.engine === 'opencode') {
-      await (deps.deleteOpencodeSession ?? deleteOpencodeSession)(row.harnessRef)
+      return await (deps.deleteOpencodeSession ?? deleteOpencodeSession)(row.harnessRef)
     } else if (row.engine === 'antigravity') {
       const dir = await prepareAgyDataDir(row.id, false, deps.home)
       await (deps.removeDir ?? removeTree)(dir)
@@ -136,12 +138,15 @@ export async function removeHarnessState(
       ;(deps.removeScratchpad ?? removePiScratchpad)(dispatchScratchpadKey(row.id))
       await (deps.removeDir ?? removeTree)(dispatchPiSessionDir(row.id, deps.home))
     }
+    return true
   } catch (err) {
-    if (row.engine === 'antigravity' && (err as NodeJS.ErrnoException).code === 'ENOENT') return
+    if (row.engine === 'antigravity' && (err as NodeJS.ErrnoException).code === 'ENOENT')
+      return true
     logger.warn(
       LOG,
       `could not remove the ${row.engine} state of X-Agent ${row.id}: ${err instanceof Error ? err.message : String(err)}`
     )
+    return false
   }
 }
 
@@ -150,7 +155,7 @@ export interface OrphanSweepDeps extends HarnessCleanupDeps {
    * Queue an opencode session for deletion once a server is reachable (the sweep runs at
    * boot and must not start one). Defaults to `deleteOpencodeSessionWhenServerUp`.
    */
-  deferOpencodeDelete?: (sessionId: string) => void
+  deferOpencodeDelete?: (sessionId: string, onDeleted: () => void) => void
   rows?: () => DispatchTargetRow[]
   /** Which of these Claude parent ids provably no longer exist. */
   goneParents?: (claudeParentIds: string[]) => string[]
@@ -188,6 +193,7 @@ export function sweepOrphanDispatchTargets(deps: OrphanSweepDeps = {}): number {
           (ledger.ownedByOtherLiveInstance ?? dispatchLedger.ownedByOtherLiveInstance)(row.id)
         )
           continue
+        // `stopped` until its harness state is gone: a removal cut short is found again next start.
         ledger.update(row.id, { state: 'stopped', lastActiveAt: now() })
       } catch (err) {
         // Without the row saying so, the harness state must stay: the row would resume it.
@@ -198,7 +204,15 @@ export function sweepOrphanDispatchTargets(deps: OrphanSweepDeps = {}): number {
       const defer = deps.deferOpencodeDelete ?? deleteOpencodeSessionWhenServerUp
       void removeHarnessState(row, {
         ...deps,
-        deleteOpencodeSession: async (sessionId) => defer(sessionId)
+        deleteOpencodeSession: (sessionId) =>
+          new Promise((resolve) => defer(sessionId, () => resolve(true)))
+      }).then((gone) => {
+        if (!gone) return
+        try {
+          ledger.update(row.id, { state: 'ended' })
+        } catch (err) {
+          logger.warn(LOG, `could not record the end of X-Agent ${row.id}: ${String(err)}`)
+        }
       })
       ended++
     }

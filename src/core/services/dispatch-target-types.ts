@@ -448,12 +448,14 @@ export interface DispatcherDeps {
    */
   targetCwdExists?: (cwd: string) => boolean
   /**
-   * Remove the harness-side state of an X-Agent that ended for good (opencode's session,
-   * pi's session directory). Defaults to `removeHarnessState`; tests inject a spy.
+   * Remove the harness-side state of an X-Agent that ended with its parent (opencode's session,
+   * pi's session directory): true once nothing is left. Defaults to `removeHarnessState`; tests inject a spy.
    */
   removeHarnessState?: (
     row: Pick<DispatchTargetRow, 'id' | 'engine' | 'harnessRef'>
-  ) => Promise<void>
+  ) => Promise<boolean>
+  /** How long a message waits for the X-Agent's last process to go before it is refused (tests). */
+  releaseWaitMs?: number
   /**
    * End every run in a report the X-Agent hands back (ADR-105 §3): targets get the
    * `hand_back` tool, a turn that ends without a report is nudged up to three times and

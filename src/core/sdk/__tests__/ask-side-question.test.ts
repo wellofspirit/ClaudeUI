@@ -17,6 +17,7 @@
  * which yielded `null` and surfaced as "No response received." in the BTW
  * card. This test guards against that regression.
  */
+import { EventEmitter } from 'node:events'
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
@@ -41,7 +42,7 @@ function buildHandle() {
   const control = new ControlChannel(writer)
   const queue = new MessageQueue()
   const wireLog = new WireLog()
-  const fakeChild = {} as unknown as ChildProcess
+  const fakeChild = new EventEmitter() as ChildProcess
   const initResponse = Promise.resolve({})
   const handle = makeHandle(queue, control, fakeChild, {}, initResponse, wireLog, () => {})
   return { handle, control, written }

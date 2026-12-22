@@ -1605,7 +1605,7 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       name?: string | null
       engine?: 'claude' | 'pi'
       mode?: string
-      state?: 'running' | 'idle' | 'stopped'
+      state?: 'running' | 'idle' | 'stopped' | 'ended'
     } = {}
   ): { id: string; harnessRef: string; caller: SessionToolCaller } => {
     const engine = over.engine ?? 'claude'
@@ -1690,12 +1690,27 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       ).toEqual(['error', 'ok'])
     })
 
-    it('is refused for a stopped X-Agent, and with no messenger wired', async () => {
+    it('reaches a stopped X-Agent by ref and by name', async () => {
       const p = born('xa-stopped')
       const stopped = xAgent(p, { state: 'stopped' })
-      const out = await sessionMessage(p.caller, { session: stopped.id, message: 'a' })
+      for (const session of [stopped.id, 'worker']) {
+        messenger.message.mockClear()
+        expect((await sessionMessage(p.caller, { session, message: 'a' })).isError).toBeFalsy()
+        expect(messenger.message).toHaveBeenCalledWith(
+          expect.objectContaining({ ledgerId: stopped.id })
+        )
+      }
+    })
+
+    it('is refused for one whose session is gone, and with no messenger wired', async () => {
+      const p = born('xa-ended')
+      const ended = xAgent(p, { state: 'ended' })
+      const out = await sessionMessage(p.caller, { session: ended.id, message: 'a' })
       expect(out.isError).toBe(true)
-      expect(out.text).toMatch(/was stopped; it cannot be messaged/)
+      expect(out.text).toMatch(/no longer exists; it cannot be messaged/)
+      expect((await sessionMessage(p.caller, { session: 'worker', message: 'a' })).isError).toBe(
+        true
+      )
       expect(messenger.message).not.toHaveBeenCalled()
       configureSessionTools({ manager, createSession, sendPrompt })
       const live = xAgent(p)
@@ -1780,12 +1795,12 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       expect(otherByName.isError).toBe(true)
       expect(otherByName.text).toMatch(/No session matches "worker"/)
 
-      // A stopped owned X-Agent is named as stopped rather than pointing to session_message.
+      // A stopped one can be messaged too.
       const stopped = xAgent(p, { name: 'done-worker', state: 'stopped' })
       for (const session of [stopped.id, 'done-worker']) {
         const out = await sessionGet(p.caller, { session })
         expect(out.isError).toBe(true)
-        expect(out.text).toMatch(/stopped X-Agent \(subagent\)/)
+        expect(out.text).toMatch(/X-Agent \(subagent\).*use session_message/)
       }
       expect(messenger.message).not.toHaveBeenCalled()
     })
@@ -1970,10 +1985,13 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       })
     })
 
-    it('a stopped X-Agent frees its name', () => {
+    it('a name means the X-Agent that holds it, and a stopped one only when none does', () => {
       const a = born('xa-free')
-      xAgent(a, { state: 'stopped' })
-      expect(resolveTarget(a.caller, 'worker', { xAgents: true }).ok).toBe(false)
+      const stopped = xAgent(a, { state: 'stopped' })
+      const named = (): unknown => resolveTarget(a.caller, 'worker', { xAgents: true })
+      expect(named()).toMatchObject({ ok: true, ref: stopped.id })
+      const next = xAgent(a)
+      expect(named()).toMatchObject({ ok: true, ref: next.id })
     })
 
     it('reserved words and ref-shaped strings never resolve as an X-Agent’s name', () => {
@@ -2005,12 +2023,14 @@ describe('X-Agents and session_message (ADR-105 §4)', () => {
       const theirs = xAgent(b, { name: 'theirs' })
       const stopped = xAgent(a, { name: 'gone', state: 'stopped' })
       const text = sessionList(a.caller, {}).text
-      expect(text).toContain('1 X-Agent(s) you launched with dispatch_agent')
+      const ended = xAgent(a, { name: 'deleted', state: 'ended' })
+      expect(sessionList(a.caller, {}).text).not.toContain(ended.id)
+      expect(text).toContain('2 X-Agent(s) you launched with dispatch_agent')
       expect(text).toContain(
         `${mine.id} | X-Agent "mine" | claude/m-x | running | task="review the diff"`
       )
       expect(text).not.toContain(theirs.id)
-      expect(text).not.toContain(stopped.id)
+      expect(text).toContain(`${stopped.id} | X-Agent "gone" | claude/m-x | stopped`)
       expect(sessionList(b.caller, { scope: 'all' }).text).toContain(
         `${theirs.id} | X-Agent "theirs"`
       )

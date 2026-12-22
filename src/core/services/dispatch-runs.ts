@@ -56,11 +56,11 @@ export class DispatchRun {
    */
   readonly cancelController = new AbortController()
   /**
-   * The X-Agent is to END with this run (ADR-105 §5): the user pressed Stop on its card, or
-   * its parent session was deleted. Set before `stopController` aborts; when the run's body
-   * returns the dispatcher ends the target for good (row `stopped`, process released,
-   * harness state removed). A parent's own interrupt of a blocking call never sets it: that
-   * target stays resumable.
+   * This run was ended on purpose (ADR-105 §5): the user pressed Stop on its card, or its parent
+   * session was deleted (`parentEnded` too). Set before `stopController` aborts; when the run's body
+   * returns the dispatcher stops the target (row `stopped`, process released, session kept), or for a
+   * deleted parent ends it for good. A parent's own interrupt of a blocking call never sets it: that
+   * target is `interrupted`.
    */
   endRequested = false
   /** The run's turns are over and its messages were decided: a later message starts the next run. */

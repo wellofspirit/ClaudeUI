@@ -150,7 +150,7 @@ supersedes the older blocking-only dispatch over in-memory targets and `session_
 - Each target has a row in the dispatch ledger (`dispatch_target`, operational.db): its ClaudeUI id (a session ref
   `s-xxxxxx`), engine, the harness's own session id, the parent's durable session id, the launching tool call, `cwd`,
   `parent_cwd`, model, account, the caller restriction it was created with, `name`, `description`, `launch_mode` and
-  state (running, idle, stopped, failed, interrupted). Cost is never stored there: it is derived from `usage_event`
+  state (running, idle, stopped, failed, interrupted, ended). Cost is never stored there: it is derived from `usage_event`
   rows with origin `dispatch`, so one source of truth.
 - The target is owned by the parent's DURABLE id, never by the launching call's context. Every read of the parent (the
   judge's live autonomy mode, its transcript, its blocked calls) and every event the target emits resolves the live
@@ -259,17 +259,17 @@ supersedes the older blocking-only dispatch over in-memory targets and `session_
 
 - X-Agents are addressable for `session_message` and nothing else: `session_get`, `session_read`, `session_usage` and
   `session_stop` refuse them. An X-Agent is addressed by ref or by `name`, resolved only among its parent's own
-  non-stopped X-Agents. `session_list` shows a session's own X-Agents and nobody else's.
+  X-Agents that have not ended (a stopped one only when no other holds the name). `session_list` shows a session's own X-Agents and nobody else's.
 - **Ownership is enforced by the tool service in every permission mode, `bypassPermissions` included**: a session
   messages its own X-Agents, an X-Agent messages its parent (`session: "origin"`, `"parent"` or the parent's ref),
   nothing else. No descendants, no sibling messages. An X-Agent runs `session_message` and no other session tool,
   and not once its run is over; each message is audited with the X-Agent's ref as actor.
 - **Parent to X-Agent.** Framed as a message from the session that dispatched it, acting for the user. A running
   X-Agent takes it as a steer into its running turn on its engine's path; one still starting is waited for (bounded).
-  Any other non-stopped X-Agent is RESUMED through the one run engine as a background run with the message as input
+  Any other X-Agent that has not ended, a stopped one included, is RESUMED through the one run engine as a background run with the message as input
   (the harness's own resume, the cost cap, the model allowlist, the slot, the nudges, the review, the delivery). Every
   run's process is released when it ends, so a message to a finished X-Agent resumes its harness session from the
-  row. Messages to one X-Agent are taken one after another. A message-started run's input says it is a new run to which
+  row, on the model it was created with. Messages to one X-Agent are taken one after another. A message-started run's input says it is a new run to which
   the earlier `hand_back` does not apply and asks for a new report.
 - **A steer is not an answer.** Each steer is tracked until the report is accepted. It is ANSWERED if the engine took it
   into the turn before the report call (Claude `command_lifecycle` started for its uuid; pi's `deliveryId` seen
@@ -313,21 +313,20 @@ supersedes the older blocking-only dispatch over in-memory targets and `session_
   `running` row records its owner (process id plus a random per-boot id); the owner is gone when its boot id differs
   and its pid is not running, or its pid is this process's own under another boot id. A row owned by a live second
   instance sharing the database is left alone; a row with no owner (older build) is interrupted.
-- **What deletes or hides X-Agent state.** An X-Agent ends only when the user stops it, when its parent session is
-  deleted, or at start-up when its Claude parent is provably gone. Ending means: run stopped, process released,
-  pending approvals dismissed, row `stopped` (final, never resumed, and later state or owner writes are ignored);
-  harness-side state is removed where the engine allows it (opencode's session deleted, pi's session directory
-  removed; Claude Code's transcript stays on disk). Detail:
-  - Stop on the X-Agent's card ends it, background or blocking. The parent's own interrupt (Esc) of a blocking call does
-    NOT: the target stays resumable.
-  - Stop on a `running` row nothing in this process runs (a crash-left row whose pid was reused, or one a second instance
-    runs) sets it `stopped` and notifies the parent, with no stop intent armed. Only a row the calling session owns is
-    ended this way, and harness state is removed only when no other live instance owns the row.
-  - Deleting the parent ends every X-Agent it owns, running or not, once the parent's engine accepted the delete; a
-    refused delete leaves them alone.
-  - The start-up sweep ends rows whose parent is provably gone. Only a Claude Code parent can be proven gone (no
-    transcript in any project directory AND no mention in the session registry); a parent of another engine, or any
-    parent whose record store cannot be read completely, is left alone.
+- **The user's Stop ends the run, not the X-Agent** (changed 2026-12-22: it deleted the session). Row `stopped`, process
+  released, approvals dismissed, the harness session kept on every engine. The parent may continue it at any time
+  (owner's ruling; the notice says only if the user wants it). Until then:
+  - late state writes are ignored (`reopen`, for a message, is the one way back), and a message sent before the last
+    Stop starts nothing;
+  - a message waits, bounded, until the last process is gone (`trackRelease`), and is refused while another live
+    instance may be running the row (it keeps its owner until that run is over);
+  - its owning session can also stop a `running` row nothing here runs. The parent's own Esc on a blocking call is not
+    a Stop: `interrupted`.
+- **Only a deleted parent deletes X-Agent state**: its X-Agents, stopped ones included, end once its engine accepted the
+  delete, or at start-up when a Claude Code parent is provably gone (no transcript AND no mention in the
+  session registry; no other engine's can be). opencode's session, pi's directory and Antigravity's folder go once the
+  process has; Claude Code's transcript stays. The row is `ended` (final) only once that is confirmed, else `stopped`,
+  which the sweep retries.
 - When a run ends, background or blocking, its target's process is released (Claude process, pi, the opencode lease)
   whether or not the parent is live, as the last step after its result is delivered and its unanswered messages are
   sent again. The row stays `idle` (or `failed`); only a message continues a target. The release is skipped while
@@ -338,7 +337,8 @@ supersedes the older blocking-only dispatch over in-memory targets and `session_
 Accepted limits, not bugs: a Claude target moved into auto mid-turn reads the mode at its NEXT ask (an ask raised under
 the old mode is allowed clean); the Claude review of a report is an action review; the live card of a report over
 16 000 characters shows it cut until the session is reopened; a `running` row whose pid was reused by an unrelated
-process stays `running` until a turn or Stop; a Stop on a row another live instance runs does not reach it; a stopped
+process takes no message until that process exits; a Stop on a row another live instance runs does not reach it; an
+X-Agent stopped before 2026-12-22 is listed though its session may be gone; a stopped
 turn writes no usage row, so its spend no longer counts toward the cost cap after release; a stray execution after
 release is neither carded nor judged; no cap limits how many messages a session sends one X-Agent in a turn; a message
 to an idle X-Agent is a paid run that counts against `maxCostUsd` and the concurrency limit; a message run that fails

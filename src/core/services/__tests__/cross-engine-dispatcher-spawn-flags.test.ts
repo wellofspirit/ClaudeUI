@@ -55,6 +55,7 @@ function oneTurnProcess(sessionId: string): QueryHandle {
     }
   }
   return {
+    exited: Promise.resolve(),
     [Symbol.asyncIterator]: () => iterator,
     setPermissionMode: vi.fn(async () => {})
   } as unknown as QueryHandle
@@ -435,7 +436,10 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
         next: () => Promise.reject(new Error('cli.js exited with code=1 signal=null')),
         return: async () => ({ value: undefined, done: true })
       }
-      return { [Symbol.asyncIterator]: () => iterator } as unknown as QueryHandle
+      return {
+        exited: Promise.resolve(),
+        [Symbol.asyncIterator]: () => iterator
+      } as unknown as QueryHandle
     })
     const dispatcher = makeDispatcher(makeFakeDispatchLedger(), deps())
 
@@ -457,7 +461,10 @@ describe('the shared sandbox and effort on the real Claude dispatch spawn (ADR-1
         next: () => Promise.resolve({ value: undefined, done: true }),
         return: async () => ({ value: undefined, done: true })
       }
-      return { [Symbol.asyncIterator]: () => iterator } as unknown as QueryHandle
+      return {
+        exited: Promise.resolve(),
+        [Symbol.asyncIterator]: () => iterator
+      } as unknown as QueryHandle
     })
     const dispatcher = makeDispatcher(makeFakeDispatchLedger(), deps())
 

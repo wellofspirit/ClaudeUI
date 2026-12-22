@@ -10,6 +10,7 @@
  * tool_use_id is a SUCCESS carrying `{backgrounded}`: `false` means cli.js has
  * no foreground task with that id, which is a result, not an error.
  */
+import { EventEmitter } from 'node:events'
 import { describe, it, expect } from 'vitest'
 import { PassThrough } from 'node:stream'
 import type { ChildProcess } from 'node:child_process'
@@ -34,7 +35,7 @@ function buildHandle(): {
   const handle = makeHandle(
     new MessageQueue(),
     control,
-    {} as unknown as ChildProcess,
+    new EventEmitter() as ChildProcess,
     {},
     Promise.resolve({}),
     new WireLog(),

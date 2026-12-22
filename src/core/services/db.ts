@@ -2684,13 +2684,15 @@ export function sessionProposalStartedRef(ref: string, db: Db = getDb()): boolea
 /**
  * `running` a turn is in flight; `idle` between turns (the process may be released);
  * `interrupted` ended by its parent's cancel, a lost server or an app quit — resumable;
- * `stopped` ended on purpose (a card Stop, a deleted parent); `failed` the last turn or resume failed —
- * it may be retried, and only `stopped` is never resumed. A resume that failed for a
+ * `stopped` by the user from its card: its session is kept, and only a message continues it
+ * ({@link reopenDispatchTarget}); `failed` the last turn or resume failed, it may be retried; `ended`
+ * its parent was deleted and its harness state is gone: never resumed. A resume that failed for a
  * transient reason (a busy host, a spawn error) leaves the previous state; only one that
  * cannot succeed (the transcript, session directory, opencode session
  * is gone) writes `failed`.
  */
-export type DispatchTargetState = 'running' | 'idle' | 'interrupted' | 'stopped' | 'failed'
+export type DispatchTargetState =
+  'running' | 'idle' | 'interrupted' | 'stopped' | 'failed' | 'ended'
 
 /** One dispatch target: a harness session the dispatcher can resume from this row. */
 export interface DispatchTargetRow {
@@ -2771,8 +2773,9 @@ const DISPATCH_TARGET_STATES: readonly string[] = [
   'idle',
   'interrupted',
   'stopped',
-  'failed'
-]
+  'failed',
+  'ended'
+] satisfies DispatchTargetState[]
 
 function dispatchTargetRow(row: DispatchTargetDbRow): DispatchTargetRow {
   let names: unknown
@@ -2921,11 +2924,11 @@ export function dispatchTargetsByParent(
   ).map(dispatchTargetRow)
 }
 
-/** Every target that has not been ended on purpose (the boot sweep's candidates). */
-export function dispatchTargetsNotStopped(db: Db = getDb()): DispatchTargetRow[] {
+/** Every target whose harness state may still exist (the boot sweep's candidates): stopped ones too. */
+export function dispatchTargetsNotEnded(db: Db = getDb()): DispatchTargetRow[] {
   return (
     db
-      .prepare("SELECT * FROM dispatch_target WHERE state <> 'stopped' ORDER BY created_at, id")
+      .prepare("SELECT * FROM dispatch_target WHERE state <> 'ended' ORDER BY created_at, id")
       .all() as DispatchTargetDbRow[]
   ).map(dispatchTargetRow)
 }
@@ -2942,15 +2945,14 @@ export function runningDispatchTargets(db: Db = getDb()): RunningDispatchTarget[
   ).map((row) => ({ ...dispatchTargetRow(row), owner: dispatchTargetOwner(row) }))
 }
 
-/** One target, when it is still marked `running`: the row and the instance recorded as running it. */
-export function runningDispatchTarget(
-  id: string,
-  db: Db = getDb()
-): RunningDispatchTarget | undefined {
-  const row = db
-    .prepare("SELECT * FROM dispatch_target WHERE id = ? AND state = 'running'")
-    .get(id) as DispatchTargetDbRow | undefined
-  return row ? { ...dispatchTargetRow(row), owner: dispatchTargetOwner(row) } : undefined
+/**
+ * The instance recorded as running a target, whatever its state: a row stopped while another instance
+ * ran it keeps that owner until the run there is over ({@link releaseDispatchTargetOwner}).
+ */
+export function dispatchTargetOwnerOf(id: string, db: Db = getDb()): DispatchTargetOwner | null {
+  const row = db.prepare('SELECT * FROM dispatch_target WHERE id = ?').get(id) as
+    DispatchTargetDbRow | undefined
+  return row ? dispatchTargetOwner(row) : null
 }
 
 /** The mutable columns of a target row; an omitted key keeps its value. */
@@ -2965,8 +2967,10 @@ export type DispatchTargetPatch = Partial<
 }
 
 /**
- * `stopped` is final: a stopped row keeps its state and owns nothing, whatever a later update says (a
- * run that ends in another instance, a late turn state), so the user's Stop is never written over.
+ * Which state may follow which (ADR-105 §5): `ended` is final; a `stopped` row takes `ended` only, so
+ * a late write (a run that ends in another instance, a late turn state) never undoes the user's Stop,
+ * and {@link reopenDispatchTarget} is the one way to continue it; any other state takes any. The owner
+ * of a stopped or ended row is not touched here either.
  */
 export function updateDispatchTarget(
   id: string,
@@ -2975,17 +2979,20 @@ export function updateDispatchTarget(
 ): void {
   db.prepare(
     `UPDATE dispatch_target
-        SET state = CASE WHEN ? AND state <> 'stopped' THEN ? ELSE state END,
+        SET state = CASE WHEN ? AND (state NOT IN ('stopped', 'ended')
+                                     OR (state = 'stopped' AND ? = 'ended'))
+                         THEN ? ELSE state END,
             harness_ref = CASE WHEN ? THEN ? ELSE harness_ref END,
             account_key = CASE WHEN ? THEN ? ELSE account_key END,
             last_active_at = CASE WHEN ? THEN ? ELSE last_active_at END,
             name = CASE WHEN ? THEN ? ELSE name END,
             description = CASE WHEN ? THEN ? ELSE description END,
-            owner_pid = CASE WHEN ? AND state <> 'stopped' THEN ? ELSE owner_pid END,
-            owner_boot = CASE WHEN ? AND state <> 'stopped' THEN ? ELSE owner_boot END
+            owner_pid = CASE WHEN ? AND state NOT IN ('stopped', 'ended') THEN ? ELSE owner_pid END,
+            owner_boot = CASE WHEN ? AND state NOT IN ('stopped', 'ended') THEN ? ELSE owner_boot END
       WHERE id = ?`
   ).run(
     patch.state !== undefined ? 1 : 0,
+    patch.state ?? null,
     patch.state ?? null,
     patch.harnessRef !== undefined ? 1 : 0,
     patch.harnessRef ?? null,
@@ -3003,6 +3010,32 @@ export function updateDispatchTarget(
     patch.owner?.boot ?? null,
     id
   )
+}
+
+/**
+ * Continue a stopped target: the one way out of `stopped` but `ended`. False when it was not stopped.
+ * `owner` holds it from here, before its process starts: another instance sees it is taken.
+ */
+export function reopenDispatchTarget(
+  id: string,
+  owner: DispatchTargetOwner,
+  db: Db = getDb()
+): boolean {
+  const info = db
+    .prepare(
+      `UPDATE dispatch_target SET state = 'interrupted', owner_pid = ?, owner_boot = ?
+        WHERE id = ? AND state = 'stopped'`
+    )
+    .run(owner.pid, owner.boot, id)
+  return Number(info.changes) > 0
+}
+
+/** This instance's run of a target is over: a row that was stopped under it no longer has an owner. */
+export function releaseDispatchTargetOwner(id: string, boot: string, db: Db = getDb()): void {
+  db.prepare(
+    `UPDATE dispatch_target SET owner_pid = NULL, owner_boot = NULL
+      WHERE id = ? AND owner_boot = ? AND state <> 'running'`
+  ).run(id, boot)
 }
 
 /** A parent's session id changed (`SessionManager.rekey`): its targets follow. */

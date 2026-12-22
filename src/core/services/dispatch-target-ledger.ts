@@ -22,12 +22,14 @@ import {
   allDispatchTargetHarnessRefs,
   dispatchTargetSpend,
   dispatchTargetsByParent,
-  dispatchTargetsNotStopped,
+  dispatchTargetOwnerOf,
+  dispatchTargetsNotEnded,
   getDispatchTarget,
   getDispatchTargetByHarnessRef,
   insertDispatchTargetWithRef,
   interruptDispatchTargets,
-  runningDispatchTarget,
+  releaseDispatchTargetOwner,
+  reopenDispatchTarget,
   runningDispatchTargets,
   updateDispatchTarget,
   type DispatchTargetPatch,
@@ -43,6 +45,14 @@ import { interruptedResultText } from './dispatch-result-text'
 import type { EngineId } from '../../shared/types'
 
 export type { DispatchTargetRow, DispatchTargetState, DispatchTargetPatch }
+
+/**
+ * Was this X-Agent stopped, or ended with its parent? Nothing may start or deliver a run for it by
+ * itself. A `stopped` one keeps its harness session and a message continues it; `ended` is final.
+ */
+export function isOverState(state: DispatchTargetState): boolean {
+  return state === 'stopped' || state === 'ended'
+}
 
 /** What the dispatcher supplies when it creates a target; the store adds the id and the clocks. */
 export type NewDispatchTarget = Omit<
@@ -65,9 +75,14 @@ export interface DispatchLedgerStore {
   /** Every target a parent session owns, newest first. */
   byParent(parentSessionId: string): DispatchTargetRow[]
   update(id: string, patch: DispatchTargetPatch): void
+  /** Continue a stopped X-Agent (`stopped` → `interrupted`, owned by this instance). False when it was not `stopped`. */
+  reopen(id: string): boolean
+  /** This instance's run of the X-Agent is over: a row stopped meanwhile gives its owner up. */
+  releaseOwner(id: string): void
   /**
-   * Does ANOTHER ClaudeUI instance, still running, own this `running` row (a second app sharing
-   * the DB)? Then it may be running the X-Agent right now. `alive` is for tests.
+   * Does ANOTHER ClaudeUI instance, still running, own this row (a second app sharing the DB)?
+   * Then it may be running the X-Agent right now, also when the row was stopped from here
+   * meanwhile: that ends nothing there. `alive` is for tests.
    */
   ownedByOtherLiveInstance(id: string, alive?: (pid: number) => boolean): boolean
   /** What the target's turns have cost so far (the `dispatch` rows of `usage_event`). */
@@ -170,8 +185,9 @@ export const dispatchLedger: DispatchLedgerStore = {
   update(id, patch) {
     // Whoever sets a row `running` owns it; a row in any other state owns nothing. Done here, not by
     // each caller, so no place that starts a turn (a launch, a resume, a continue) can forget it.
+    // A Stop leaves the owner: the run may be another instance's, and only its end releases it.
     const owner =
-      patch.state === undefined
+      patch.state === undefined || isOverState(patch.state)
         ? undefined
         : patch.state === 'running'
           ? currentInstanceOwner()
@@ -179,8 +195,10 @@ export const dispatchLedger: DispatchLedgerStore = {
     updateDispatchTarget(id, owner === undefined ? patch : { ...patch, owner })
     if (patch.harnessRef !== undefined) hiddenSessions()?.add(patch.harnessRef)
   },
+  reopen: (id) => reopenDispatchTarget(id, currentInstanceOwner()),
+  releaseOwner: (id) => releaseDispatchTargetOwner(id, currentInstanceOwner().boot),
   ownedByOtherLiveInstance(id, alive) {
-    const owner = runningDispatchTarget(id)?.owner
+    const owner = dispatchTargetOwnerOf(id)
     return (
       !!owner && owner.boot !== currentInstanceOwner().boot && !ownerIsGone(owner, undefined, alive)
     )
@@ -239,10 +257,10 @@ export function interruptStaleDispatchTargets(
   }
 }
 
-/** Every row that was not ended on purpose, for the boot sweep. Empty when the ledger cannot be read. */
+/** Every row whose harness state may still exist, stopped ones included. Empty when the ledger cannot be read. */
 export function liveDispatchTargets(): DispatchTargetRow[] {
   try {
-    return dispatchTargetsNotStopped()
+    return dispatchTargetsNotEnded()
   } catch (err) {
     logger.warn(
       'DispatchLedger',

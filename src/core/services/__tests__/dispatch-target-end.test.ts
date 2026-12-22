@@ -174,7 +174,7 @@ describe('removeHarnessState', () => {
       await removeHarnessState(row({ engine }), {
         home,
         removeScratchpad,
-        deleteOpencodeSession: async () => {}
+        deleteOpencodeSession: async () => true
       })
     expect(removeScratchpad).not.toHaveBeenCalled()
     await removeHarnessState(row({ engine: 'pi' }), { home, removeScratchpad })
@@ -182,19 +182,24 @@ describe('removeHarnessState', () => {
   })
 
   it('a directory that is already gone is not an error', async () => {
-    await expect(removeHarnessState(row({ engine: 'pi' }), { home })).resolves.toBeUndefined()
+    await expect(removeHarnessState(row({ engine: 'pi' }), { home })).resolves.toBe(true)
   })
 
   it('deletes an opencode X-Agent’s session by its harness id', async () => {
-    const del = vi.fn(async () => {})
-    await removeHarnessState(row({ engine: 'opencode', harnessRef: 'ses_1' }), {
-      deleteOpencodeSession: del
-    })
+    const del = vi.fn(async () => true)
+    const end = (): Promise<boolean> =>
+      removeHarnessState(row({ engine: 'opencode', harnessRef: 'ses_1' }), {
+        deleteOpencodeSession: del
+      })
+    expect(await end()).toBe(true)
     expect(del).toHaveBeenCalledWith('ses_1')
+    // The server is down: the session is still there, and the caller must know.
+    del.mockResolvedValueOnce(false)
+    expect(await end()).toBe(false)
   })
 
   it('leaves a Claude transcript alone', async () => {
-    const del = vi.fn(async () => {})
+    const del = vi.fn(async () => true)
     const rm = vi.fn(async () => {})
     await removeHarnessState(row({ engine: 'claude' }), {
       deleteOpencodeSession: del,
@@ -210,10 +215,10 @@ describe('removeHarnessState', () => {
     })
     await expect(
       removeHarnessState(row({ engine: 'opencode' }), { deleteOpencodeSession: boom })
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
     await expect(
       removeHarnessState(row({ id: '../../etc', engine: 'pi' }), { home })
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
     expect(fs.existsSync(home)).toBe(true)
   })
 })
@@ -223,8 +228,8 @@ describe('sweepOrphanDispatchTargets', () => {
     const update = vi.fn()
     const removed = vi.fn(async () => {})
     // The boot sweep never deletes an opencode session itself: that would start a server.
-    const immediate = vi.fn(async () => {})
-    const deferred = vi.fn()
+    const immediate = vi.fn(async () => true)
+    const deferred = vi.fn<(sessionId: string, onDeleted: () => void) => void>()
     const asked: string[][] = []
     const ended = sweepOrphanDispatchTargets({
       rows: () => rows,
@@ -241,7 +246,7 @@ describe('sweepOrphanDispatchTargets', () => {
     return { ended, update, removed, immediate, deferred, asked }
   }
 
-  it('ends the X-Agents of a parent that is positively gone and leaves every other one alone', () => {
+  it('ends the X-Agents of a parent that is positively gone and leaves every other one alone', async () => {
     const t = setup(
       [
         row({ id: 's-g00001', parentSessionId: 'gone' }),
@@ -258,9 +263,15 @@ describe('sweepOrphanDispatchTargets', () => {
     // Their harness state goes too: pi's directory at once, opencode's session when a
     // server is up anyway — never by starting one at boot.
     expect(t.removed).toHaveBeenCalledTimes(1)
-    expect(t.deferred).toHaveBeenCalledWith('ses_9')
+    expect(t.deferred).toHaveBeenCalledWith('ses_9', expect.any(Function))
     expect(t.deferred).toHaveBeenCalledTimes(1)
     expect(t.immediate).not.toHaveBeenCalled()
+    // `ended` says the state IS gone: pi's now; opencode's only once a server deleted it, so a quit
+    // before that leaves a row the next start's sweep finds again.
+    await vi.waitFor(() => expect(t.update).toHaveBeenCalledWith('s-g00001', { state: 'ended' }))
+    expect(t.update).not.toHaveBeenCalledWith('s-g00002', { state: 'ended' })
+    t.deferred.mock.calls[0][1]()
+    await vi.waitFor(() => expect(t.update).toHaveBeenCalledWith('s-g00002', { state: 'ended' }))
   })
 
   it('only a CLAUDE parent can be proven gone: another engine’s parent is never asked about', () => {

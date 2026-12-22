@@ -1010,9 +1010,7 @@ export class OpencodeTargets {
       // A server still up (only its feed was lost) must not run on unwatched;
       // against a dead one the requests fail at once.
       entry.draining = true
-      void this.stopTargetTurn(entry, entry.pendingPrompt).finally(() =>
-        this.host.deps.serverManager.releaseIfCurrent(entry.cwd, entry.conn)
-      )
+      this.host.trackRelease(entry.ledgerId, this.stopAndGiveUpLease(entry))
     }
   }
 
@@ -1055,13 +1053,25 @@ export class OpencodeTargets {
    * Release a disposed target (already out of `this.targets`): stop what runs on
    * it, then release its lease exactly and its feed record. Its session is KEPT
    * (ADR-105): the ledger row resumes it, and `deleteTargetSession` runs only for
-   * a session that never became a row (a creation rolled back).
+   * a session that never became a row (a creation rolled back). Settles once nothing of the target
+   * runs or interrupts on that session any more (bounded).
    */
-  teardownOpencodeTarget(entry: OpencodeTargetEntry): void {
+  teardownOpencodeTarget(entry: OpencodeTargetEntry): Promise<void> {
     entry.rec.targets.delete(entry)
     this.releaseRecord(entry.rec)
     entry.draining = true
-    void this.stopTargetTurn(entry, entry.pendingPrompt).finally(() =>
+    return this.stopAndGiveUpLease(entry)
+  }
+
+  /**
+   * The last stop of a target that is let go, then its lease. A stop already under way counts too: the
+   * turn's own may still wait for a prompt the server has not answered, and interrupts the session
+   * when it is, while a second stop, with nothing pending any more, is over at once.
+   */
+  private stopAndGiveUpLease(entry: OpencodeTargetEntry): Promise<void> {
+    const before = entry.stopping
+    const last = this.stopTargetTurn(entry, entry.pendingPrompt)
+    return Promise.allSettled([before, last]).then(() =>
       this.host.deps.serverManager.releaseIfCurrent(entry.cwd, entry.conn)
     )
   }

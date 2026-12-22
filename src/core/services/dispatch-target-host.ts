@@ -68,6 +68,11 @@ export interface DispatchTargetHost {
     }
   ): DispatchTargetRow
   bindContinuation(ctx: RunContext, cont: { live: TargetEntry } | { row: DispatchTargetRow }): void
+  /**
+   * A target's process was told to go (or its opencode session is being stopped): no run resumes the
+   * session until `going` settles. Every place that lets a target go calls it.
+   */
+  trackRelease(ledgerId: string, going: Promise<unknown>): void
   ledgerSet(ledgerId: string, patch: Parameters<DispatchLedgerStore['update']>[1]): void
   ledgerTurnState(
     entry: Pick<TargetLedgerFields, 'ledgerId' | 'released'>,
