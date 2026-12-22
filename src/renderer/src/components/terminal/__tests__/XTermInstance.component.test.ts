@@ -29,6 +29,7 @@ class MockTerm {
   focus = vi.fn()
   dispose = vi.fn()
   loadAddon = vi.fn()
+  attachCustomKeyEventHandler = vi.fn()
   open = vi.fn()
 
   onData(cb: (data: string) => void): { dispose: () => void } {
