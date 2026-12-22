@@ -19,6 +19,17 @@ export const DESKTOP_AVAILABILITY: TerminalAvailability = {
   stepUp: null
 }
 
+/**
+ * Is there nothing to show but a gate (the toggle is off, or a first proof is owed)?
+ *
+ * Narrowed by ADR-054's read/act split: a connection that may still WATCH gets the
+ * terminal itself, read-only. `readsAllowed` is absent on an older host, which
+ * therefore keeps the pre-ADR-054 wall.
+ */
+export function isTerminalWalled(a: TerminalAvailability): boolean {
+  return !a.allowed || (a.needsStepUp && !a.readsAllowed)
+}
+
 /** An older host, or a dropped connection: "no terminal here". */
 const DENIED: TerminalAvailability = {
   allowed: false,

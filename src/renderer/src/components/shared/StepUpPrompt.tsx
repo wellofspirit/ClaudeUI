@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { StepUpIntent, TerminalStepUpResult } from '../../../../shared/types'
+import { announcePresenceProven } from '../../lib/presence-proven'
 
 /**
  * THE step-up ceremony (ADR-052 decision 5, generalised by ADR-054 series 2).
@@ -101,6 +102,7 @@ export function StepUpPrompt({
       if (result.ok) {
         setPassword('')
         setError(null)
+        announcePresenceProven()
         onGranted(result.settingsSessionExpiresAt)
         return
       }

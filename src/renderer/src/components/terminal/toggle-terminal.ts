@@ -1,6 +1,8 @@
-import { useSessionStore, normalizeCwd } from '../../stores/session-store'
+import { useSessionStore, normalizeCwd, selectAllTerminalTabs } from '../../stores/session-store'
 import { sessionWorkdir } from '../../lib/session-workdir'
+import { isNeedsStepUpError } from '../../../../shared/remote-protocol'
 import { nextFreeSlot } from './pool-slot'
+import { isTerminalWalled } from './terminal-availability'
 
 /**
  * Does this keydown mean "toggle the terminal panel"?
@@ -32,34 +34,58 @@ export function isTerminalToggleShortcut(e: KeyboardEvent): boolean {
  * two can never drift. The keybinding alone was unreachable on web (macOS eats
  * Cmd+`, Edge swallows Ctrl+`), which is why the button exists at all.
  *
- * Deliberately dumb about availability — the panel itself renders the remote
- * gate / step-up prompt (TerminalPanel), so this never needs to know whether
- * the host will actually hand out a shell.
+ * The panel renders the remote gate / step-up prompt (TerminalPanel); see
+ * {@link openFirstTerminal} for what that means for the first tab.
  */
 export function toggleTerminalPanel(): void {
   const state = useSessionStore.getState()
   const willOpen = !state.terminalPanelOpen
   state.setTerminalPanelOpen(willOpen)
+  if (willOpen) void openFirstTerminal()
+}
 
-  // Auto-create first terminal if opening and no tabs for this cwd — but only
-  // when there IS an active cwd. Without one (the welcome screen), the old '.'
-  // fallback spawned a real PTY into group '.' that no view ever shows
+/**
+ * Open the active workdir's first terminal, if the panel is open and has none.
+ *
+ * On the web this asks the host first, and does nothing while the panel is showing
+ * its own gate: a `terminal:create` sent then is refused, and the refusal opens the
+ * generic step-up modal over the panel's inline prompt — two prompts for one proof.
+ * The panel calls this again once its prompt is granted.
+ */
+export async function openFirstTerminal(): Promise<void> {
+  const isWeb = window.api?.platform === 'web'
+  if (isWeb) {
+    try {
+      if (isTerminalWalled(await window.api.terminalAvailability())) return
+    } catch {
+      return // The panel reads the same failure as "no terminal here".
+    }
+  }
+
+  // Read AFTER the await: the panel may have closed, or the session changed.
+  const state = useSessionStore.getState()
+  if (!state.terminalPanelOpen) return
+  // Only when there IS an active cwd. Without one (the welcome screen), the old
+  // '.' fallback spawned a real PTY into group '.' that no view ever shows
   // (selectVisibleTerminalTabs bails on an empty cwd), i.e. an invisible orphan
   // shell. Opening the panel alone is right there: it renders its own
   // "Press + to open a terminal" empty state.
-  if (willOpen) {
-    const active = state.activeSessionId ? state.sessions[state.activeSessionId] : undefined
-    const cwd = active ? sessionWorkdir(active) : undefined
-    if (!cwd) return
-    const key = normalizeCwd(cwd)
-    const group = state.terminalGroups[key]
-    if (!group || group.tabs.length === 0) {
-      // Slot 0 of this cwd's pool: if another surface already has a shell open
-      // here, this ATTACHES to it (history replays) instead of spawning a second.
-      const index = nextFreeSlot(group?.tabs ?? [])
-      window.api.createTerminal(cwd, index).then((terminalId) => {
-        state.addTerminalTab({ id: terminalId, title: 'Terminal', cwd, poolIndex: index })
-      })
-    }
+  const active = state.activeSessionId ? state.sessions[state.activeSessionId] : undefined
+  const cwd = active ? sessionWorkdir(active) : undefined
+  if (!cwd) return
+  const tabs = state.terminalGroups[normalizeCwd(cwd)]?.tabs ?? []
+  if (tabs.length > 0) return
+  // Slot 0 of this cwd's pool: if another surface already has a shell open
+  // here, this ATTACHES to it (history replays) instead of spawning a second.
+  const index = nextFreeSlot(tabs)
+  try {
+    const terminalId = await window.api.createTerminal(cwd, index)
+    // An open that raced this one resolved to the same pty: its tab is already here.
+    if (selectAllTerminalTabs(useSessionStore.getState()).some((t) => t.id === terminalId)) return
+    state.addTerminalTab({ id: terminalId, title: 'Terminal', cwd, poolIndex: index })
+  } catch (err) {
+    // The operator dismissed the modal: they know, and "+" is still there.
+    if (isWeb && isNeedsStepUpError(err)) return
+    throw err
   }
 }

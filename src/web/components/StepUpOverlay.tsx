@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { StepUpPrompt } from '@renderer/components/shared/StepUpPrompt'
+import { onPresenceProven } from '@renderer/lib/presence-proven'
 import type { StepUpDemand, StepUpGate } from '../step-up-gate'
 import type { RemoteConnection } from '../connection'
 
@@ -41,6 +42,9 @@ export function StepUpOverlay({ gate, connection }: Props): React.JSX.Element | 
   const [demand, setDemand] = useState<StepUpDemand | null>(null)
 
   useEffect(() => gate.subscribe(setDemand), [gate])
+  // A proof given to another surface (the terminal's inline prompt) arms the same
+  // connection, so it settles a demand pending here instead of asking again.
+  useEffect(() => onPresenceProven(() => gate.settle(true)), [gate])
 
   if (!demand) return null
   const what = describeDemand(demand)
