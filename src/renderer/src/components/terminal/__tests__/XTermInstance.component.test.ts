@@ -49,8 +49,9 @@ class MockResizeObserver {
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
-    constructor() {
+    constructor(options: Record<string, unknown>) {
       const inst = new MockTerm()
+      inst.options = { ...options }
       termInstances.push(inst)
       return inst as any
     }

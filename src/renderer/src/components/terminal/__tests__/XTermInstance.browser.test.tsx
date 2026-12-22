@@ -7,47 +7,27 @@
  * 110% a drag selected rows below the pointer. jsdom has no layout and mocks
  * xterm, so only this can see it.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render } from '@testing-library/react'
-import { page, userEvent } from 'vitest/browser'
-import { Terminal } from '@xterm/xterm'
-import { DEFAULT_SETTINGS, useSessionStore } from '../../../stores/session-store'
-import { FONT_SCALES, ZoomFrame, settle } from '@test/helpers/mobile-layout'
-import { XTermInstance } from '../XTermInstance'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, type RenderResult } from '@testing-library/react'
+import { userEvent } from 'vitest/browser'
+import { FONT_SCALES, settle } from '@test/helpers/mobile-layout'
+import {
+  App,
+  drawWith,
+  mount,
+  setScale,
+  setupTerminalSpec,
+  term,
+  untilDrawnBy,
+  webglCanvases,
+  written,
+  type Renderer
+} from './terminal-harness'
 
-const WINDOW = { width: 1000, height: 700 }
 /** The clipboard modifier of the machine RUNNING the test (CI is Linux). */
 const HOST_IS_MAC = /^Mac/.test(navigator.platform)
 
-const realApi = window.api
-let written: string[]
-let term: Terminal
-
-function setScale(scale: number): void {
-  useSessionStore.setState({ settings: { ...DEFAULT_SETTINGS, uiFontScale: scale } })
-}
-
-function App({ scale }: { scale: number }): React.JSX.Element {
-  return (
-    <ZoomFrame scale={scale}>
-      <div style={{ height: 500 / scale }}>
-        <XTermInstance terminalId="t1" isActive />
-      </div>
-    </ZoomFrame>
-  )
-}
-
-/** Mount at `scale` over 300 numbered lines, scrolled back to line 100. */
-async function mount(scale: number): Promise<ReturnType<typeof render>> {
-  setScale(scale)
-  const view = render(<App scale={scale} />)
-  await settle()
-  const lines = Array.from({ length: 300 }, (_, i) => `line${i} ${'abcdefghij'.repeat(5)}`)
-  await new Promise<void>((done) => term.write(lines.join('\r\n'), done))
-  term.scrollToLine(100)
-  await settle()
-  return view
-}
+setupTerminalSpec()
 
 /** Page-px centre of a cell, from the DOM xterm drew. */
 function cell(row: number, col: number): { clientX: number; clientY: number } {
@@ -77,39 +57,9 @@ function drag(from: { row: number; col: number }, to: { row: number; col: number
   fire('mouseup', to, 0)
 }
 
-beforeEach(async () => {
-  await page.viewport(WINDOW.width, WINDOW.height)
-  written = []
-  const unsubscribe = (): void => {}
-  Object.defineProperty(window, 'api', {
-    configurable: true,
-    writable: true,
-    value: {
-      onTerminalData: () => unsubscribe,
-      onTerminalResized: () => unsubscribe,
-      attachTerminal: async () => ({ ok: true, cols: 80, rows: 24 }),
-      detachTerminal: async () => {},
-      resizeTerminal: () => {},
-      writeTerminal: (_id: string, data: string) => written.push(data)
-    }
-  })
-  const open = Terminal.prototype.open
-  vi.spyOn(Terminal.prototype, 'open').mockImplementation(function (this: Terminal, parent) {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    term = this
-    open.call(this, parent)
-  })
-  // The bindings under test are the Windows and Linux ones, whatever runs this.
-  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
-})
+describe.each<Renderer>(['dom', 'webgl'])('mouse selection under the app zoom (%s)', (renderer) => {
+  beforeEach(() => drawWith(renderer))
 
-afterEach(() => {
-  cleanup()
-  vi.restoreAllMocks()
-  Object.defineProperty(window, 'api', { value: realApi, configurable: true, writable: true })
-})
-
-describe('mouse selection under the app zoom', () => {
   /** Drags at the top, the middle and the last row must select what was dragged over. */
   function expectExactSelection(): void {
     for (const row of [1, Math.floor(term.rows / 2), term.rows - 1]) {
@@ -123,28 +73,32 @@ describe('mouse selection under the app zoom', () => {
     }
   }
 
-  for (const scale of [...FONT_SCALES, 1.25]) {
+  // Software WebGL is slow: there, one scale whose cells are rounded and the largest.
+  for (const scale of renderer === 'webgl' ? [1.1, 1.5] : [...FONT_SCALES, 1.25]) {
     it(`selects the cells under the pointer at uiFontScale ${scale}`, async () => {
       await mount(scale)
       expectExactSelection()
     })
   }
 
-  it('draws the text at the app scale and fills the same box', async () => {
-    await mount(1)
-    const at1 = { rows: term.rows, box: term.element!.parentElement!.getBoundingClientRect() }
-    cleanup()
-    await mount(1.5)
-    const box = term.element!.parentElement!.getBoundingClientRect()
-    expect(box.width).toBeCloseTo(at1.box.width, 0)
-    expect(box.height).toBeCloseTo(at1.box.height, 0)
-    expect(term.options.fontSize).toBe(18)
-    // Same box, 1.5x the cell: two thirds of the rows, give or take rounding.
-    expect(Math.abs(term.rows - at1.rows / 1.5)).toBeLessThanOrEqual(1)
-  })
+  it.skipIf(renderer === 'webgl')(
+    'draws the text at the app scale and fills the same box',
+    async () => {
+      await mount(1)
+      const at1 = { rows: term.rows, box: term.element!.parentElement!.getBoundingClientRect() }
+      cleanup()
+      await mount(1.5)
+      const box = term.element!.parentElement!.getBoundingClientRect()
+      expect(box.width).toBeCloseTo(at1.box.width, 0)
+      expect(box.height).toBeCloseTo(at1.box.height, 0)
+      expect(term.options.fontSize).toBe(18)
+      // Same box, 1.5x the cell: two thirds of the rows, give or take rounding.
+      expect(Math.abs(term.rows - at1.rows / 1.5)).toBeLessThanOrEqual(1)
+    }
+  )
 
   /** Rerender at another scale, as a change in Settings does. */
-  async function rescale(view: ReturnType<typeof render>, scale: number): Promise<void> {
+  async function rescale(view: RenderResult, scale: number): Promise<void> {
     await act(async () => {
       setScale(scale)
       view.rerender(<App scale={scale} />)
@@ -163,19 +117,22 @@ describe('mouse selection under the app zoom', () => {
   })
 
   // xterm holds its scroll offset in px, so new cell heights leave it on another line.
-  it.each([1.5, 1])('scrolls on from the same line after a change to %s', async (to) => {
-    const view = await mount(to === 1 ? 1.5 : 1)
-    await rescale(view, to)
-    const line = term.buffer.active.viewportY
-    term.scrollLines(1)
-    expect(term.buffer.active.viewportY).toBe(line + 1)
+  it.skipIf(renderer === 'webgl').each([1.5, 1])(
+    'scrolls on from the same line after a change to %s',
+    async (to) => {
+      const view = await mount(to === 1 ? 1.5 : 1)
+      await rescale(view, to)
+      const line = term.buffer.active.viewportY
+      term.scrollLines(1)
+      expect(term.buffer.active.viewportY).toBe(line + 1)
 
-    term.scrollToBottom()
-    await rescale(view, 1.25)
-    expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY)
-    term.scrollLines(-1)
-    expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY - 1)
-  })
+      term.scrollToBottom()
+      await rescale(view, 1.25)
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY)
+      term.scrollLines(-1)
+      expect(term.buffer.active.viewportY).toBe(term.buffer.active.baseY - 1)
+    }
+  )
 
   it('catches up when the scale changed while the panel was closed', async () => {
     const view = await mount(1)
@@ -191,7 +148,68 @@ describe('mouse selection under the app zoom', () => {
   })
 })
 
+describe('the WebGL renderer', () => {
+  const cellWidth = (): number =>
+    term.element!.querySelector('.xterm-screen')!.getBoundingClientRect().width / term.cols
+
+  it.each([1.1, 1.25])('keeps the text as wide as the DOM renderer at %s', async (scale) => {
+    drawWith('dom')
+    await mount(scale)
+    const dom = cellWidth()
+    cleanup()
+    drawWith('webgl')
+    await mount(scale)
+    // Floored cells (xterm's own) are up to a whole device pixel narrower.
+    expect(Math.abs(cellWidth() - dom)).toBeLessThanOrEqual(0.55 / window.devicePixelRatio)
+  })
+
+  // A browser allows about 16 live contexts, and tabs are never unmounted.
+  it('holds a context only while the tab is on screen', async () => {
+    drawWith('webgl')
+    const view = await mount(1.1)
+    const cols = term.cols
+    const first = webglCanvases()[0].getContext('webgl2')!
+    expect(first.isContextLost()).toBe(false)
+
+    view.rerender(<App scale={1.1} active={false} />)
+    await settle()
+    expect(webglCanvases()).toHaveLength(0)
+    expect(first.isContextLost()).toBe(true)
+
+    view.rerender(<App scale={1.1} />)
+    await untilDrawnBy('webgl')
+    expect(webglCanvases()).toHaveLength(1)
+    expect(term.cols).toBe(cols)
+
+    // Closing the tab: the terminal goes first and takes its canvas with it.
+    const second = webglCanvases()[0].getContext('webgl2')!
+    cleanup()
+    expect(second.isContextLost()).toBe(true)
+  })
+
+  it('leaves software WebGL alone', async () => {
+    drawWith('dom')
+    await mount(1)
+    expect(webglCanvases()).toHaveLength(0)
+    expect(term.element!.querySelector('.xterm-rows')!.textContent).toContain('line101')
+  })
+
+  it('goes back to the DOM renderer when the context is lost for good', async () => {
+    drawWith('webgl')
+    await mount(1.1)
+    webglCanvases()[0].getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext()
+    // xterm waits three seconds for the browser to restore it.
+    await untilDrawnBy('dom')
+    expect(webglCanvases()).toHaveLength(0)
+    expect(term.element!.querySelector('.xterm-rows')!.textContent).toContain('line101')
+    expect(term.options.letterSpacing).toBe(0)
+  })
+})
+
 describe('clipboard keys with real key presses', () => {
+  // The bindings under test are the Windows and Linux ones, whatever runs this.
+  beforeEach(() => vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32'))
+
   it('Ctrl+C copies a selection, then interrupts; the paste key types the copied text', async () => {
     await mount(1.1)
     drag({ row: 2, col: 0 }, { row: 2, col: 7 })
@@ -207,7 +225,7 @@ describe('clipboard keys with real key presses', () => {
 
     // On Linux and Windows this press is the binding under test; a mac browser
     // pastes on Cmd+V only, so there it just reads the clipboard back.
-    written = []
+    written.length = 0
     await userEvent.keyboard(HOST_IS_MAC ? '{Meta>}v{/Meta}' : '{Control>}v{/Control}')
     await vi.waitFor(() => expect(written).toEqual(['line102']))
   })
