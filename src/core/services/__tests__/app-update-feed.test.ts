@@ -6,12 +6,15 @@
  * GitHub's rate limit read off the refusal. The key pair is made per run;
  * `fetch` is a fake. Nothing touches the network.
  */
+import { createHash, createPublicKey } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { UPDATE_PUBLIC_KEYS } from '../../../shared/update-keys'
 import { UPDATE_MANIFEST_FILE, UPDATE_MANIFEST_SIG_FILE } from '../../../shared/update-manifest'
 import { DownloadError } from '../../harness/install/download'
 import { compareVersions } from '../../harness/store'
 import { fakeFetch } from '../../harness/install/__tests__/fixtures'
 import {
+  LATEST_STABLE_URL,
   MAX_ASSET_BYTES,
   RELEASES_URL,
   RateLimitedError,
@@ -271,7 +274,7 @@ describe('rateLimitResetAt', () => {
 })
 
 describe('fetchReleases', () => {
-  it('asks the API for the newest 30 with GitHub headers', async () => {
+  it('pre-release asks the API for the newest 30 with GitHub headers', async () => {
     let sent: Headers | undefined
     const f = fakeFetch({
       [RELEASES_URL]: (init) => {
@@ -279,7 +282,7 @@ describe('fetchReleases', () => {
         return new Response(JSON.stringify([releaseJson('1.1.0')]), { status: 200 })
       }
     })
-    const list = await fetchReleases({ fetch: f.fetch, now: 0 })
+    const list = await fetchReleases({ fetch: f.fetch, channel: 'pre-release', now: 0 })
     expect(RELEASES_URL).toBe(
       'https://api.github.com/repos/wellofspirit/ClaudeUI/releases?per_page=30'
     )
@@ -288,18 +291,54 @@ describe('fetchReleases', () => {
     expect(sent?.get('user-agent')).toBe('ClaudeUI')
   })
 
+  it("stable asks for GitHub's latest release, never the list", async () => {
+    const f = fakeFetch({ [LATEST_STABLE_URL]: { body: JSON.stringify(releaseJson('1.1.0')) } })
+    const list = await fetchReleases({ fetch: f.fetch, channel: 'stable', now: 0 })
+    expect(LATEST_STABLE_URL).toBe(
+      'https://api.github.com/repos/wellofspirit/ClaudeUI/releases/latest'
+    )
+    expect(f.calls).toEqual([LATEST_STABLE_URL])
+    expect(pick(list)).toBe('1.1.0')
+  })
+
+  it.each(['stable', 'pre-release'] as const)(
+    '%s: a missing feed is an error, never "nothing newer"',
+    async (channel) => {
+      await expect(
+        fetchReleases({ fetch: fakeFetch().fetch, channel, now: 0 })
+      ).rejects.toBeInstanceOf(DownloadError)
+    }
+  )
+
+  it("follows a renamed repository's redirect on the API host, and no other", async () => {
+    const moved = 'https://api.github.com/repositories/1/releases/latest'
+    const f = fakeFetch({
+      [LATEST_STABLE_URL]: { redirect: moved },
+      [moved]: { body: JSON.stringify(releaseJson('1.1.0')) }
+    })
+    expect(pick(await fetchReleases({ fetch: f.fetch, channel: 'stable', now: 0 }))).toBe('1.1.0')
+    const away = fakeFetch({ [LATEST_STABLE_URL]: { redirect: 'https://evil.test/latest' } })
+    await expect(fetchReleases({ fetch: away.fetch, channel: 'stable', now: 0 })).rejects.toThrow(
+      /not an allowed host/
+    )
+  })
+
   it.each([403, 429])('turns HTTP %s into a rate limit with its reset time', async (status) => {
     const f = fakeFetch({
       [RELEASES_URL]: { status, body: '{}', headers: { 'x-ratelimit-reset': '1800000000' } }
     })
-    const err = await fetchReleases({ fetch: f.fetch, now: 0 }).catch((e: unknown) => e)
+    const err = await fetchReleases({ fetch: f.fetch, channel: 'pre-release', now: 0 }).catch(
+      (e: unknown) => e
+    )
     expect(err).toBeInstanceOf(RateLimitedError)
     expect((err as RateLimitedError).resetAt).toBe(1_800_000_000_000)
   })
 
   it('leaves any other failure a download error', async () => {
     const f = fakeFetch({ [RELEASES_URL]: { status: 500, body: 'oops' } })
-    const err = await fetchReleases({ fetch: f.fetch, now: 0 }).catch((e: unknown) => e)
+    const err = await fetchReleases({ fetch: f.fetch, channel: 'pre-release', now: 0 }).catch(
+      (e: unknown) => e
+    )
     expect(err).toBeInstanceOf(DownloadError)
     expect(err).not.toBeInstanceOf(RateLimitedError)
   })
@@ -325,5 +364,19 @@ describe('fetchManifestFiles', () => {
     await expect(
       fetchManifestFiles(releases(releaseJson('1.1.0'))[0], { fetch: f.fetch })
     ).rejects.toThrow(/byte limit/)
+  })
+})
+
+// A typo here would ship a build that refuses every update, with no way to reach it.
+describe('the pinned production keys', () => {
+  it('are Ed25519 keys, each labelled with its own id', () => {
+    expect(UPDATE_PUBLIC_KEYS.length).toBeGreaterThan(0)
+    for (const { id, spki } of UPDATE_PUBLIC_KEYS) {
+      const der = Buffer.from(spki, 'base64')
+      expect(createPublicKey({ key: der, format: 'der', type: 'spki' }).asymmetricKeyType).toBe(
+        'ed25519'
+      )
+      expect(createHash('sha256').update(der).digest('hex').slice(0, 16)).toBe(id)
+    }
   })
 })

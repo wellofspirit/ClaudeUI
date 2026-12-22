@@ -9,9 +9,10 @@
  * The private key (PEM PKCS#8 Ed25519) comes from UPDATE_SIGNING_KEY and is
  * never printed. After signing, the signature is verified against the PINNED
  * public keys (`src/shared/update-keys.ts`): a secret that does not match them
- * stops the release rather than shipping a manifest no client accepts. With no
- * key in the environment nothing is written and the run exits 0 (clients then
- * see no update: fail-safe). Imports the shared TS, so bun runs it.
+ * stops the release rather than shipping a manifest no client accepts. A
+ * missing secret stops it too once a key is pinned: an unsigned stable release
+ * would hide the signed one before it from every client. With neither, nothing
+ * is written and the run exits 0. Imports the shared TS, so bun runs it.
  */
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
@@ -115,7 +116,7 @@ export function verifyPinned(bytes, sigBase64, keys = UPDATE_PUBLIC_KEYS) {
 
 /**
  * Writes the manifest and signature into `outDir`. Returns false (writing
- * nothing) when there is no key.
+ * nothing) when there is neither a signing key nor a pinned one.
  */
 export async function writeSignedManifest({
   dir,
@@ -123,10 +124,13 @@ export async function writeSignedManifest({
   channel,
   outDir,
   signingKey,
-  keys,
+  keys = UPDATE_PUBLIC_KEYS,
   now = new Date()
 }) {
-  if (!signingKey) return false
+  if (!signingKey) {
+    if (keys.length === 0) return false
+    throw new Error('UPDATE_SIGNING_KEY is not set, but src/shared/update-keys.ts pins a key')
+  }
   // The Claude Code version this release was tested with (ADR-127: it no longer ships one).
   const claude = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'src', 'shared', 'harness-manifests', 'claude.json'), 'utf8')
@@ -182,7 +186,7 @@ if (import.meta.main) {
     if (wrote) console.log(`update-manifest: signed ${args.version} (${args.channel})`)
     else
       console.warn(
-        'update-manifest: UPDATE_SIGNING_KEY is not set; no manifest written (clients will see no update)'
+        'update-manifest: no signing key set and none pinned; no manifest written (clients will see no update)'
       )
   } catch (e) {
     console.error(`update-manifest: ${e instanceof Error ? e.message : e}`)

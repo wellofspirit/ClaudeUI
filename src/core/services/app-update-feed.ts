@@ -1,5 +1,5 @@
 /**
- * The ClaudeUI update feed (auto-update design §2): GitHub's release list for
+ * The ClaudeUI update feed (auto-update design §2): GitHub's releases for
  * {@link UPDATE_FEED_REPO}, the pick of the newest release on a channel, and the
  * verification of that release's signed manifest.
  *
@@ -35,15 +35,30 @@ import {
   checkUrl,
   fetchBytes,
   fetchJson,
-  fetchText
+  fetchText,
+  type HostPolicy
 } from '../harness/install/download'
 import { compareVersions } from '../harness/store'
 
+/** The pre-release channel's feed. */
 export const RELEASES_URL = `https://api.github.com/repos/${UPDATE_FEED_REPO}/releases?per_page=30`
+/**
+ * The stable channel's feed: GitHub's latest release that is neither a draft nor
+ * a prerelease. Not the list, whose newest page a run of pre-releases can fill
+ * until it holds no stable release at all.
+ */
+export const LATEST_STABLE_URL = `https://api.github.com/repos/${UPDATE_FEED_REPO}/releases/latest`
 export const MAX_RELEASES_BYTES = 4 * 1024 * 1024
 export const MAX_MANIFEST_BYTES = 64 * 1024
 /** The largest asset a manifest may name. */
 export const MAX_ASSET_BYTES = 1024 ** 3
+
+/**
+ * GitHub answers a renamed or transferred repository's API with a redirect to
+ * `api.github.com/repositories/<id>/...`: refusing it would cut every installed
+ * client off from updates for good.
+ */
+const FEED_API: HostPolicy = { ...GITHUB_API, redirectHosts: GITHUB_API.hosts }
 
 /** As `harness/install/upstream.ts` asks GitHub. */
 export const GITHUB_HEADERS: Readonly<Record<string, string>> = {
@@ -134,15 +149,19 @@ export interface FeedFetchOptions {
   signal?: AbortSignal
 }
 
-/** The newest 30 releases. HTTP 403/429 is a {@link RateLimitedError}. */
+/**
+ * The releases `channel` can pick from: the latest stable one, or the
+ * newest 30 of either kind. HTTP 403/429 is a {@link RateLimitedError}.
+ */
 export async function fetchReleases(
-  opts: FeedFetchOptions & { now: number }
+  opts: FeedFetchOptions & { channel: 'stable' | 'pre-release'; now: number }
 ): Promise<FeedRelease[]> {
+  const stable = opts.channel === 'stable'
   let raw: unknown
   try {
-    raw = await fetchJson(RELEASES_URL, {
+    raw = await fetchJson(stable ? LATEST_STABLE_URL : RELEASES_URL, {
       fetch: opts.fetch,
-      policy: GITHUB_API,
+      policy: FEED_API,
       headers: { ...GITHUB_HEADERS },
       maxBytes: MAX_RELEASES_BYTES,
       ...(opts.signal ? { signal: opts.signal } : {})
@@ -153,7 +172,7 @@ export async function fetchReleases(
     }
     throw err
   }
-  return parseReleases(raw)
+  return parseReleases(stable ? [raw] : raw)
 }
 
 export interface PickedRelease {
