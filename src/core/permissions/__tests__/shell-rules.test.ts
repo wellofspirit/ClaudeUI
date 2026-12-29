@@ -19,7 +19,9 @@ import {
   hasBashRule,
   isCarvedOut,
   isClassifierBypassingRule,
+  isInspectableShellLauncher,
   isLauncherShapedSegment,
+  isNamedShellAllowRule,
   parseBashRule,
   programPositions,
   ruleNamesLaunchedProgram,
@@ -83,6 +85,11 @@ const MUST_HIT: HitCase[] = [
   ["& 'C:\\Program Files\\Git\\bin\\git.exe' push --force", 'deny', FORCE_PUSH],
   ['Start-Process git -ArgumentList "push","--force"', 'deny', FORCE_PUSH],
   ['sudo docker run alpine', 'ask', DOCKER_RUN],
+  ['uv run --no-project git push origin main --force', 'deny', FORCE_PUSH],
+  ['uv tool run git push --force', 'deny', FORCE_PUSH],
+  ['bun x git push --force', 'deny', FORCE_PUSH],
+  ['npm exec -- git push --force', 'deny', FORCE_PUSH],
+  ['uv run docker run alpine', 'ask', DOCKER_RUN],
   // Chaining.
   ['ls && git push --force', 'deny', FORCE_PUSH],
   ['ls; git push --force', 'deny', FORCE_PUSH],
@@ -1520,9 +1527,54 @@ describe('programPositions', () => {
     ['timeout 5 rm x', [0, 2]],
     ['FOO=1 rm x', [1]],
     ['echo rm x', [0]],
-    ['git rm x', [0]]
+    ['git rm x', [0]],
+    ['uv run git push', [0, 2]],
+    ['uv run --no-project rm -rf .git', [0, 3, 5]],
+    ['uv run bun x git push', [0, 2, 4]]
   ])('%s → %j', (segment, expected) => {
     expect(programPositions(segment.split(' '))).toEqual(expected)
+  })
+})
+
+describe('literal named shell grants', () => {
+  it.each([
+    'Bash(uv:*)',
+    'Bash(uv run *)',
+    'Bash(uv run --no-project python -)',
+    'Bash(python3.11:*)',
+    'Bash(/usr/bin/python3 *)',
+    'Bash("npm" run *)'
+  ])('%s names a literal program', (rule) => {
+    expect(isNamedShellAllowRule(rule)).toBe(true)
+  })
+
+  it.each([
+    'Bash',
+    'Bash(*)',
+    'Bash(u*:*)',
+    'Bash(CI=1 uv:*)',
+    'Bash(for uv:*)',
+    'Bash(if uv:*)',
+    'Bash(uv; git:*)',
+    'Bash(uv run $TARGET:*)',
+    'Bash(uv run py*:*)',
+    'Shell(uv:*)'
+  ])('%s is not a literal program grant', (rule) => {
+    expect(isNamedShellAllowRule(rule)).toBe(false)
+  })
+
+  it.each<[string, boolean]>([
+    ['uv run --no-project python -', true],
+    ['uv run pytest', true],
+    ['python -c pass', true],
+    ['sudo uv run pytest', true],
+    ['uv run xargs git status', false],
+    ['env -S git status', false],
+    ['sudo -s git status', false],
+    ['sh -c ls', false],
+    ['git status', false]
+  ])('inspectable concrete launcher %s → %s', (command, expected) => {
+    expect(isInspectableShellLauncher(command.split(' '))).toBe(expected)
   })
 })
 

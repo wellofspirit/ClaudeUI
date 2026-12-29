@@ -568,6 +568,10 @@ describeV2('opencode 2.x contract: the S4 mapper on the production client', () =
       let from = feed.outputs.length
       await client.prompt(sessionID, { text: `[question] ${nonce('skip')}` })
       let asked = await feed.output('approval', from)
+      expect(asked.route.form?.questionCall).toEqual({
+        callId: asked.approval.toolUseId,
+        messageId: expect.any(String)
+      })
       await client.cancelForm(sessionID, asked.route.form!.formID, 'The user skipped the question')
       expect(await feed.turnEnd(from)).toMatchObject({ kind: 'result' })
       expect(feed.outputs.slice(from).find((o) => o.kind === 'tool-result')).toMatchObject({

@@ -169,6 +169,8 @@ import {
   type JudgeTransport
 } from '../automode/classifier'
 import { runJudgePipeline } from '../automode/judge-pipeline'
+import type { JudgeContext } from '../automode/classifier'
+import { handoffContext } from './judge-context'
 import { armBlockHold, blockHoldMs } from '../automode/block-hold'
 import { blockGrantKey } from '../automode/blocked-calls'
 import { cleanAgentLabel } from '../automode/agent-label'
@@ -261,6 +263,7 @@ interface PendingAsk {
 
 /** One pending form (AskUserQuestion). */
 interface PendingForm {
+  questionCall?: NonNullable<OpencodeApprovalRoute['form']>['questionCall']
   sessionID: string
   formID: string
   fields: readonly OpencodeFormField[]
@@ -382,6 +385,9 @@ export class OpencodeSession extends BaseSession {
 
   private pendingApprovals = new Map<string, PendingAsk>()
   private pendingForms = new Map<string, PendingForm>()
+  private readonly judgeAnswers: Array<
+    NonNullable<JudgeContext['answers']>[number] & { sessionID: string }
+  > = []
   /** request/form id → the session that asked (replies go there). Until `approval-resolved`. */
   private routes = new Map<string, string>()
   private readonly sessionAllows = new OpencodeSessionAllows()
@@ -2763,6 +2769,7 @@ export class OpencodeSession extends BaseSession {
       this.pendingForms.set(approval.requestId, {
         sessionID: route.sessionID,
         formID: route.form.formID,
+        questionCall: route.form.questionCall,
         fields: route.form.fields,
         questions: input.questions ?? []
       })
@@ -2937,11 +2944,33 @@ export class OpencodeSession extends BaseSession {
       // The card joins a multiselect's labels with ', '.
       answer[field.key] = field.multiSelect ? (raw ? raw.split(', ').map(value) : []) : value(raw)
     })
-    void client.replyForm(form.sessionID, form.formID, answer as Form_Answer).catch((err) => {
-      // An answer opencode refuses would leave the tool waiting: cancel it, with a reason.
-      logger.warn('OpencodeSession', `form reply failed: ${errText(err)}`)
-      cancel('The answer could not be submitted')
+    const timestamp = Date.now()
+    const responses = form.questions.flatMap(({ question, multiSelect }) => {
+      const raw = Object.hasOwn(answers, question) ? answers[question] : ''
+      return raw?.trim() ? [{ question, selected: multiSelect ? raw.split(', ') : [raw] }] : []
     })
+    void client
+      .replyForm(form.sessionID, form.formID, answer as Form_Answer)
+      .then(() => {
+        if (
+          this.client !== client ||
+          !form.questionCall ||
+          !responses.length ||
+          new Set(form.questions.map((q) => q.question)).size !== form.questions.length
+        )
+          return
+        this.judgeAnswers.push({
+          sessionID: form.sessionID,
+          ...form.questionCall,
+          timestamp,
+          responses
+        })
+      })
+      .catch((err) => {
+        // An answer opencode refuses would leave the tool waiting: cancel it, with a reason.
+        logger.warn('OpencodeSession', `form reply failed: ${errText(err)}`)
+        cancel('The answer could not be submitted')
+      })
   }
 
   /** Reply to a permission ask on the session that asked. Never throws. */
@@ -3641,6 +3670,13 @@ export class OpencodeSession extends BaseSession {
         inputFor: async (stage) =>
           stage === 'read-only' ? this.readOnlyInput(approval) : approval.input,
         allowRuleAction: () => this.allowRuleAction(approval)?.action,
+        context: () => ({
+          handoff: this.openSessionId ? handoffContext(this.openSessionId) : undefined,
+          answers: this.judgeAnswers.filter(
+            (a) =>
+              a.sessionID === this.openSessionId || a.sessionID === approval.subagent?.sessionId
+          )
+        }),
         mcpToolKey: sanitizeMcpName,
         subagent: approval.subagent
           ? (this.subagentTask(approval.subagent) ?? { type: 'unknown' })

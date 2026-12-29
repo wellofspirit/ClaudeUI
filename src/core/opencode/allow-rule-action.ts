@@ -27,7 +27,18 @@ export function opencodeAllowRuleAction(
     const workdir = input.workdir
     if (workdir !== undefined && workdir !== null && typeof workdir !== 'string') return undefined
     const dir = str(workdir)
-    return { action: { kind: 'shell', command, ...(dir ? { workdir: dir } : {}) } }
+    return {
+      action: {
+        kind: 'shell',
+        command,
+        ...(dir ? { workdir: dir } : {}),
+        // Only the permission event's resources are evidence. In particular,
+        // input.shell/input.opencodeResources cannot select a shell reading.
+        ...(command.startsWith("@'\n") || command.startsWith("@'\r\n")
+          ? { opencodeResources: [...patterns] }
+          : {})
+      }
+    }
   }
   switch (category) {
     case 'webfetch': {

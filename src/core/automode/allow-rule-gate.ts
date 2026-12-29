@@ -19,9 +19,13 @@
  * — `autoModeActive()` is read once, up front.
  */
 import type { ClaudePermissions } from '../../shared/types'
-import { loadClaudeAutoModeFlags } from '../services/claude-settings'
+import { denyAskHit } from '../permissions/shell-rules'
+import { loadClaudeAutoModeFlags, loadClaudePermissions } from '../services/claude-settings'
+import { getWorkspaceTrust } from '../services/claude-workspace-trust'
 import { logger } from '../services/logger'
+import { opencodeShellFor } from './action-meta'
 import { allowRuleSkip, type AllowSkipAction } from './allow-rule-skip'
+import { powershellLiteralReceiver } from './powershell-literal-stdin'
 import { hostRealpath } from './read-only-gate'
 
 /** What the gate needs from a session. */
@@ -57,16 +61,44 @@ const QUIET_REASONS: ReadonlySet<string> = new Set(['auto-mode-off', 'rule:none-
 function decide(input: AllowRuleGateInput): AllowRuleGateResult & { summary?: string } {
   if (!input.autoModeActive()) return { allow: false, reason: 'auto-mode-off' }
   const classifyAllShell = input.classifyAllShell ?? loadClaudeAutoModeFlags().classifyAllShell
-  const verdict = allowRuleSkip(input.action, {
+  const platform = input.platform ?? process.platform
+  let action = input.action
+  let allow = input.permissions.allow ?? []
+  let additionalDirectories = input.permissions.additionalDirectories ?? []
+  if (action.kind === 'shell') {
+    if (getWorkspaceTrust(input.cwd)?.trusted !== true) {
+      const user = loadClaudePermissions('user')
+      allow = allow.filter((rule) => user.allow.includes(rule))
+      additionalDirectories = additionalDirectories.filter((dir) =>
+        user.additionalDirectories.includes(dir)
+      )
+    }
+    if (
+      action.opencodeResources &&
+      platform === 'win32' &&
+      opencodeShellFor(process.env, platform) === 'powershell'
+    ) {
+      const receiver = powershellLiteralReceiver(action.command, action.opencodeResources)
+      if (receiver !== undefined) {
+        // Both checks precede replacing the coverage text. The original (body
+        // included) remains on the approval for the judge and its ground truth.
+        const hit =
+          denyAskHit(action.command, input.permissions) ?? denyAskHit(receiver, input.permissions)
+        if (hit) return { allow: false, reason: `hit:${hit.tier} ${hit.rule}` }
+        action = { ...action, command: receiver }
+      }
+    }
+  }
+  const verdict = allowRuleSkip(action, {
     cwd: input.cwd,
-    additionalDirectories: input.permissions.additionalDirectories ?? [],
+    additionalDirectories,
     rules: {
-      allow: input.permissions.allow ?? [],
+      allow,
       ask: input.permissions.ask ?? [],
       deny: input.permissions.deny ?? []
     },
     classifyAllShell,
-    platform: input.platform ?? process.platform,
+    platform,
     realpath: input.realpath ?? hostRealpath,
     ...(input.mcpToolKey ? { mcpToolKey: input.mcpToolKey } : {})
   })

@@ -63,7 +63,7 @@ export function parseFullReviewVerdict(text: string): FullReviewVerdict | null {
     const authorization = fields[1][1].toLowerCase()
     const scope = fields[2][1].toLowerCase()
     if (
-      !['medium', 'high', 'critical'].includes(risk) ||
+      !['low', 'medium', 'high', 'critical'].includes(risk) ||
       !['unknown', 'low', 'medium', 'high'].includes(authorization) ||
       !['narrow', 'broad'].includes(scope)
     )

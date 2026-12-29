@@ -217,23 +217,25 @@ covers is answered `once` host-side. On pi the plan rung sits right after the de
 
 ### §4 Auto mode: narrow allow rules skip the judge
 
-One shared gate in the hosts (`allow-rule-skip.ts` pure, `allow-rule-gate.ts` engine glue), placed AFTER ADR-084's
-read-only bypass and BEFORE the judge is resolved, so it holds even when no judge model does. The engine rulesets still
-strip every allow in auto (`withoutAllowRules`, `withoutAllowRulesV2`; `external_directory` allows stay) so every allowed
-call reaches the host; the judge environment keeps listing the allow rules (ADR-083 §3).
+Changed 2026-12-29: explicit grants for a named launcher trust the code it runs. For example, `Bash(uv:*)`
+authorizes arbitrary Python via `uv run`. The matcher checks visible programs, not effects computed inside an interpreter.
 
-- **Usable rule.** Unusable when `isClassifierBypassingRule` says so, when user settings carry
-  `autoMode.classifyAllShell: true` and the rule is a shell rule, when it would cover the dispatch tool
-  (`mcp__claude-ui-collab…`, `mcp__claudeui…`), or, shell rules only and only while any Bash deny/ask exists, when
-  `isCarvedOut` names a deny/ask rule it is broader than: `Bash(git:*)` is unusable beside `deny Bash(git push
---force:*)`; `Bash(git status:*)` is usable.
+`allow-rule-gate.ts` runs `allow-rule-skip.ts` after ADR-084 and before resolving the judge. Auto engine rulesets
+strip allows except `external_directory`; the judge sees the rules (ADR-083 §3).
+
+- **Usable rule.** Shell grants and additional directories come from user settings or a trusted workspace.
+  `Bash` requires a literal program in an exact or word-prefix rule; other tools use `isClassifierBypassingRule`.
+  `autoMode.classifyAllShell: true` disables shell grants. Dispatch tools never qualify. `isCarvedOut` excludes
+  overlapping Bash grants (`git:*` beside a `git push --force` deny). Inspectable launchers can still qualify
+  after checking the command and visible runner operands against deny/ask.
 - **Coverage (strict).** Every segment under both readings of ADR-084's lexer must be covered by a usable rule, and
-  the command must not hit §1. Anything the strict lexer refuses goes to the judge.
+  the command must not hit §1. On Windows, opencode PowerShell literal single-quoted here-string stdin
+  to `uv run … python [-B] -` requires the sole engine resource to equal the strict receiver, with no
+  prelude or additional command. Deny/ask checks cover the original and receiver. Other lexer refusals see the judge.
 - **Safety checks** (beyond cli.js):
-  - a **launcher-shaped segment** is covered only when the rule NAMES what the launcher runs (`Bash(bun run test:*)`
-    covers `bun run test --watch`; `Bash(bun:*)` over `bun x foo` does not); wrappers are looked through; shells with
-    `-c`/`-Command`/stdin, `node -e`, `python -c`, `docker|podman|kubectl exec|run`, `git -c`, `find -exec`, executing
-    `sed`/`awk`, `eval`, `exec`, `source`, `&`, `iex` and the PowerShell launchers are never covered;
+  - a **launcher-shaped segment** can match the named program itself (`Bash(bun:*)` over `bun x foo`).
+    Ambiguous wrappers, git code options, executing `find`/`sed`/`awk` and unanalysable runner tails
+    retain the stricter naming check. Visible nested programs still undergo the checks below;
   - **write targets** of `rm rmdir Remove-Item` (and aliases), `mv cp touch mkdir tee` (and PowerShell forms),
     `find … -delete`, `sed -i` must pass ADR-084's path rules at every program position: inside cwd +
     additionalDirectories, no secret-shaped component (`rm -rf .git`, `touch .env`), no agent-control target
@@ -254,10 +256,8 @@ Get-Content gc grep rg Select-String sls`). Readers get no other scope check: an
   ONE known server's `sanitize(s)_` may prefix the key, else the server is unknown and it goes to the judge. File
   tools are unchanged (an agent-control edit always sees the gate/judge); `edit`, `task`, `doom_loop`, `read` and
   `external_directory` asks never take this path. A task child's ask takes it with the parent's rules.
-- **On allow:** reply allow; the card carries a `tool_review` block (reviewer `auto-mode`, approved, rationale
-  `Allowed by your permission rule <rule>`); one info line `auto-mode allow (stage=rule) <tool> — <rule>` carrying the
-  rule text, never the command, URL or query; no `recordAllow()` (a static allow never resets the denial caps); no
-  usage row. The gate is synchronous, so no verdict outlives a mode switch.
+- **On allow:** the card and info log name the rule. No usage row or `recordAllow()` (denial caps persist).
+  The synchronous decision cannot outlive a mode switch.
 
 Consequences. Over-refusal is the price in the named shapes: a commit message quoting a denied command, `echo … | (ls);
 sh`, any pipe out of a data program into a compound, a command over 64 KB. Plan mode refuses more than the allow rules
@@ -279,7 +279,7 @@ A reader reporting one of these as a bug is reporting a recorded limit.
   `--target-directory` or `-Destination` is read as a source (the stricter reading); a pi `bash` call whose input carries
   a `workdir` or `cwd` never skips the judge.
 - **Broad allows skip the judge by cli.js parity:** `Bash(curl:*)`, `Bash(gh:*)`, `Bash(git:*)` when no git deny/ask
-  exists; a named launcher operand is trusted whole; readers under an allow are not scope-checked (only `Read` denies
+  exists; explicit launcher grants trust their code; readers under an allow are not scope-checked (only `Read` denies
   bind); `Bash(bun test:*)`-style script runners skip for the code those files hold; a subdirectory delete is not
   inspected for contents; git shapes outside the destructive table (aliases, `stash pop`, `commit --amend`, `merge`).
   The strict lexer unquotes, so `"git" status` is covered by `Bash(git:*)` (a deliberate deviation from cli.js's text

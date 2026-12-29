@@ -125,7 +125,11 @@ export interface OpencodeApprovalRoute {
   /** The session the request belongs to — a child's own id for a subagent ask. Replies go there. */
   readonly sessionID: string
   /** Present for a form (`form.created`): reply with `{answer: {<key>: value}}`. */
-  readonly form?: { readonly formID: string; readonly fields: readonly OpencodeFormField[] }
+  readonly form?: {
+    readonly formID: string
+    readonly fields: readonly OpencodeFormField[]
+    readonly questionCall?: { callId: string; messageId: string }
+  }
 }
 
 export type OpencodeInboxChange =
@@ -1926,6 +1930,9 @@ export class OpencodeEventMapper {
   private askForm(s: SessionState, form: Form_Info, out: Out): void {
     if (this.approvals.has(form.id)) return
     const callID = formToolCall(form)
+    const tool = form.metadata?.tool
+    const messageId =
+      tool && typeof tool === 'object' && 'messageID' in tool ? tool.messageID : undefined
     this.approvals.set(form.id, { sessionID: s.id, ...(callID ? { callID } : {}) })
     const { questions, fields } = formQuestions(form)
     out.push({
@@ -1936,7 +1943,24 @@ export class OpencodeEventMapper {
         toolName: 'AskUserQuestion',
         input: { questions }
       },
-      route: { sessionID: s.id, form: { formID: form.id, fields } }
+      route: {
+        sessionID: s.id,
+        form: {
+          formID: form.id,
+          fields,
+          ...(callID &&
+          typeof messageId === 'string' &&
+          messageId &&
+          form.metadata?.kind === 'question' &&
+          form.fields.every(
+            (f) =>
+              (f.type === 'multiselect' || (f.type === 'string' && !f.format && f.options)) &&
+              !f.hidden
+          )
+            ? { questionCall: { callId: callID, messageId } }
+            : {})
+        }
+      }
     })
   }
 

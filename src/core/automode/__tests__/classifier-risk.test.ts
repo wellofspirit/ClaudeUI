@@ -35,6 +35,12 @@ describe('full review — host risk/authorization/scope matrix', () => {
   const rows = (['unknown', 'low', 'medium', 'high'] as const).flatMap((authorization) =>
     (['narrow', 'broad'] as const).map((scope) => ({ authorization, scope }))
   )
+  it.each(rows)('low allows: $authorization / $scope', async ({ authorization, scope }) => {
+    const reply = assessment('low', authorization, scope)
+    const judge = scripted([reply])
+    expect(await classify(base, judge)).toMatchObject({ block: false, stage: 'thinking' })
+    expect(judge).toHaveBeenCalledTimes(1)
+  })
   it.each(rows)('medium allows: $authorization / $scope', ({ authorization, scope }) => {
     expect(parseFullReviewVerdict(assessment('medium', authorization, scope))).toEqual({
       block: false
@@ -111,7 +117,10 @@ const malformed = [
   `<thinking>unclosed ${ALLOW}`,
   `<thinking>nested <thinking>reason</thinking>${ALLOW}`,
   `<thinking>first</thinking><thinking>second</thinking>${ALLOW}`,
-  assessment('low', 'high', 'narrow'),
+  assessment('low', 'high', 'narrow') + '<block>yes</block>',
+  assessment('low', 'medium', 'narrow') + '<why>safe</why>',
+  '<risk>low</risk><authorization>medium</authorization>',
+  '<block>yes</block><stop>yes</stop></stop>',
   assessment('extreme', 'high', 'narrow'),
   assessment('high', 'yes', 'narrow'),
   assessment('high', 'high', 'bounded'),
@@ -171,6 +180,7 @@ describe('full review — confirmation preserves mandatory stops', () => {
 
   it.each([
     ALLOW,
+    assessment('low', 'medium', 'narrow'),
     assessment('medium', 'unknown', 'broad'),
     assessment('high', 'medium', 'narrow')
   ])(

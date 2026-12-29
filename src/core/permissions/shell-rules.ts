@@ -1053,6 +1053,9 @@ function programCandidates(values: readonly string[], progs: readonly string[]):
       if (from < findPushedFrom) findPushedFrom = from
     }
     if (WRAPPERS.has(p)) for (const j of wrapperOperands(values, k)) work.push([j, true])
+    // Package runners expose an argv too: their named tail must obey the same
+    // deny/ask and protected-operand checks as a direct wrapper's operand.
+    for (const j of runnerOperands(values, p, k) ?? []) work.push([j, true])
   }
   return {
     positions: [...positions].sort((a, b) => a - b),
@@ -2622,6 +2625,38 @@ export function allowRuleShape(rule: string): { exact: boolean; words: number } 
 }
 
 /**
+ * A literal, named Bash exact/prefix grant, not an assignment, shell keyword
+ * or open program glob. The auto-mode host may trust this program to launch
+ * code; native/ordinary allow matching keeps its existing policy.
+ */
+export function isNamedShellAllowRule(rule: string): boolean {
+  try {
+    const entry = allowEntries([rule])[0]
+    if (!entry || entry.all) return false
+    const spec = bashSpecifier(rule)
+    if (typeof spec !== 'string') return false
+    const text = entry.prefix ? spec.trim().replace(/(?::\*|\s+\*)$/, '') : spec
+    const lexed = lexShellStrict(text)
+    if (!lexed.ok || lexed.segments.length !== 1) return false
+    const tokens = lexed.segments[0].tokens
+    const first = tokens[0]
+    return (
+      tokens.length === entry.words.length &&
+      first !== undefined &&
+      first.posix === first.win &&
+      /^[A-Za-z0-9_./\\:-]+$/.test(first.posix) &&
+      !first.posix.startsWith('-') &&
+      first.posix !== '.' &&
+      !KEYWORDS.has(first.posix) &&
+      !HEADER_KEYWORDS.has(first.posix) &&
+      tokens.every((t, k) => t.posix === entry.words[k] && t.win === entry.words[k])
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * Is every segment of this command covered by one of these `Bash(...)` allow
  * rules? `undefined` = not covered.
  *
@@ -3478,8 +3513,8 @@ function launcherShapedUnsafe(tokens: readonly string[]): boolean {
  * `git rebase -x|--exec`, `git difftool -x|--extcmd`, `git bisect run`,
  * `git submodule foreach`, `git filter-branch --*-filter`, `python -i`,
  * `find … -exec*|-fprint*|-fls`, `sed` with an executing or writing script,
- * `awk` with `system(`, a pipe or `print >`. S5 never lets an allow rule skip
- * the judge for such a segment.
+ * `awk` with `system(`, a pipe or `print >`. Explicit launcher grants use
+ * `isInspectableShellLauncher` to distinguish the supported subset.
  *
  * ADR §5 residual, by cli.js parity: a SCRIPT RUNNER (`make`, `npm test`,
  * `bun file.ts`, `deno task`, `cargo run`, `pytest`, `tar --to-command`,
@@ -3578,12 +3613,15 @@ function launcherShapedPastOptions(values: readonly string[]): boolean {
  * name), `[]` when it runs a string or stdin (never nameable), `undefined`
  * when the program is no runner.
  */
-function runnerOperands(values: readonly string[], program: string): number[] | undefined {
-  if (DIRECT_RUNNERS.has(program)) return wrapperOperands(values, 0, true)
+function runnerOperands(
+  values: readonly string[],
+  program: string,
+  start = 0
+): number[] | undefined {
+  if (DIRECT_RUNNERS.has(program)) return wrapperOperands(values, start, true)
   const subs = runnerSubcommands(program)
   if (!subs) return undefined
-  if (program === 'bun' && hasFlag(values.slice(1), BUN_STRING_FLAGS)) return []
-  const candidates = wrapperOperands(values, 0, true)
+  const candidates = wrapperOperands(values, start, true)
   if (candidates.length > MAX_SUBCOMMAND_CANDIDATES) return []
   const out = new Set<number>()
   for (const c of candidates) {
@@ -3595,6 +3633,60 @@ function runnerOperands(values: readonly string[], program: string): number[] | 
     for (const j of wrapperOperands(values, c + sub.length - 1, true)) out.add(j)
   }
   return [...out]
+}
+
+/**
+ * A concrete launcher whose visible argv can still be checked for destructive
+ * git and protected paths. Explicit grants trust interpreter code, but do not
+ * invent an argv for command-string / stdin-appending wrappers.
+ */
+export function isInspectableShellLauncher(tokens: readonly string[]): boolean {
+  try {
+    if (!launcherShapedPastOptions(tokens)) return false
+    const positions = programPositions(tokens)
+    if (!positions.length || positions.length > NAMING_BUDGET) return false
+    for (const k of positions) {
+      const program = normalizeProgram(tokens[k])
+      // These utilities can run code or write through options that aren't
+      // separate argv programs. They still need their original checks.
+      if (
+        (program === 'git' ||
+          program === 'sed' ||
+          program === 'find' ||
+          AWK_PROGRAMS.has(program)) &&
+        isLauncherShapedSegment(tokens.slice(k))
+      )
+        return false
+      if (
+        runnerSubcommands(program) &&
+        wrapperOperands(tokens, k, true).length > MAX_SUBCOMMAND_CANDIDATES
+      )
+        return false
+      if (runnerOperands(tokens, program, k)?.some((j) => /[*?]/.test(tokens[j]))) return false
+      if (
+        OPERAND_WRAPPERS.has(program) ||
+        EXEC_SUBCOMMAND_PROGRAMS.has(program) ||
+        (WRAPPERS.has(program) && !DIRECT_EXEC_WRAPPERS.has(program)) ||
+        (ALWAYS_LAUNCHING.has(program) &&
+          !DIRECT_EXEC_WRAPPERS.has(program) &&
+          !DIRECT_RUNNERS.has(program))
+      ) {
+        return false
+      }
+      if (
+        (SHELL_FLAG_WRAPPERS.has(program) && wrapperRunsShell(tokens, k)) ||
+        (program === 'env' &&
+          tokens
+            .slice(k + 1, wrapperOperands(tokens, k, true)[0] ?? tokens.length)
+            .some((v) => /^-[A-Za-z]*S/.test(v) || hasFlag([v], ['--split-string'])))
+      ) {
+        return false
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Recursion budget of one {@link ruleNamesLaunchedProgram} call: wrapper chains branch. */
@@ -3624,6 +3716,7 @@ function namesUnsafe(
       return false
     }
   } else {
+    if (program === 'bun' && hasFlag(values.slice(1), BUN_STRING_FLAGS)) return false
     operands = runnerOperands(values, program)
     if (operands === undefined) return false
   }

@@ -42,6 +42,24 @@ function bash(command: string, patterns: string[] = [command]): PendingApproval 
 }
 
 describe('hostPrecheck (ADR-085 S2)', () => {
+  it.each(['deny', 'ask'] as const)(
+    'enforces a %s on the PowerShell stdin receiver before the judge',
+    (tier) => {
+      const receiver = 'uv run --no-project python -'
+      const approval = bash(`@'\nprint('fixture')\n'@ | ${receiver}`, [receiver])
+      const rule = 'Bash(python:*)'
+      const ctx = ctxWith({
+        mode: 'auto',
+        platform: 'win32',
+        [tier]: [rule],
+        allow: ['Bash(uv:*)']
+      })
+      expect(hostPrecheck(approval, ctx)).toEqual({
+        kind: tier === 'deny' ? 'deny' : 'user-ask',
+        rule
+      })
+    }
+  )
   it('hosted dispatch checks the Claude alias before native grants, never a similarly named server', () => {
     const allows = new OpencodeSessionAllows()
     allows.add('claudeui_dispatch_agent', ['*'])

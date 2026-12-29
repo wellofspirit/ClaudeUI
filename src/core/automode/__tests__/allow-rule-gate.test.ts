@@ -7,12 +7,25 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockLogger, mockLoadFlags } = vi.hoisted(() => ({
+const { mockLogger, mockLoadFlags, mockLoadPermissions, mockTrust, mockShell } = vi.hoisted(() => ({
   mockLogger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-  mockLoadFlags: vi.fn(() => ({ classifyAllShell: false }))
+  mockLoadFlags: vi.fn(() => ({ classifyAllShell: false })),
+  mockLoadPermissions: vi.fn(() => ({
+    allow: [] as string[],
+    ask: [] as string[],
+    deny: [] as string[],
+    additionalDirectories: [] as string[]
+  })),
+  mockTrust: vi.fn<() => { trusted: boolean } | null>(() => ({ trusted: true })),
+  mockShell: vi.fn(() => 'powershell')
 }))
 vi.mock('../../services/logger', () => ({ logger: mockLogger }))
-vi.mock('../../services/claude-settings', () => ({ loadClaudeAutoModeFlags: mockLoadFlags }))
+vi.mock('../../services/claude-settings', () => ({
+  loadClaudeAutoModeFlags: mockLoadFlags,
+  loadClaudePermissions: mockLoadPermissions
+}))
+vi.mock('../../services/claude-workspace-trust', () => ({ getWorkspaceTrust: mockTrust }))
+vi.mock('../action-meta', () => ({ opencodeShellFor: mockShell }))
 
 import { allowRuleGate, type AllowRuleGateInput } from '../allow-rule-gate'
 
@@ -37,6 +50,176 @@ function input(
 beforeEach(() => {
   vi.clearAllMocks()
   mockLoadFlags.mockReturnValue({ classifyAllShell: false })
+  mockTrust.mockReturnValue({ trusted: true })
+  mockLoadPermissions.mockReturnValue({ allow: [], ask: [], deny: [], additionalDirectories: [] })
+  mockShell.mockReturnValue('powershell')
+})
+
+describe('allowRuleGate — shell trust', () => {
+  it.each([false, null])('requires user grants when workspace trust is %s', (trusted) => {
+    mockTrust.mockReturnValue(trusted === null ? null : { trusted })
+    expect(allowRuleGate(input('git status', ['Bash(git:*)']))).toEqual({
+      allow: false,
+      reason: 'rule:none-usable'
+    })
+    mockLoadPermissions.mockReturnValue({
+      allow: ['Bash(git:*)', 'Bash(rm:*)'],
+      ask: [],
+      deny: [],
+      additionalDirectories: []
+    })
+    expect(allowRuleGate(input('git status', ['Bash(git:*)']))).toMatchObject({ allow: true })
+    // Fresh user grants cannot widen the already-filtered dispatch allow set.
+    expect(allowRuleGate(input('git status', ['Bash(rm:*)']))).toMatchObject({ allow: false })
+    expect(mockLoadPermissions).toHaveBeenCalledWith('user')
+    mockLoadPermissions.mockReturnValue({ allow: [], ask: [], deny: [], additionalDirectories: [] })
+    expect(allowRuleGate(input('git status', ['Bash(git:*)']))).toMatchObject({ allow: false })
+  })
+
+  it('does not inherit untrusted additional directories or change deny/ask', () => {
+    mockTrust.mockReturnValue({ trusted: false })
+    mockLoadPermissions.mockReturnValue({
+      allow: ['Bash(rm:*)'],
+      ask: [],
+      deny: [],
+      additionalDirectories: []
+    })
+    const call = input('rm /extra/file', ['Bash(rm:*)'], {
+      permissions: {
+        allow: ['Bash(rm:*)'],
+        ask: [],
+        deny: [],
+        additionalDirectories: ['/extra']
+      }
+    })
+    expect(allowRuleGate(call)).toEqual({ allow: false, reason: 'write:path:out-of-scope' })
+    mockLoadPermissions.mockReturnValue({
+      allow: ['Bash(rm:*)'],
+      ask: [],
+      deny: [],
+      additionalDirectories: ['/extra', '/not-in-merged']
+    })
+    expect(allowRuleGate(call)).toMatchObject({ allow: true })
+    expect(
+      allowRuleGate({ ...call, action: { kind: 'shell', command: 'rm /not-in-merged/file' } })
+    ).toEqual({ allow: false, reason: 'write:path:out-of-scope' })
+    call.permissions.deny = ['Bash(rm:*)']
+    expect(allowRuleGate(call)).toEqual({ allow: false, reason: 'hit:deny Bash(rm:*)' })
+  })
+
+  it('keeps non-shell behavior unchanged even without workspace trust', () => {
+    mockTrust.mockReturnValue(null)
+    expect(
+      allowRuleGate({
+        ...input('', ['WebSearch']),
+        action: { kind: 'websearch' }
+      })
+    ).toMatchObject({ allow: true })
+    expect(mockTrust).not.toHaveBeenCalled()
+    expect(mockLoadPermissions).not.toHaveBeenCalled()
+  })
+})
+
+describe('allowRuleGate — verified PowerShell literal stdin', () => {
+  const receiver = 'uv run --no-project --with requests python -'
+  const body = 'import sys\nprint("literal-body-marker")'
+  const command = `@'\n${body}\n'@ | ${receiver}`
+  function literal(
+    text = command,
+    resources: readonly string[] | null = [receiver]
+  ): AllowRuleGateInput {
+    return input(text, ['Bash(uv:*)'], {
+      action: {
+        kind: 'shell',
+        command: text,
+        ...(resources ? { opencodeResources: resources } : {})
+      },
+      cwd: 'C:/repo',
+      platform: 'win32'
+    })
+  }
+
+  it.each(['\n', '\r\n'])(
+    'covers the proven multiline shape (%j), without logging its body',
+    (eol) => {
+      const call = literal(command.replace(/\n/g, eol))
+      expect(allowRuleGate(call)).toMatchObject({ allow: true, rule: 'Bash(uv:*)' })
+      expect(call.action).toMatchObject({ command: command.replace(/\n/g, eol) })
+      expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('literal-body-marker')
+      expect(JSON.stringify(mockLogger.debug.mock.calls)).not.toContain('literal-body-marker')
+      expect(mockLogger.debug).toHaveBeenCalledWith(
+        'TestSession',
+        `auto-mode allow-rule skip: ${receiver}`
+      )
+    }
+  )
+
+  it.each([null, [], ['uv run python -'], [receiver, receiver], ['*']])(
+    'does not normalize without exact single engine resource evidence: %j',
+    (resources) => {
+      expect(allowRuleGate(literal(command, resources))).toMatchObject({ allow: false })
+    }
+  )
+
+  it('requires the Windows PowerShell reading, not pi, POSIX or unknown dialect', () => {
+    expect(allowRuleGate({ ...literal(), platform: 'linux' })).toMatchObject({ allow: false })
+    mockShell.mockReturnValue('posix')
+    expect(allowRuleGate(literal())).toMatchObject({ allow: false })
+    mockShell.mockReturnValue('unknown')
+    expect(allowRuleGate(literal())).toMatchObject({ allow: false })
+    // A pi shell action has no engine permission resources.
+    expect(allowRuleGate(literal(command, null))).toMatchObject({ allow: false })
+  })
+
+  it.each([
+    ['deny', `@'\nrm -rf ..\n'@ | ${receiver}`, 'Bash(rm:*)'],
+    ['ask', `@'\nrm -rf ..\n'@ | ${receiver}`, 'Bash(rm:*)'],
+    ['deny', command, 'Bash(python:*)'],
+    ['ask', command, 'Bash(python:*)']
+  ] as const)('checks %s over the original body and receiver', (tier, text, rule) => {
+    const call = literal(text)
+    call.permissions[tier] = [rule]
+    expect(allowRuleGate(call)).toEqual({ allow: false, reason: `hit:${tier} ${rule}` })
+  })
+
+  it.each([
+    `Write-Output before\n${command}`,
+    command.replace("@'\n", '@"\n'),
+    command.replace("\n'@ |", "\n  '@ |"),
+    command.replace("\n'@ |", "\n'@oops |"),
+    command.replace(body, `${body}\n'@\nignored`),
+    command.replace(body, 'print(“smart”)'),
+    `${command}\n`,
+    `${command}; git status`,
+    `${command} && git status`,
+    `${command} | cat`,
+    command.replace(receiver, 'uv run --no-project python -evil'),
+    command.replace(receiver, 'uv run --no-project python - $(whoami)')
+  ])('leaves ambiguous or compound text on the judge', (text) => {
+    const resources = [text.slice(text.lastIndexOf("'@ | ") + 5)]
+    const call = literal(text, resources)
+    call.permissions.allow?.push('Bash(git:*)', 'Bash(cat:*)')
+    expect(allowRuleGate(call)).toMatchObject({ allow: false })
+  })
+
+  it('allows Python -B but enforces the length limit on the full command', () => {
+    const noBytecode = receiver.replace('python -', 'python -B -')
+    expect(allowRuleGate(literal(command.replace(receiver, noBytecode), [noBytecode])).allow).toBe(
+      true
+    )
+    expect(allowRuleGate(literal(command.replace(body, 'a'.repeat(65536)))).allow).toBe(false)
+  })
+
+  it('preserves word-boundary coverage and classifyAllShell', () => {
+    const call = literal()
+    call.permissions.allow = ['Bash(uv run --no:*)']
+    expect(allowRuleGate(call)).toMatchObject({ allow: false })
+    call.permissions.allow = ['Bash(uv:*)']
+    expect(allowRuleGate({ ...call, classifyAllShell: true })).toEqual({
+      allow: false,
+      reason: 'rule:classify-all-shell'
+    })
+  })
 })
 
 describe('allowRuleGate — allow', () => {
