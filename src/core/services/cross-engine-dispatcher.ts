@@ -2374,6 +2374,15 @@ export class CrossEngineDispatcher {
     answers?: Record<string, string>,
     _updatedPermissions?: PermissionSuggestion[]
   ): boolean {
+    return this.settleForwardedApproval(requestId, decision, answers, 'user')
+  }
+
+  private settleForwardedApproval(
+    requestId: string,
+    decision: ApprovalDecision,
+    answers: Record<string, string> | undefined,
+    source: 'user' | 'expiry'
+  ): boolean {
     if (!requestId.startsWith(XENG_REQUEST_PREFIX)) return false
     const pending = this.takePendingApproval(requestId)
     // Prefixed ids are exclusively dispatcher-owned: consume even when stale
@@ -2382,15 +2391,23 @@ export class CrossEngineDispatcher {
 
     // A held auto-mode block (ADR-091 §3): an override of this ONE call, so
     // `allowForSession` is a plain allow; a deny answers with the judge's own
-    // text and records the block on the target's outcomes, never a human
-    // refusal.
+    // text. Only an explicit human deny is a user refusal, never its expiry.
+    const judgedCall = pending.hold ?? pending.judgedCall
+    if (decision === 'deny' && source === 'user' && judgedCall) {
+      judgedCall.judge.recordOutcome(judgedCall.toolUseId, 'rejected-by-user')
+    }
     let answer = { decision, answers }
     if (pending.hold) {
       const { hold } = pending
       if (decision === 'deny') {
         answer = {
           decision,
-          answers: { feedback: keepTargetBlock(hold.judge, hold.toolUseId, hold.reason) }
+          answers: {
+            feedback:
+              source === 'expiry'
+                ? keepTargetBlock(hold.judge, hold.toolUseId, hold.reason)
+                : hold.reason
+          }
         }
       } else {
         hold.judge.recordHoldApproved()
@@ -3240,8 +3257,8 @@ export class CrossEngineDispatcher {
 
   /**
    * Arm a forwarded card's held-block expiry (ADR-091 §3), `block.ms` away:
-   * unanswered, it resolves exactly as a Keep blocked click — through
-   * `resolveApproval` — and the card is withdrawn. Returns the pending entry's
+   * unanswered, it keeps the automatic block (not a human refusal) and the
+   * card is withdrawn. Returns the pending entry's
    * `hold` and the card's `autoModeBlock`.
    */
   private armForwardedHold(
@@ -3254,7 +3271,7 @@ export class CrossEngineDispatcher {
     // Both read the parent through the run's facade AT USE (ADR-105): a hold outlives the
     // session object that was live when it was armed.
     const timer = armBlockHold(() => {
-      this.resolveApproval(requestId, 'deny')
+      this.settleForwardedApproval(requestId, 'deny', undefined, 'expiry')
       ctx.emit('session:approval-dismiss', { requestId })
     }, block.ms)
     return {

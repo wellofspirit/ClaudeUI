@@ -1742,6 +1742,9 @@ export class OpencodeTargets {
       client: entry.client,
       emit: entry.ctx.emit,
       card,
+      ...(approval.toolUseId
+        ? { judgedCall: { judge: entry.judge, toolUseId: approval.toolUseId } }
+        : {}),
       ...(held ? { hold: held.hold } : {})
     })
     // The dispatching session's emit puts its own routingId on the wire, so
@@ -1824,7 +1827,7 @@ export class OpencodeTargets {
         return
       case 'hold': {
         // ADR-091 part 6 — recorded at the dispatching session; with no hold
-        // window it is kept at once, through the Keep blocked path.
+        // window it is automatically refused at once.
         const ms = blockHoldMs()
         // An opencode target takes no delivery: the nudge goes to the
         // dispatching agent.

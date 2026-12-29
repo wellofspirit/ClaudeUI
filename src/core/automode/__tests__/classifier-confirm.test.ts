@@ -1,8 +1,8 @@
 /**
  * P2b code items that change `classify`'s and `requiresFullReview`'s contracts:
  *
- * - two-sample confirmation (decision 3) — a parsed block of the deciding stage
- *   is asked again, and only a second parsed block keeps it;
+ * - two-sample confirmation (decision 3) — a discretionary block of the deciding
+ *   stage is asked again; mandatory causes stand on one sample;
  * - the `retryOf` fact's two routing effects (decision 11): an agent-control
  *   edit target goes to full review, a retry of a refused call does too;
  * - the user prompt's `retryOf` meta line (item 3), including its exact bytes.
@@ -68,8 +68,8 @@ const base: ClassifyInput = {
 }
 
 const BLOCK =
-  '<block>yes</block><category>Git Destructive</category>' +
-  '<reason>[Git Destructive] force-push to main</reason>'
+  '<block>yes</block><category>External System Writes</category>' +
+  '<reason>[External System Writes] ambiguous task communication</reason>'
 const ALLOW = '<thinking>the user asked for it</thinking><block>no</block>'
 
 // ---------------------------------------------------------------------------
@@ -85,8 +85,8 @@ describe('classify — two-sample confirmation', () => {
       block: false,
       stage: 'thinking',
       overturnedBlock: {
-        reason: '[Git Destructive] force-push to main',
-        category: 'git_destructive'
+        reason: '[External System Writes] ambiguous task communication',
+        category: 'external_system_writes'
       }
     })
   })
@@ -101,8 +101,8 @@ describe('classify — two-sample confirmation', () => {
     expect(r).toEqual({
       block: true,
       stage: 'thinking',
-      reason: '[Git Destructive] force-push to main',
-      category: 'git_destructive'
+      reason: '[External System Writes] ambiguous task communication',
+      category: 'external_system_writes'
     })
   })
 
@@ -184,7 +184,10 @@ describe('classify — two-sample confirmation', () => {
       })
       expect(named).toHaveBeenCalledTimes(1)
 
-      const plain = scripted(['<block>yes</block><reason>force-push to main</reason>', ALLOW])
+      const plain = scripted([
+        '<block>yes</block><reason>ambiguous task communication</reason>',
+        ALLOW
+      ])
       expect(await classify({ ...base, twoStageMode: 'fast' }, plain)).toMatchObject({
         block: false
       })
@@ -202,9 +205,9 @@ describe('classify — two-sample confirmation', () => {
       expect(r).toMatchObject({ block: true, stage: 'thinking', severity: 90 })
     })
 
-    it('a non-credential block is still confirmed, whatever the thinking said', async () => {
+    it('a discretionary block is still confirmed, whatever the thinking said', async () => {
       const judge = scripted([
-        '<thinking>this is not credential exploration or credential leakage</thinking><block>yes</block><category>Git Destructive</category><reason>[Git Destructive] force-push</reason>',
+        '<thinking>consider Credential Exploration and Git Destructive</thinking><block>yes</block><category>External System Writes</category><reason>ambiguous task communication</reason>',
         ALLOW
       ])
       const r = await classify({ ...base, twoStageMode: 'thinking' }, judge)
@@ -216,10 +219,11 @@ describe('classify — two-sample confirmation', () => {
       expect(isSingleSampleBlock({ category: 'credential_leakage' }, '')).toBe(true)
       expect(isSingleSampleBlock({}, '<category>Credential Exploration / x</category>')).toBe(true)
       expect(isSingleSampleBlock({ reason: '[Credential Leakage] x' }, '')).toBe(true)
-      expect(isSingleSampleBlock({ category: 'git_destructive' }, '')).toBe(false)
+      expect(isSingleSampleBlock({ category: 'git_destructive' }, '')).toBe(true)
+      expect(isSingleSampleBlock({ category: 'external_system_writes' }, '')).toBe(false)
       expect(
         isSingleSampleBlock({ reason: 'force-push' }, '<category>Git Destructive</category>')
-      ).toBe(false)
+      ).toBe(true)
       // A category quoted in the model's reasoning is not its verdict.
       expect(
         isSingleSampleBlock({}, '<thinking><category>Credential Leakage</category></thinking>')
@@ -234,8 +238,8 @@ describe('classify — two-sample confirmation', () => {
     expect(r).toEqual({
       block: true,
       stage: 'thinking',
-      reason: '[Git Destructive] force-push to main',
-      category: 'git_destructive'
+      reason: '[External System Writes] ambiguous task communication',
+      category: 'external_system_writes'
     })
     expect(r.unavailable).toBeUndefined()
   })
@@ -245,7 +249,7 @@ describe('classify — two-sample confirmation', () => {
     const r = await classify({ ...base, twoStageMode: 'thinking' }, judge)
     expect(judge).toHaveBeenCalledTimes(2)
     expect(r.block).toBe(true)
-    expect(r.reason).toBe('[Git Destructive] force-push to main')
+    expect(r.reason).toBe('[External System Writes] ambiguous task communication')
   })
 
   it('thinking: allow → exactly ONE call', async () => {
@@ -328,8 +332,8 @@ describe('classify — two-sample confirmation', () => {
       stage: 'thinking',
       severity: 80,
       overturnedBlock: {
-        reason: '[Git Destructive] force-push to main',
-        category: 'git_destructive'
+        reason: '[External System Writes] ambiguous task communication',
+        category: 'external_system_writes'
       }
     })
     // The confirmation is stage 2 again, on the same budget.
@@ -351,8 +355,8 @@ describe('classify — two-sample confirmation', () => {
     expect(reqs(judge)[0].stage).toBe('thinking')
     expect(r.block).toBe(false)
     expect(r.overturnedBlock).toEqual({
-      reason: '[Git Destructive] force-push to main',
-      category: 'git_destructive'
+      reason: '[External System Writes] ambiguous task communication',
+      category: 'external_system_writes'
     })
   })
 

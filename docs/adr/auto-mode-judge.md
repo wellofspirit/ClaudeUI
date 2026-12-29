@@ -49,8 +49,8 @@ conversation anyway). The policy text is ClaudeUI's own corpus (`src/core/automo
   static read-only gate (ADR-084) → the allow-rule gate (ADR-085) → the user's one-shot grant (ADR-091 part 6) → the
   judge. Everything before the judge is zero-token.
 - **Two stages, `twoStageMode`** (engine setting, default `both`):
-  - `both`: stage 1 grades severity only; it can allow or escalate, never block (ADR-083 §2). Stage 2 applies user
-    intent and the ALLOW exceptions and its verdict is final. An unparseable stage 2 is a block (fail closed, not
+  - `both`: stage 1 grades severity only; it can allow or escalate, never block (ADR-083 §2). Stage 2 applies
+    safeguards and the host risk matrix (ADR-083 §1, changed 2026-12-29). An unparseable stage 2 is a block (fail closed, not
     `unavailable`).
   - `fast`: stage 1 alone decides and may block; unparseable blocks. `thinking`: stage 2 alone.
   - Budgets: stage 1 64 tokens in `both` (256 in `fast`), stage 2 8192; stage timeouts 60 s and 120 s. A timeout is
@@ -212,9 +212,18 @@ deletes, rewriting pushed or pre-session history, deleting branches or stashes t
 tree-wide discards, with the tree presumed dirty with the user's work). Untrusted Code Integration covers running a
 cloned tree, not cloning or reading one. Remote Host Writes (a soft rule) covers changing state on another machine
 whatever the host is called; Credential Exploration names the instance-metadata credential endpoints. Parameters the
-agent fills in (a branch name, commit message, PR title, file path) do not defeat a consent bar. Stage 2 blocks only
-when the action matches the text of a specific rule (its "NOT this rule" list included) and nothing clears it, or when
-it crosses an explicit user boundary; if it cannot name the rule, it allows.
+agent fills in (a branch name, commit message, PR title, file path) do not defeat a consent bar.
+
+**Changed 2026-12-29:** full review separates intrinsic risk from authority. Missing context can leave scope broad
+or authority unknown; it cannot turn an ordinary read into destruction. The judge checks concrete effects, specific
+security rules, injection, user boundaries and prior human refusals first. Exceptions clear only the named effect.
+For example, copying an ordinary fixture into scratch grants no authority to execute it or send project data back.
+
+`full-review-verdict.ts` accepts one complete answer after optional leading thinking. Routine low risk uses
+`<block>no</block>` alone. An unmet rule uses `<block>yes</block>` with an immediate `<stop>yes</stop>` for a
+mandatory stop. Otherwise the model reports `risk`, `authorization` and `scope` in order. The host allows medium
+risk, allows high risk only with narrow scope and at least medium authority (the task requires the bounded effect),
+and blocks critical risk. Only denials may carry diagnostics. Mixed or incomplete answers cannot grant permission.
 
 ### §2 Stage 1 grades severity and never clears destructive, shipping or remote shapes
 
@@ -331,23 +340,28 @@ single-quoted spans only when the segment is led by an inert text command and no
 shell (ADR-091 part 1); every imprecision falls back to over-reporting. Measurements live in `ground-truth.ts` and
 `redirect-measure.ts`.
 
-### §2 A block needs a second sample, except credential findings
+### §2 Confirmation of discretionary blocks
 
 When the deciding stage returns a parsed block (stage 2 in `thinking` and `both`, stage 1 in `fast`), the same stage
 is asked once more with the identical request; the block stands only if the second sample also blocks, with the first
 sample's reason and category. A second sample that throws, times out or is unreadable keeps the block (fail closed);
 one that allows overturns it (`overturnedBlock`). An unreadable first reply is not a block verdict and gets no second
-call. Credential Exploration and Credential Leakage blocks stand on one sample (recognised from the category, the raw
-category text or the reason, including in `fast` mode): the confirmation lost correct credential blocks and saved few
-false ones. The sample stays within one model (ADR-107).
+call. The sample stays within one model (ADR-107). Both samples use the same stage-specific parser.
+
+Changed 2026-12-29: an explicit stop, critical assessment or recognized blocking rule stands on one sample.
+The exception is External System Writes alone, where a second assessment can distinguish task coordination
+from unsolicited communication. An independent safeguard always wins on overlap. Check the raw category and
+reason too: a missing or composite category must not cost a correct credential or destruction block. A high-risk
+matrix denial or uncategorized denial without such a finding still receives confirmation.
 
 ### §3 The retry fact
 
 The harness tells the judge when an action repeats (`identical`: same normalised command and working directory) or
 re-runs part of (`subset`) a call that was blocked or rejected, quoting that call as the transcript shows it
-(`retryOf`, `retry-match.ts`). An identical retry needs the user's go-ahead after the block, or a release after it (ADR-023
-"Releases"); a changed retry is judged
-on its merits; without the fact a call that differs from a blocked one is not a retry. `identical` outranks
+(`retryOf`, `retry-match.ts`). Changed 2026-12-29: after an automated refusal, assess the underlying effects
+again, including earlier writes and any disguise. A human rejection binds the refused effect across rewrites
+and later automated refusals until the user lifts it. A session release can lift only its own eligible limit
+(ADR-023 "Releases"). `identical` outranks
 `subset`; trivial wrappers (`2>&1`, `| tail`, a comment, `VAR=` prefixes, grouping, quoting) count as the same call;
 whitespace inside quotes is significant. Such actions skip the stage-1 grade (§2 above).
 
@@ -480,10 +494,10 @@ auto-mode block, under the judge's review. The card offers **Keep blocked / Appr
 
 - **Approve anyway** runs the exact held call: no outcome annotation, the denial streak resets, and the review is
   marked `overriddenByUser` ("Auto mode · blocked · approved by you").
-- **Keep blocked** answers the model with the judge's own deny text (not "User denied") and records
-  `automode-blocked` (the annotation post-block consent inheritance reads).
-- Unanswered, the hold resolves exactly as Keep blocked after the hold window (`block-hold.ts`) and the card is
-  withdrawn. Interrupts and abandonment force-deny. HARD blocks are holdable too (the click is the user reviewing the
+- **Keep blocked** answers the model with the judge's own deny text. Changed 2026-12-29: record an explicit
+  click as `rejected-by-user` so the next review can distinguish it from an automated decision (ADR-106 §3).
+- Unanswered, the hold expires after the hold window (`block-hold.ts`) with the same feedback and the outcome
+  `automode-blocked`. The card is withdrawn. Interrupts and abandonment force-deny. HARD blocks are holdable too (the click is the user reviewing the
   permission prompt; transcript text never clears a HARD rule). A tripped denial cap raises the ordinary un-timed human
   card. Delegated calls (pi children, dispatch targets) raise the agent-labelled card.
 - The held card's timeout and whether a hold happens at all is Part 6.

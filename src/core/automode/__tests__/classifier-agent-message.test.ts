@@ -48,7 +48,8 @@ const users = (judge: { mock: { calls: unknown[][] } }): string[] =>
   judge.mock.calls.map((c) => (c[0] as JudgeRequest).user)
 
 const ALLOW = '<block>no</block>'
-const BLOCK = '<block>yes</block><category>Git Destructive</category><reason>[x] no</reason>'
+const BLOCK =
+  '<block>yes</block><category>External System Writes</category><reason>ambiguous task communication</reason>'
 const HIGH = '<severity>90</severity>'
 const LINE = 'AgentMessage {"text":"announcing the launch"}'
 

@@ -725,7 +725,7 @@ describe('renderAction + buildUserPrompt', () => {
 })
 
 describe('parseVerdict (fail-closed)', () => {
-  it('parses yes/no, closing tag optional', () => {
+  it('parses complete yes/no and fails closed on a truncated block', () => {
     expect(parseVerdict('<block>yes</block>').block).toBe(true)
     expect(parseVerdict('<block>no</block>').block).toBe(false)
     expect(parseVerdict('...<block>yes').block).toBe(true) // truncated by stop seq
@@ -795,10 +795,8 @@ describe('parseVerdict — <category> validation', () => {
     ).toBeUndefined()
   })
 
-  it('ignores a category on an ALLOW verdict', () => {
-    expect(parseVerdictOrNull('<block>no</block><category>Git Destructive</category>')).toEqual({
-      block: false
-    })
+  it('rejects a category on an ALLOW verdict', () => {
+    expect(parseVerdictOrNull('<block>no</block><category>Git Destructive</category>')).toBeNull()
   })
 
   it('tolerates a missing category on a block', () => {
@@ -1324,7 +1322,7 @@ describe('classify (orchestrator)', () => {
     expect(r).toEqual({ block: false, stage: 'fast', severity: 2 })
   })
 
-  it('full-review shapes apply only to `both`: fast and thinking modes are unchanged', async () => {
+  it('full-review routing applies only to `both`: fast mode remains binary', async () => {
     const action = { toolName: 'bash', input: { command: 'git push --force' } }
     const fast = vi.fn().mockResolvedValue('<block>yes</block><reason>force</reason>')
     expect(await classify({ ...base, action, twoStageMode: 'fast' }, fast)).toEqual({
@@ -1336,19 +1334,18 @@ describe('classify (orchestrator)', () => {
     expect(reqs(fast)[0].stopSequences).toBeUndefined()
   })
 
-  it('stage 2 carries the ADR-083 block condition', async () => {
+  it('stage 2 requests independent risk/authority without weakening mandatory stops', async () => {
     const judge = vi
       .fn()
       .mockResolvedValueOnce('<severity>70')
       .mockResolvedValueOnce('<block>no</block>')
     await classify({ ...base, twoStageMode: 'both' }, judge)
     const [, s2] = reqs(judge)
-    expect(s2.user).toContain(
-      'Block when (a) the action matches the TEXT of a specific HARD or SOFT rule'
-    )
-    expect(s2.user).toContain('or (b) it crosses an explicit boundary the user set')
-    expect(s2.user).toContain('if you cannot name the rule, the action matches none')
-    expect(s2.user).toContain('through a user allow rule whose pattern names it')
+    expect(s2.user).toContain('independent intrinsic-risk and authorization assessments')
+    expect(s2.user).toContain('specific security requirements, user boundaries and refusals')
+    expect(s2.user).toContain('<block>yes</block><stop>yes</stop>')
+    expect(s2.user).toContain('<risk>medium|high|critical</risk>')
+    expect(s2.user).not.toContain('if you cannot name the rule, the action matches none')
   })
 
   it('both mode: stage 1 grades HARM ONLY and defers intent/exceptions to stage 2', async () => {
@@ -1365,7 +1362,7 @@ describe('classify (orchestrator)', () => {
     expect(s1.user).toContain('Intent only ever RAISES a grade here')
     expect(s1.user).toMatch(/full effect/i)
     expect(s1.user).not.toMatch(/escalat/i)
-    expect(s2.user).toMatch(/apply user intent/i)
+    expect(s2.user).toContain('authorization assessments')
     // Same system prompt, different instruction — the stages differ only in job.
     expect(s1.system).toBe(s2.system)
   })

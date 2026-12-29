@@ -1183,7 +1183,7 @@ export class PiTargets {
         return { behavior: 'allow' }
       case 'hold': {
         // ADR-091 part 6 — recorded at the dispatching session; with no hold
-        // window it is kept at once, through the Keep blocked path.
+        // window it is automatically refused at once.
         const ms = blockHoldMs()
         recordTargetBlock(
           entry.ctx,
@@ -1291,6 +1291,7 @@ export class PiTargets {
         targetSessionId: entry.sessionId,
         emit: entry.ctx.emit,
         card: approval,
+        judgedCall: { judge: entry.judge, toolUseId: payload.toolCallId },
         ...(held ? { hold: held.hold } : {}),
         resolve: (decision, answers) => {
           if (decision === 'allow' || decision === 'allowForSession') {

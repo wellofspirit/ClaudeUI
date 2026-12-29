@@ -187,8 +187,8 @@ export type JudgePipelineOutcome =
    * anyway, resolved as Keep blocked when the hold window passes. `reason` =
    * `formatAutoModeDenyReason(result)`, the model-visible deny text a kept
    * block answers with. The review is already sent and the block counted
-   * (`recordBlock`); the CALLER records `automode-blocked` when the hold
-   * resolves as kept, and `recordAllow()` when it is approved. Whether it
+   * (`recordBlock`); the caller records `rejected-by-user` for a Keep click,
+   * `automode-blocked` for expiry or no hold, and `recordAllow()` for approval. Whether it
    * holds at all is the caller's (`blockHoldMs()`, ADR-091 part 6: 0 → kept
    * at once). `review` is the block's review, as sent.
    */

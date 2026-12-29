@@ -2612,9 +2612,9 @@ export class PiSession extends BaseSession {
    * `block` makes the card a held auto-mode block (ADR-091 §3): Keep
    * blocked / Approve anyway, no "always allow" suggestions (an override of
    * one call, never a standing rule), and an expiry `block.ms` away that
-   * resolves it exactly as a Keep blocked click — through `resolveApproval` —
-   * and withdraws the card. `block.reason` is the judge's deny text a kept
-   * block answers with.
+   * keeps the automated block and withdraws the card. An explicit Keep blocked
+   * click instead records a human refusal. `block.reason` is the judge's deny
+   * text a kept block answers with.
    */
   private askHuman(
     payload: PiToolCallPayload,
@@ -2628,7 +2628,7 @@ export class PiSession extends BaseSession {
       const requestId = uuid()
       const timer = block
         ? armBlockHold(() => {
-            this.resolveApproval(requestId, 'deny')
+            this.settleApproval('expiry', requestId, 'deny')
             this.send('session:approval-dismiss', { requestId })
           }, block.ms)
         : null
@@ -2720,17 +2720,17 @@ export class PiSession extends BaseSession {
   }
 
   /**
-   * A judge block that stands — Keep blocked, its expiry, or no hold at all
-   * (ADR-091 §3 / part 6): the model reads the judge's own text, and the call
-   * is annotated as THIS monitor's block (post-block consent inheritance), not
-   * as a human refusal.
+   * A judge block that stands (ADR-091 §3 / part 6): the model reads the
+   * judge's own text. Only an explicit Keep blocked records a human refusal;
+   * expiry or no hold remains this monitor's block.
    */
   private keepBlocked(
     outcomes: Map<string, ToolOutcome>,
     toolCallId: string,
-    reason: string
+    reason: string,
+    outcome: 'automode-blocked' | 'rejected-by-user' = 'automode-blocked'
   ): GateDecision {
-    recordToolOutcome(outcomes, toolCallId, 'automode-blocked')
+    recordToolOutcome(outcomes, toolCallId, outcome)
     return { behavior: 'deny', reason }
   }
 
@@ -3129,6 +3129,16 @@ export class PiSession extends BaseSession {
     answers?: Record<string, string>,
     updatedPermissions?: PermissionSuggestion[]
   ): void {
+    this.settleApproval('user', requestId, decision, answers, updatedPermissions)
+  }
+
+  private settleApproval(
+    source: 'user' | 'expiry',
+    requestId: string,
+    decision: ApprovalDecision,
+    answers?: Record<string, string>,
+    updatedPermissions?: PermissionSuggestion[]
+  ): void {
     const pending = this.takePendingGate(requestId)
     if (!pending) {
       logger.warn('PiSession', `resolveApproval(${requestId}) called but no matching pending gate`)
@@ -3140,7 +3150,14 @@ export class PiSession extends BaseSession {
     // allow, no persisted rule.
     if (pending.hold) {
       if (decision === 'deny') {
-        pending.resolve(this.keepBlocked(pending.outcomes, pending.toolCallId, pending.hold.reason))
+        pending.resolve(
+          this.keepBlocked(
+            pending.outcomes,
+            pending.toolCallId,
+            pending.hold.reason,
+            source === 'user' ? 'rejected-by-user' : 'automode-blocked'
+          )
+        )
       } else {
         // The user overrode the block: the streak it counted resets, the
         // review reads "approved by you", and the call reports its own

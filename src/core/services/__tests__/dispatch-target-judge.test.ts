@@ -239,7 +239,7 @@ describe('DispatchTargetJudge', () => {
     })
   })
 
-  it('a block holds (ADR-091 §3); the call is annotated only once the hold is kept', async () => {
+  it('a block holds (ADR-091 §3); the call is annotated only once the hold expires', async () => {
     const { judge, call, replies, requests, trajectory } = setup()
     recordTrajectoryMessage(
       trajectory,
@@ -262,7 +262,7 @@ describe('DispatchTargetJudge', () => {
     await judge.judge({ ...bash, toolUseId: 'oc-call-8' }, call)
     // requests[0..1] are the first judgement's two samples.
     expect(requests[2].user).not.toContain('automode-blocked')
-    // Kept (the dispatcher's resolveApproval records it).
+    // Expired (the dispatcher's private settlement path records it).
     judge.recordOutcome('oc-call-7', 'automode-blocked')
     await judge.judge({ ...bash, toolUseId: 'oc-call-9' }, call)
     expect(requests[3].user).toContain('automode-blocked')
