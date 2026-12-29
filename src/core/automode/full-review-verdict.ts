@@ -2,6 +2,8 @@
 export interface FullReviewVerdict {
   block: boolean
   stop?: true
+  /** A repaired denial is final even when its category normally allows confirmation. */
+  recovered?: true
   category?: string
   reason?: string
   why?: string
@@ -24,8 +26,25 @@ function verdictBody(text: string): string | null {
  * No substring recovery: duplicates, mixed forms and truncation cannot produce an allow.
  */
 export function parseFullReviewVerdict(text: string): FullReviewVerdict | null {
+  const raw = text.trim()
+  if (raw === 'ALLOW' || raw === 'ALLOW.') return { block: false }
   const body = verdictBody(text)
   if (body === null) return null
+  const strict = parseFields(body)
+  if (strict || !/^<block>\s*yes\s*<\/block>/i.test(body)) return strict
+
+  // Only repair one trailing diagnostic defect, never a decision field.
+  // A model can end normally without closing its last explanation.
+  const extra = /<\/(?:resume|final)>$/i
+  let repaired: string
+  if (extra.test(body)) repaired = body.slice(0, body.lastIndexOf('</')).trimEnd()
+  else if (/<why>[^<>]+$/i.test(body) && !/<\/why>/i.test(body)) repaired = body + '</why>'
+  else return null
+  const denial = parseFields(repaired)
+  return denial?.block ? { ...denial, recovered: true } : null
+}
+
+function parseFields(body: string): FullReviewVerdict | null {
   const fields: Array<[string, string]> = []
   let rest = body
   while (rest) {

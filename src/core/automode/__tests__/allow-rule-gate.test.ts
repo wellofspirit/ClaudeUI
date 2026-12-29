@@ -26,8 +26,10 @@ vi.mock('../../services/claude-settings', () => ({
 }))
 vi.mock('../../services/claude-workspace-trust', () => ({ getWorkspaceTrust: mockTrust }))
 vi.mock('../action-meta', () => ({ opencodeShellFor: mockShell }))
+vi.mock('../../services/ui-config', () => ({ loadSharedAutoModeConfig: vi.fn(() => ({})) }))
 
 import { allowRuleGate, type AllowRuleGateInput } from '../allow-rule-gate'
+import { loadSharedAutoModeConfig } from '../../services/ui-config'
 
 function input(
   command: string,
@@ -208,6 +210,78 @@ describe('allowRuleGate — verified PowerShell literal stdin', () => {
       true
     )
     expect(allowRuleGate(literal(command.replace(body, 'a'.repeat(65536)))).allow).toBe(false)
+  })
+
+  const producer = 'uv run --no-project python fixture.py'
+  const filter = 'Select-Object -Last 5'
+  const env = "$env:PYTHONDONTWRITEBYTECODE='1'"
+  it.each(['; ', '\n', '\r\n'])(
+    'accepts a bounded literal flag before the granted producer (%j)',
+    (sep) => {
+      const call = literal(env + sep + producer, [producer])
+      expect(allowRuleGate(call).allow).toBe(true)
+      expect(allowRuleGate({ ...call, classifyAllShell: true }).allow).toBe(false)
+      expect(allowRuleGate(literal(env + sep + producer, [env, producer])).allow).toBe(false)
+      expect(
+        allowRuleGate(literal(env + sep + producer + ' | ' + filter, [producer, filter])).allow
+      ).toBe(true)
+    }
+  )
+  it('requires additional shell evidence for a plain filter, checks restrictions, and respects read-only opt-out', () => {
+    const call = literal(producer + ' | ' + filter, [producer, filter])
+    expect(allowRuleGate(call).allow).toBe(false)
+    if (call.action.kind !== 'shell') throw Error()
+    call.action.defaultPowerShell = true
+    expect(allowRuleGate(call).allow).toBe(true)
+    vi.mocked(loadSharedAutoModeConfig).mockReturnValueOnce({ readOnlyBypass: false })
+    expect(allowRuleGate(call).allow).toBe(false)
+    call.permissions.ask = ['Bash(Select-Object:*)']
+    expect(allowRuleGate(call).allow).toBe(false)
+    call.permissions.deny = ['Bash(python:*)']
+    expect(allowRuleGate(call)).toMatchObject({ allow: false, reason: 'hit:deny Bash(python:*)' })
+  })
+  it.each([
+    "$env:PYTHONPATH='1'",
+    "$env:PATH='1'",
+    '$env:PYTHONUTF8=$x',
+    "$env:PYTHONUTF8='1'; echo extra",
+    "$env:PYTHONUTF8='1'; $env:PYTHONUTF8='1'",
+    "$env:PYTHONUTF8='1' && echo",
+    '$env:PYTHONUTF8="$(echo 1)"'
+  ])('does not cover unsafe or ambiguous assignments: %s', (prefix) => {
+    expect(allowRuleGate(literal(prefix + '; ' + producer, [producer])).allow).toBe(false)
+  })
+  it.each([
+    'Select-Object -Last 5; echo extra',
+    'Select-Object -Last $n',
+    'Select-Object -Property Name',
+    'Select-Object -Last 5 > out',
+    'Select-Object -First 1 | other',
+    'Where-Object { $_ }',
+    'Select-Object -Last 1234567'
+  ])('rejects unsupported filters: %s', (suffix) => {
+    expect(
+      allowRuleGate(literal(`${env}; ${producer} | ${suffix}`, [producer, suffix])).allow
+    ).toBe(false)
+  })
+  it.each(['2>&1', '*', 'a,b', '?'])(
+    'keeps ambiguous producer syntax on the judge: %s',
+    (token) => {
+      const ambiguous = `${producer} ${token}`
+      expect(allowRuleGate(literal(`${env}; ${ambiguous}`, [ambiguous])).allow).toBe(false)
+    }
+  )
+  it('never strips extra commands to fit the resource list', () => {
+    expect(
+      allowRuleGate(literal(`${env}; ${producer}; echo new | ${filter}`, [producer, filter])).allow
+    ).toBe(false)
+    expect(allowRuleGate(literal(`${env}; ${producer} | ${filter}`, [producer])).allow).toBe(false)
+    expect(
+      allowRuleGate(literal(`${env}; ${producer} | ${filter}`, [filter, producer])).allow
+    ).toBe(false)
+    expect(
+      allowRuleGate(literal(`${env}; ${producer} | ${filter}`, [producer, filter, 'other'])).allow
+    ).toBe(false)
   })
 
   it('preserves word-boundary coverage and classifyAllShell', () => {

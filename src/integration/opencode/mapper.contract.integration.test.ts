@@ -16,6 +16,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import { OpencodeClient } from '../../core/opencode/OpencodeClient'
+import { defaultPowerShellAvailable } from '../../core/opencode/allow-rule-action'
 import type { OpencodeEvent } from '../../core/opencode/protocol-v2/events'
 import type {
   Config_InfoEncoded,
@@ -557,6 +558,13 @@ describeV2('opencode 2.x contract: the S4 mapper on the production client', () =
       await feed.close()
     }
   })
+
+  it.runIf(process.platform === 'win32')(
+    'confirms the default PowerShell executable through the engine',
+    async () => {
+      expect(await defaultPowerShellAvailable(clientFor())).toBe(true)
+    }
+  )
 
   it('forms: a cancel WITH a message continues; one WITHOUT ends the turn `stopped/form-cancelled`', async () => {
     const client = clientFor()

@@ -1,8 +1,8 @@
 import type { PendingApproval } from '../../shared/types'
 import { sessionToolMcpFields } from '../../shared/session-tools-description'
 import { isShellToolName } from '../automode/shell-lexical'
-import { powershellLiteralReceiver } from '../automode/powershell-literal-stdin'
-import { allowCovers, denyAskHit } from '../permissions/shell-rules'
+import { powershellCoverage, pipelineRestriction } from '../automode/powershell-coverage'
+import { allowCovers } from '../permissions/shell-rules'
 import { isPlanReadOnlyCommand, type PlanReadOnlyScope } from '../pi/permission-engine'
 import { opencodeMcpKey, type OpencodePermissionRule } from './permission-compiler'
 import type { OpencodeSessionAllows } from './session-allows'
@@ -205,15 +205,12 @@ export function hostPrecheck(
   try {
     const command = isShellToolName(approval.toolName) ? shellCommandText(approval) : undefined
     // `UNANALYSABLE_COMMAND` comes back as an ask: the human decides.
-    const original = command !== undefined ? denyAskHit(command, ctx.rules) : undefined
-    // A literal stdin payload may hide the receiver from the two-dialect
-    // matcher. Enforce its restrictions here, before grants or the judge.
-    const receiver =
+    const pipeline =
       command && ctx.platform === 'win32' && approval.patterns
-        ? powershellLiteralReceiver(command, approval.patterns)
+        ? powershellCoverage(command, approval.patterns)
         : undefined
-    const target = receiver ? denyAskHit(receiver, ctx.rules) : undefined
-    const hit = target?.tier === 'deny' ? target : (original ?? target)
+    const hit =
+      command !== undefined ? pipelineRestriction(command, pipeline, ctx.rules) : undefined
     if (hit?.tier === 'deny') return { kind: 'deny', rule: hit.rule }
     const hosted = hostedToolRestriction(approval.toolName, ctx.userRules, ctx.platform)
     const denyRule =

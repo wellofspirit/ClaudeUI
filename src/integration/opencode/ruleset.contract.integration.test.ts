@@ -29,6 +29,10 @@ import {
   SHELL_COMMAND,
   STDIN_LITERAL,
   STDIN_RECEIVER,
+  UV_SAMPLES,
+  UV_PRODUCER,
+  UV_FILTER,
+  UV_ENV,
   messageText,
   type FixtureProvider
 } from './harness/fixture-provider'
@@ -114,6 +118,31 @@ describeV2('opencode 2.x contract: compiled session rulesets', () => {
     })
     expect((await r.feed.waitForTurnEnd(id, from)).type).toBe('session.execution.succeeded')
   })
+
+  it.each(Object.keys(UV_SAMPLES))(
+    'reports the scanned runner resources for %s',
+    async (marker) => {
+      const r = rig()
+      const id = await create(r, session('auto').rules)
+      const from = r.feed.mark()
+      await r.api.ok('session.prompt', {
+        params: { sessionID: id },
+        body: { text: `${marker} ${nonce('runner')}` }
+      })
+      const asked = await r.feed.waitFor('permission.asked', { sessionID: id, after: from })
+      await r.api.ok('session.permission.reply', {
+        params: { sessionID: id, requestID: asked.data.id },
+        body: { decision: 'reject' }
+      })
+      const resources = [
+        ...(marker !== '[shellfilter]' && process.platform !== 'win32' ? [UV_ENV] : []),
+        UV_PRODUCER,
+        ...(marker !== '[shellenv]' ? [UV_FILTER] : [])
+      ]
+      expect(asked.data).toMatchObject({ action: 'shell', resources })
+      expect((await r.feed.waitForTurnEnd(id, from)).type).toBe('session.execution.interrupted')
+    }
+  )
 
   it('distinguishes a PowerShell literal from a POSIX pipeline before execution', async () => {
     const r = rig()

@@ -121,6 +121,14 @@ export const HAND_BACK_REPORT = 'contract report from the target'
 export const SHELL_COMMAND = 'echo contract-tool-ran'
 export const STDIN_RECEIVER = 'uv run --no-project python -'
 export const STDIN_LITERAL = "@'\nprint('fixture')\n'@"
+export const UV_PRODUCER = 'uv run --no-project python fixture.py'
+export const UV_FILTER = 'Select-Object -Last 5'
+export const UV_ENV = "$env:PYTHONDONTWRITEBYTECODE='1'"
+export const UV_SAMPLES = {
+  '[shellenv]': `${UV_ENV}; ${UV_PRODUCER}`,
+  '[shellfilter]': `${UV_PRODUCER} | ${UV_FILTER}`,
+  '[shellboth]': `${UV_ENV}\n${UV_PRODUCER} | ${UV_FILTER}`
+}
 /** `[shellbg]`'s command: long enough that the child's round ends before it. */
 export const SHELL_BG_COMMAND = 'sleep 3; echo contract-bg-done'
 /** `[shelltimeout]`'s command: outlives its 1 s timeout, so it moves to the background. */
@@ -340,6 +348,13 @@ export async function startFixtureProvider(
           tools.find((tool) => tool === 'shell'),
           { command: PROTO_COMMAND, description: 'contract proto' }
         )
+      for (const [marker, command] of Object.entries(UV_SAMPLES))
+        if (text.includes(marker))
+          return streamToolCall(
+            res,
+            tools.find((tool) => tool === 'shell'),
+            { command, description: 'contract runner' }
+          )
       if (text.includes('[shellstdin]'))
         return streamToolCall(
           res,

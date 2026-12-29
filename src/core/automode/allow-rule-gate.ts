@@ -19,13 +19,13 @@
  * — `autoModeActive()` is read once, up front.
  */
 import type { ClaudePermissions } from '../../shared/types'
-import { denyAskHit } from '../permissions/shell-rules'
+import { loadSharedAutoModeConfig } from '../services/ui-config'
 import { loadClaudeAutoModeFlags, loadClaudePermissions } from '../services/claude-settings'
 import { getWorkspaceTrust } from '../services/claude-workspace-trust'
 import { logger } from '../services/logger'
 import { opencodeShellFor } from './action-meta'
 import { allowRuleSkip, type AllowSkipAction } from './allow-rule-skip'
-import { powershellLiteralReceiver } from './powershell-literal-stdin'
+import { powershellCoverage, pipelineRestriction } from './powershell-coverage'
 import { hostRealpath } from './read-only-gate'
 
 /** What the gate needs from a session. */
@@ -78,14 +78,13 @@ function decide(input: AllowRuleGateInput): AllowRuleGateResult & { summary?: st
       platform === 'win32' &&
       opencodeShellFor(process.env, platform) === 'powershell'
     ) {
-      const receiver = powershellLiteralReceiver(action.command, action.opencodeResources)
-      if (receiver !== undefined) {
-        // Both checks precede replacing the coverage text. The original (body
-        // included) remains on the approval for the judge and its ground truth.
-        const hit =
-          denyAskHit(action.command, input.permissions) ?? denyAskHit(receiver, input.permissions)
+      const pipeline = powershellCoverage(action.command, action.opencodeResources)
+      if (pipeline && (!pipeline.needsShellCheck || action.defaultPowerShell)) {
+        const hit = pipelineRestriction(action.command, pipeline, input.permissions)
         if (hit) return { allow: false, reason: `hit:${hit.tier} ${hit.rule}` }
-        action = { ...action, command: receiver }
+        const bypass = pipeline.filter ? loadSharedAutoModeConfig().readOnlyBypass : undefined
+        if (bypass === undefined || bypass === true)
+          action = { ...action, command: pipeline.producer }
       }
     }
   }

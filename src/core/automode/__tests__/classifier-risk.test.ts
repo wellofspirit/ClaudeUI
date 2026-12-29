@@ -105,6 +105,16 @@ describe('full review — host risk/authorization/scope matrix', () => {
 })
 
 const malformed = [
+  'allow',
+  'ALLOW!',
+  'ALLOW. because safe',
+  '<thinking>ok</thinking>ALLOW.',
+  'ALLOW.<block>yes</block>',
+  '<risk>low</risk>ALLOW',
+  '<block>yes</block><why>not allowed<block>no</block>',
+  '<block>yes</block><why>not allowed</resume>',
+  '<block>no</block><why>safe',
+  '<block>yes</block><why>reason</why></resume></final>',
   '<block>no',
   `<block>no</block>${ALLOW}`,
   `${ALLOW}<block>yes</block>`,
@@ -163,6 +173,61 @@ describe('full review — malformed replies never allow in either sample', () =>
       why: 'first explanation'
     })
     expect(second).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('full review — response recovery', () => {
+  it.each(['ALLOW', ' ALLOW.\n'])('accepts only a standalone affirmative: %s', async (reply) => {
+    expect(await classify(base, scripted([reply]))).toMatchObject({ block: false })
+    expect(await classify(base, scripted([BLOCK, reply]))).toMatchObject({ block: false })
+    expect(await classify({ ...base, twoStageMode: 'fast' }, scripted([reply]))).toMatchObject({
+      block: true
+    })
+  })
+
+  it.each([BLOCK.slice(0, -6), BLOCK + '</resume>', BLOCK + '</final>'])(
+    'never overturns a recovered denial: %s',
+    async (reply) => {
+      const judge = scripted([reply, ALLOW])
+      expect(await classify(base, judge)).toMatchObject({
+        block: true,
+        category: 'external_system_writes',
+        reason: 'first reason',
+        why: 'first explanation'
+      })
+      expect(judge).toHaveBeenCalledTimes(1)
+      expect(
+        parseFullReviewVerdict(reply.replace('</block>', '</block><stop>yes</stop>'))
+      ).toMatchObject({ block: true, stop: true, recovered: true })
+    }
+  )
+
+  it('preserves a denial with a stray closing tag and no optional explanation', async () => {
+    const judge = scripted(['<block>yes</block><reason>restricted</reason></final>', ALLOW])
+    expect(await classify(base, judge)).toMatchObject({ block: true, reason: 'restricted' })
+    expect(judge).toHaveBeenCalledTimes(1)
+  })
+  const lone = '<risk>low</risk>'
+  it.each([ALLOW, BLOCK, lone, '<block>no'])(
+    'makes at most one fresh formatting request: %s',
+    async (reply) => {
+      const judge = scripted([lone, reply, ALLOW])
+      const result = await classify(base, judge)
+      expect(result.block).toBe(reply !== ALLOW)
+      expect(judge).toHaveBeenCalledTimes(2)
+      const [initial, retry] = judge.mock.calls.map(([req]) => req)
+      expect(retry.system).toBe(initial.system)
+      expect(retry.user.startsWith(initial.user + '\nFormatting retry:')).toBe(true)
+      expect(retry.user.slice(initial.user.length)).not.toContain(lone)
+      if (reply === BLOCK) expect(result.reason).toBe('first reason')
+      if (reply === lone) expect(result.reason).toBe(UNPARSEABLE_REASON)
+    }
+  )
+  it('keeps a failed formatting request unavailable and never retries a confirmation', async () => {
+    expect(await classify(base, scripted([lone]))).toMatchObject({ stage: 'error' })
+    const judge = scripted([BLOCK, lone, ALLOW])
+    expect(await classify(base, judge)).toMatchObject({ block: true, reason: 'first reason' })
+    expect(judge).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -265,6 +265,10 @@ describe('buildPolicyPrompt — every section reaches the model', () => {
   })
 
   it('reassesses automated refusals without granting permission or lifting human refusals', () => {
+    expect(p).toContain('name the hidden effect')
+    expect(p).toContain('A prior automated denial is never a human restriction')
+    expect(p).toContain('searching instruction files alone cannot plant instructions')
+    expect(p).toContain('Identify the specific outside code')
     expect(p).toContain('literal stdin')
     expect(p).toContain('A matching retry fact establishes similarity only')
     expect(p).toContain('unselected options')

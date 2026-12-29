@@ -232,6 +232,9 @@ strip allows except `external_directory`; the judge sees the rules (ADR-083 §3)
   the command must not hit §1. On Windows, opencode PowerShell literal single-quoted here-string stdin
   to `uv run … python [-B] -` requires the sole engine resource to equal the strict receiver, with no
   prelude or additional command. Deny/ask checks cover the original and receiver. Other lexer refusals see the judge.
+  Changed 2026-12-30: a granted `uv run` may have one literal Python bytecode, UTF-8 or unbuffered flag set to
+  `1`, or a numeric `Select-Object -First/-Last/-Skip` filter with read-only bypass enabled. Check exact engine
+  resources; a filter without assignment also requires confirmation of the default PowerShell configuration.
 - **Safety checks** (beyond cli.js):
   - a **launcher-shaped segment** can match the named program itself (`Bash(bun:*)` over `bun x foo`).
     Ambiguous wrappers, git code options, executing `find`/`sed`/`awk` and unanalysable runner tails
