@@ -42,6 +42,22 @@ function bash(command: string, patterns: string[] = [command]): PendingApproval 
 }
 
 describe('hostPrecheck (ADR-085 S2)', () => {
+  it('holds a runner deny ahead of a filter ask on a literal assignment', () => {
+    const command = 'uv run --no-project python fixture.py'
+    const filter = 'Select-Object -Last 5'
+    const approval = bash(`$env:PYTHONUTF8=1; ${command} | ${filter}`, [command, filter])
+    const ctx = {
+      mode: 'auto',
+      platform: 'win32' as const,
+      ask: ['Bash(Select-Object:*)'],
+      allow: ['Bash(uv:*)']
+    }
+    expect(hostPrecheck(approval, ctxWith(ctx))).toMatchObject({ kind: 'user-ask' })
+    expect(hostPrecheck(approval, ctxWith({ ...ctx, deny: ['Bash(python:*)'] }))).toEqual({
+      kind: 'deny',
+      rule: 'Bash(python:*)'
+    })
+  })
   it.each(['deny', 'ask'] as const)(
     'enforces a %s on the PowerShell stdin receiver before the judge',
     (tier) => {

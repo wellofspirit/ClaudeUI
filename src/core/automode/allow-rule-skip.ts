@@ -70,6 +70,7 @@ export type AllowSkipAction =
       command: string
       workdir?: string
       opencodeResources?: readonly string[]
+      defaultPowerShell?: true
     }
   | { kind: 'webfetch'; url: string }
   /** cli.js's `WebSearch` takes no specifier: a bare rule only. */

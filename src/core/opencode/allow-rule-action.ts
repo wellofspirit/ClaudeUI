@@ -10,6 +10,27 @@ import type { AllowSkipAction } from '../automode/allow-rule-skip'
 import { isShellToolName } from '../automode/shell-lexical'
 import { opencodeMcpKey, sanitizeMcpName } from './permission-compiler'
 import { isV2BuiltinAction } from './permission-keys'
+import type { OpencodeClient } from './OpencodeClient'
+
+/** The bare filter has the same scanner resources on Bash. Windows falls back
+ * to Git Bash or cmd when PowerShell is unavailable (shell/select.ts). */
+export async function defaultPowerShellAvailable(
+  client: Pick<OpencodeClient, 'call' | 'getConfig'>
+): Promise<boolean> {
+  const opts = { timeoutMs: 1500 }
+  const [entries, shells] = await Promise.all([
+    client.getConfig(opts),
+    client.call('config.shells', opts)
+  ])
+  const docs = entries.filter((d) => d.type === 'document')
+  const first = shells[0]
+  return (
+    docs.length > 0 &&
+    docs.every((d) => d.info.shell === undefined) &&
+    first?.acceptable === true &&
+    /[\\/](?:pwsh|powershell)\.exe$/i.test(first.path)
+  )
+}
 
 export function opencodeAllowRuleAction(
   approval: Pick<PendingApproval, 'toolName' | 'patterns' | 'input'>,
@@ -34,7 +55,7 @@ export function opencodeAllowRuleAction(
         ...(dir ? { workdir: dir } : {}),
         // Only the permission event's resources are evidence. In particular,
         // input.shell/input.opencodeResources cannot select a shell reading.
-        ...(command.startsWith("@'\n") || command.startsWith("@'\r\n")
+        ...(/^(?:@'\r?\n|\$env:|uv[ \t]+run[ \t]+)/i.test(command)
           ? { opencodeResources: [...patterns] }
           : {})
       }

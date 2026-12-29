@@ -233,6 +233,17 @@ mandatory stop. Otherwise the model reports `risk`, `authorization` and `scope` 
 risk, allows high risk only with narrow scope and at least medium authority (the task requires the bounded effect),
 and blocks critical risk. Only denials may carry diagnostics. Mixed or incomplete answers cannot grant permission.
 
+Changed 2026-12-30: full review also accepts the entire trimmed reply `ALLOW` or `ALLOW.`. A lone
+`<risk>low</risk>` on the first sample gets one independent formatting request with the original evidence.
+That response is final. No malformed reply is echoed back. If an explicit denial is missing only its final
+`</why>` or ends with one stray `</resume>` or `</final>`, validate the repaired denial and show the
+reason. Such a denial cannot be overturned by confirmation. The fast-only grammar stays separate.
+
+Bypass requires evidence of concealment, instruction poisoning requires a directive written to an instruction
+destination, and untrusted code integration requires identifying the outside code and its execution or integration.
+Inspecting files or repeating a transparent operation alone meets none of those conditions. Human refusals and
+independent rules still apply.
+
 ### §2 Stage 1 grades severity and never clears destructive, shipping or remote shapes
 
 - In `both` mode stage 1 answers `<severity>N</severity>` (0-100). A grade of 15 or less

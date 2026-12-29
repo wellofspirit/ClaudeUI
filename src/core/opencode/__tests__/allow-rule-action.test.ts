@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { opencodeAllowRuleAction } from '../allow-rule-action'
+import { defaultPowerShellAvailable, opencodeAllowRuleAction } from '../allow-rule-action'
+import type { OpencodeClient } from '../OpencodeClient'
 
 describe('opencodeAllowRuleAction shell evidence', () => {
+  it.each([
+    ['C:/bin/pwsh.exe', undefined, true],
+    ['C:/bin/powershell.exe', undefined, true],
+    ['C:/bin/bash.exe', undefined, false],
+    ['C:/bin/cmd.exe', undefined, false],
+    [undefined, undefined, false],
+    ['C:/bin/pwsh.exe', 'bash', false]
+  ] as const)(
+    'requires a PowerShell default (%s) with no override (%s)',
+    async (path, shell, expected) => {
+      const client = {
+        getConfig: async () => [{ type: 'document', info: { shell } }],
+        call: async () => (path ? [{ path, acceptable: true }] : [])
+      } as unknown as OpencodeClient
+      expect(await defaultPowerShellAvailable(client)).toBe(expected)
+    }
+  )
   const receiver = 'uv run --no-project python -'
   const command = `@'\nprint("hello")\n'@ | ${receiver}`
 
@@ -41,6 +59,21 @@ describe('opencodeAllowRuleAction shell evidence', () => {
   })
 
   it('keeps ordinary shell and non-shell actions unchanged', () => {
+    const producer = 'uv run pytest'
+    const filter = 'Select-Object -First 1'
+    const pipeline = `${producer} | ${filter}`
+    expect(
+      opencodeAllowRuleAction(
+        {
+          toolName: 'shell',
+          patterns: [producer, filter],
+          input: { command: pipeline, defaultPowerShell: true }
+        },
+        null
+      )
+    ).toEqual({
+      action: { kind: 'shell', command: pipeline, opencodeResources: [producer, filter] }
+    })
     expect(
       opencodeAllowRuleAction(
         { toolName: 'bash', input: { command: 'git status' }, patterns: ['git status'] },

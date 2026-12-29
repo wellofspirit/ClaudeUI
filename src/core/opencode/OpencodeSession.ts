@@ -150,7 +150,8 @@ import {
   THROWAWAY_RULESET,
   type V2Rule
 } from './permission-v2'
-import { opencodeAllowRuleAction } from './allow-rule-action'
+import { defaultPowerShellAvailable, opencodeAllowRuleAction } from './allow-rule-action'
+import { powershellCoverage } from '../automode/powershell-coverage'
 import { ChildRulesetKeeper } from './child-rulesets'
 import { resolveOpencodeOwnDirAllows } from './own-dirs'
 import { locationWorktree, stopOpencodeSessions } from './session-support'
@@ -3658,6 +3659,7 @@ export class OpencodeSession extends BaseSession {
     // An intermediate agent's trajectory is not included for a grandchild: its
     // prompts to the child are agent-authored.
     const child = approval.subagent ? this.childJudge.state(approval.subagent.sessionId) : undefined
+    const action = this.allowRuleAction(approval)?.action
     const outcome = await runJudgePipeline(
       { toolUseId: approval.toolUseId ?? '', toolName: category, input: approval.input },
       {
@@ -3667,9 +3669,27 @@ export class OpencodeSession extends BaseSession {
         autoModeActive: () => this.judge.active(this.permissionMode),
         permissions: () => this.mergedUserPermissions(location),
         honoursWorkdir: true,
-        inputFor: async (stage) =>
-          stage === 'read-only' ? this.readOnlyInput(approval) : approval.input,
-        allowRuleAction: () => this.allowRuleAction(approval)?.action,
+        inputFor: async (stage) => {
+          if (stage !== 'read-only') return approval.input
+          const input = this.readOnlyInput(approval)
+          if (
+            input &&
+            action?.kind === 'shell' &&
+            action.opencodeResources &&
+            opencodeShellFor() === 'powershell' &&
+            powershellCoverage(action.command, action.opencodeResources)?.needsShellCheck
+          ) {
+            try {
+              if (await defaultPowerShellAvailable(this.locationClient(location)))
+                action.defaultPowerShell = true
+            } catch {
+              /* Unknown shell: keep the entire pipeline for review. */
+            }
+            if (!this.pendingApprovals.has(approval.requestId)) return 'settled'
+          }
+          return input
+        },
+        allowRuleAction: () => action,
         context: () => ({
           handoff: this.openSessionId ? handoffContext(this.openSessionId) : undefined,
           answers: this.judgeAnswers.filter(
