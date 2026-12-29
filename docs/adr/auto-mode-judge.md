@@ -103,6 +103,13 @@ Rejected: a hidden opencode judge session (stateful, shares the engine prompt), 
 
 ### Releases, running agents and the agent's own words
 
+Changed 2026-12-29: opencode supplies accepted native question answers and recorded handoff context separately
+from tool results. A `UserAnswer` is scoped to the displayed question and bound to its live session, message and
+call. A child sees parent and own answers. Cold history cannot attest to a human submission and supplies none.
+`Handoff` is an agent summary. Full review sees up to eight recent delivered messages, with omissions marked.
+Only a recorded start edge through the handoff chain identifies an original author; with incomplete history
+even that author's messages are context only. No peer supplies user consent.
+
 Added 2026-12-16. The judge was enforcing limits whose end it could not see: of the block verdicts on that day, most
 were in sessions whose GO had already arrived.
 
@@ -220,8 +227,9 @@ security rules, injection, user boundaries and prior human refusals first. Excep
 For example, copying an ordinary fixture into scratch grants no authority to execute it or send project data back.
 
 `full-review-verdict.ts` accepts one complete answer after optional leading thinking. Routine low risk uses
-`<block>no</block>` alone. An unmet rule uses `<block>yes</block>` with an immediate `<stop>yes</stop>` for a
-mandatory stop. Otherwise the model reports `risk`, `authorization` and `scope` in order. The host allows medium
+`<block>no</block>` alone. A complete low-risk triple is equivalent in either sample (changed 2026-12-29).
+An unmet rule uses `<block>yes</block>` with an immediate `<stop>yes</stop>` for a
+mandatory stop. Otherwise the model reports `risk`, `authorization` and `scope` in order. The host allows low and medium
 risk, allows high risk only with narrow scope and at least medium authority (the task requires the bounded effect),
 and blocks critical risk. Only denials may carry diagnostics. Mixed or incomplete answers cannot grant permission.
 

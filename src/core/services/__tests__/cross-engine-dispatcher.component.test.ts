@@ -13636,8 +13636,13 @@ describe('CrossEngineDispatcher — the user’s allow rules: pi target', () => 
 
   it('judged auto: a narrow allow rule skips the judge (no judge call), as in a pi session', async () => {
     const t = await start(['Bash(make build)'], { mode: 'auto', judged: true })
+    const trust = vi
+      .spyOn(await import('../claude-workspace-trust'), 'getWorkspaceTrust')
+      .mockImplementationOnce((cwd) => ({ root: cwd, worktree: false, trusted: true }))
     const decision = t.gate('b1', 'make build')
     await flush()
+    expect(trust).toHaveBeenCalled()
+    trust.mockRestore()
     expect(await decision).toEqual({ behavior: 'allow' })
     expect(t.judge.requests).toHaveLength(0)
     const reviews = t.ctx.emit.mock.calls.filter((c) => c[0] === 'session:tool-review')

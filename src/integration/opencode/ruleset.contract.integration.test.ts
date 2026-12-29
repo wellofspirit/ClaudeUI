@@ -27,6 +27,8 @@ import {
   NOTES_FILE,
   OPAQUE_COMMAND,
   SHELL_COMMAND,
+  STDIN_LITERAL,
+  STDIN_RECEIVER,
   messageText,
   type FixtureProvider
 } from './harness/fixture-provider'
@@ -111,6 +113,26 @@ describeV2('opencode 2.x contract: compiled session rulesets', () => {
       body: { decision: 'once' }
     })
     expect((await r.feed.waitForTurnEnd(id, from)).type).toBe('session.execution.succeeded')
+  })
+
+  it('distinguishes a PowerShell literal from a POSIX pipeline before execution', async () => {
+    const r = rig()
+    const id = await create(r, session('auto').rules)
+    const from = r.feed.mark()
+    await r.api.ok('session.prompt', {
+      params: { sessionID: id },
+      body: { text: `[shellstdin] ${nonce('stdin')}` }
+    })
+    const asked = await r.feed.waitFor('permission.asked', { sessionID: id, after: from })
+    await r.api.ok('session.permission.reply', {
+      params: { sessionID: id, requestID: asked.data.id },
+      body: { decision: 'reject' }
+    })
+    expect(asked.data).toMatchObject({
+      action: 'shell',
+      resources: process.platform === 'win32' ? [STDIN_RECEIVER] : [STDIN_LITERAL, STDIN_RECEIVER]
+    })
+    expect((await r.feed.waitForTurnEnd(id, from)).type).toBe('session.execution.interrupted')
   })
 
   it('(c) a narrow user deny: the tool stays offered, the call fails `permission.rejected`, no ask', async () => {

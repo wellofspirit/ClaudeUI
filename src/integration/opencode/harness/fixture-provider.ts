@@ -119,6 +119,8 @@ export const SLOW_CHUNKS = 30
 /** What a `[handback]` prompt reports. */
 export const HAND_BACK_REPORT = 'contract report from the target'
 export const SHELL_COMMAND = 'echo contract-tool-ran'
+export const STDIN_RECEIVER = 'uv run --no-project python -'
+export const STDIN_LITERAL = "@'\nprint('fixture')\n'@"
 /** `[shellbg]`'s command: long enough that the child's round ends before it. */
 export const SHELL_BG_COMMAND = 'sleep 3; echo contract-bg-done'
 /** `[shelltimeout]`'s command: outlives its 1 s timeout, so it moves to the background. */
@@ -337,6 +339,12 @@ export async function startFixtureProvider(
           res,
           tools.find((tool) => tool === 'shell'),
           { command: PROTO_COMMAND, description: 'contract proto' }
+        )
+      if (text.includes('[shellstdin]'))
+        return streamToolCall(
+          res,
+          tools.find((tool) => tool === 'shell'),
+          { command: `${STDIN_LITERAL} | ${STDIN_RECEIVER}`, description: 'contract literal stdin' }
         )
       if (text.includes('[shellopaque]'))
         return streamToolCall(

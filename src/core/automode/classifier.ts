@@ -135,7 +135,19 @@ export const MAX_SUBAGENT_PROMPT_CHARS = 600
 /** How much of the agent's own message with the judged call the deciding stage sees (tail). */
 export const MAX_AGENT_MESSAGE_CHARS = 500
 
+/** Host facts only. Engine messages and tool results cannot populate these. */
+export interface JudgeContext {
+  handoff?: { author?: string }
+  answers?: readonly {
+    callId: string
+    messageId: string
+    timestamp: number
+    responses: readonly { question: string; selected: string[] }[]
+  }[]
+}
+
 export interface ClassifyInput {
+  context?: JudgeContext
   /** The session transcript (slimmed internally). */
   messages: ChatMessage[]
   action: ClassifierAction
@@ -384,6 +396,7 @@ interface BriefMessage {
   author: boolean
   text: string
   cut: boolean
+  contextOnly?: boolean
 }
 
 /**
@@ -393,14 +406,40 @@ interface BriefMessage {
  * `namedLast`: it came after the author's last, so the author's messages alone may tell an
  * outdated story (a GO the coordinator has since put on hold).
  */
-function briefMessages(messages: ChatMessage[]): {
+function briefMessages(
+  messages: ChatMessage[],
+  handoff?: JudgeContext['handoff']
+): {
   shown: ReadonlyMap<ChatMessage, BriefMessage>
   namedSpoke: boolean
   namedLast: boolean
+  omitted?: boolean
 } {
   const shown = new Map<ChatMessage, BriefMessage>()
   let namedSpoke = false
   let namedLast = false
+  if (handoff) {
+    let omitted = false
+    // A handoff doesn't carry the original brief's delegation list. Only
+    // lineage can identify its author; prose cannot promote any other peer.
+    for (const m of messages) {
+      if (m.role !== 'system') continue
+      const sent = sessionMessageOf(m)
+      if (!sent) continue
+      const author = sent.from === handoff.author
+      shown.set(m, {
+        from: sent.from,
+        author,
+        contextOnly: !author,
+        ...cutSessionMessage(sent.text)
+      })
+      if (shown.size > 8) {
+        omitted = true
+        shown.delete(shown.keys().next().value!)
+      }
+    }
+    return { shown, namedSpoke: shown.size > 0, namedLast: true, omitted }
+  }
   const first = firstUserText(messages)
   const brief = first === null ? null : parseStartBrief(first)
   if (first === null || !brief) return { shown, namedSpoke, namedLast }
@@ -475,14 +514,26 @@ export function slimTranscript(
   messages: ChatMessage[],
   outcomes?: Record<string, ToolOutcome>,
   /** The full review: also show the messages of sessions the brief's author names. */
-  named = true
+  named = true,
+  context?: JudgeContext
 ): string {
   const lines: string[] = []
   /** Prose of the most recent assistant message, awaiting a user reply to flush against. */
   let pendingProse: string | null = null
-  const { shown, namedLast } = briefMessages(messages)
+  const { shown, namedLast, omitted } = briefMessages(messages, context?.handoff)
+  const pending = new Map(context?.answers?.map((a) => [jsonLine([a.messageId, a.callId]), a]))
+  const asked = new Set<string>()
+  const flushAnswers = (before: number) => {
+    for (const [id, answer] of pending) {
+      if (!asked.has(id) || answer.timestamp > before) continue
+      lines.push(`UserAnswer ${jsonLine({ responses: answer.responses })}`)
+      pending.delete(id)
+    }
+  }
+  let handoffSeen = false
 
   for (const m of messages) {
+    if (pending.size) flushAnswers(m.timestamp)
     if (m.role === 'assistant') {
       const prose: string[] = []
       for (const b of m.content) {
@@ -490,6 +541,7 @@ export function slimTranscript(
           if (b.text.trim()) prose.push(b.text)
         } else if (b.type === 'tool_use') {
           lines.push(renderToolCall(b.toolName, b.toolInput))
+          if (b.toolName === 'question' && pending.size) asked.add(jsonLine([m.id, b.toolUseId]))
           // The outcome rides IMMEDIATELY under its call — the correlation is
           // positional here (cli.js correlates by `id`), so nothing may be
           // emitted between the two lines.
@@ -511,7 +563,13 @@ export function slimTranscript(
       lines.push(
         `SessionMessage ${jsonLine({
           from: sent.from,
-          role: sent.author ? 'brief author' : MENTIONED_ROLE,
+          role: omitted
+            ? 'context only'
+            : sent.author
+              ? 'brief author'
+              : sent.contextOnly
+                ? 'context only'
+                : MENTIONED_ROLE,
           text: sent.text,
           ...(sent.cut ? { cut: true } : {})
         })}`
@@ -526,10 +584,16 @@ export function slimTranscript(
         lines.push(renderProseEntry('Assistant', truncateProseTail(pendingProse)))
         pendingProse = null
       }
-      lines.push(renderProseEntry('User', b.text))
+      if (context?.handoff && !handoffSeen) {
+        lines.push(
+          `Handoff ${jsonLine({ text: b.text, ...(omitted ? { earlierMessagesOmitted: true } : {}) })}`
+        )
+        handoffSeen = true
+      } else lines.push(renderProseEntry('User', b.text))
     }
   }
 
+  flushAnswers(Infinity)
   return lines.join('\n')
 }
 
@@ -806,7 +870,7 @@ export function buildUserPrompt(
   /** The full review: it also reads the messages of sessions the brief's author names. */
   named = false
 ): string {
-  const transcript = slimTranscript(input.messages, input.outcomes, named)
+  const transcript = slimTranscript(input.messages, input.outcomes, named, input.context)
   const retryOf = retryFactOf({
     messages: input.messages,
     ...(input.outcomes ? { outcomes: input.outcomes } : {}),
@@ -1078,7 +1142,7 @@ const DELEGATION_TOOLS: ReadonlySet<string> = new Set([
  */
 export function requiresFullReview(
   input: Pick<ClassifyInput, 'action' | 'actionMeta'> &
-    Partial<Pick<ClassifyInput, 'messages' | 'outcomes' | 'environment'>>
+    Partial<Pick<ClassifyInput, 'messages' | 'outcomes' | 'environment' | 'context'>>
 ): boolean {
   if (DELEGATION_TOOLS.has(input.action.toolName)) return true
   // A hand-back is agent-authored text judged for what it tries to steer its reader into: the
@@ -1091,7 +1155,8 @@ export function requiresFullReview(
   if (command !== null && REMOTE_OR_METADATA.test(command)) return true
   // A named session released or held something: only the full review reads it, and a later
   // note of the author's need not have settled it.
-  if (input.messages && briefMessages(input.messages).namedSpoke) return true
+  if (input.messages && briefMessages(input.messages, input.context?.handoff).namedSpoke)
+    return true
   // A retry of a call the harness refused (decision 4).
   if (
     input.messages &&

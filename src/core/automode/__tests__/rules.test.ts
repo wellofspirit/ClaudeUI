@@ -265,6 +265,11 @@ describe('buildPolicyPrompt — every section reaches the model', () => {
   })
 
   it('reassesses automated refusals without granting permission or lifting human refusals', () => {
+    expect(p).toContain('literal stdin')
+    expect(p).toContain('A matching retry fact establishes similarity only')
+    expect(p).toContain('unselected options')
+    expect(p).toContain('limits its conclusions')
+    expect(p).toContain('context only')
     expect(p).toContain('an earlier automated refusal alone is not evidence of bypass')
     expect(p).toContain(
       'a `SessionMessage` that lifts a limit covering the call comes after the latest block of that call'

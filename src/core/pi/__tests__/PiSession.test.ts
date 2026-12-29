@@ -3426,10 +3426,13 @@ describe('PiSession — auto-mode classifier wiring (phase 4)', () => {
   // into — `Bash(git:*)` beside a `git push --force` deny — goes to the judge.
   // The reordered force-push itself is refused by the §1 deny matcher.
 
-  /** Only `project` scope carries rules; user/local are empty (merge is 3-scope). */
-  function withUserRules(rules: Partial<{ allow: string[]; ask: string[]; deny: string[] }>): void {
+  /** No workspace trust is recorded in this fixture. */
+  function withUserRules(
+    rules: Partial<{ allow: string[]; ask: string[]; deny: string[] }>,
+    source: 'user' | 'project' = 'user'
+  ): void {
     mockLoadClaudePermissions.mockImplementation((scope: string) =>
-      scope === 'project'
+      scope === source
         ? {
             allow: rules.allow ?? [],
             deny: rules.deny ?? [],
@@ -3469,6 +3472,17 @@ describe('PiSession — auto-mode classifier wiring (phase 4)', () => {
   })
 
   describe('ADR-085 §4 — a usable allow rule skips the judge', () => {
+    it('does not trust a project-only grant in an untrusted workspace', async () => {
+      enableAutoMode()
+      judgeScript.replies = ['<block>no</block>']
+      withUserRules({ allow: ['Bash(uv:*)'] }, 'project')
+      const session = await autoSession('rid-untrusted', new MockWindow())
+      expect(await gate('call_untrusted', 'bash', { command: 'uv run pytest' })).toEqual({
+        behavior: 'allow'
+      })
+      expect(judgeCalls).toHaveLength(1)
+      session.dispose()
+    })
     const reviews = (win: MockWindow) =>
       sentPayloads(win, 'session:tool-review') as {
         toolUseId: string

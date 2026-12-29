@@ -4800,6 +4800,61 @@ describe('auto mode: subagent children are judged with their own context (ADR-08
     await pause()
   }
 
+  it.each(['answered', 'dismissed', 'failed', 'unrelated', 'stale'] as const)(
+    'passes only accepted question answers to the judge: %s',
+    async (status) => {
+      await autoTurn()
+      if (status === 'failed') h.client.replyForm.mockRejectedValueOnce(new Error('expired'))
+      h.feed.push(
+        step(SID, MSG, Date.now()),
+        ...called(SID, MSG, 'call_q', 'question', { questions: [{ question: 'Scope?' }] }),
+        event('form.created', {
+          form: {
+            id: 'frm_scope',
+            sessionID: SID,
+            title: 'Scope',
+            metadata: {
+              kind: status === 'unrelated' ? 'other' : 'question',
+              tool: { messageID: status === 'stale' ? 'other' : MSG, id: 'call_q' }
+            },
+            fields: [
+              {
+                key: 'q0',
+                type: 'string',
+                description: 'Scope?',
+                options: [{ label: 'Local files', value: 'internal' }],
+                custom: true
+              }
+            ]
+          }
+        })
+      )
+      await vi.waitFor(() => expect(cardFor('frm_scope')).toBeDefined())
+      session!.resolveApproval('frm_scope', status === 'dismissed' ? 'deny' : 'allow', {
+        'Scope?': 'Local files'
+      })
+      await flush()
+      h.feed.push(...shellAsk(SID, MSG, 'per_next', 'call_next', 'git status SCOPE-MARK'))
+      await vi.waitFor(() => expect(judgeAbout('SCOPE-MARK')).toBeDefined())
+      const prompt = judgeAbout('SCOPE-MARK')!
+      if (status === 'answered') {
+        expect(prompt).toContain(
+          'UserAnswer {"responses":[{"question":"Scope?","selected":["Local files"]}]}'
+        )
+        h.feed.push(...spawn('ses_scope', 'call_scope', 'explore'))
+        await flush()
+        h.feed.push(
+          ...shellAsk('ses_scope', 'msg_child', 'per_child', 'call_check', 'git status CHILD-SCOPE')
+        )
+        await vi.waitFor(() =>
+          expect(judgeAbout('CHILD-SCOPE')).toContain(
+            'UserAnswer {"responses":[{"question":"Scope?","selected":["Local files"]}]}'
+          )
+        )
+      } else expect(prompt).not.toContain('UserAnswer ')
+    }
+  )
+
   it('a child ask is judged on the parent transcript, its queued user turns and ONLY that child’s trajectory, in time order', async () => {
     await autoTurn()
     h.feed.push(...spawn('ses_a', 'call_a', 'explore'), ...spawn('ses_b', 'call_b', 'explore'))

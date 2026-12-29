@@ -2086,6 +2086,7 @@ describe('approvals', () => {
           sessionID: SID,
           form: {
             formID: 'frm_1',
+            questionCall: { callId: 'call_q', messageId: MSG },
             fields: [
               { key: 'q0', multiSelect: false, values: { Apple: 'Apple', Banana: 'Banana' } },
               { key: 'q1', multiSelect: true }

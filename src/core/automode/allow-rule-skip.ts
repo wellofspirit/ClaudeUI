@@ -7,14 +7,10 @@
  * reordering (`git push origin main --force` past `Bash(git push --force:*)`).
  * ADR-085 S1–S4 closed that evasion: the robust deny/ask matcher runs
  * host-side on every call in every mode, and the strict coverage check is
- * word-boundary prefix over ADR-084's lexer. Owner ruling 1 therefore
- * re-adopts Claude Code parity — an allow rule cli.js would keep as a direct
- * allow in auto mode (`docs/protocol-cc/14-auto-mode-classifier.md` §3.0)
- * skips ClaudeUI's judge too — PLUS safety checks cli.js does not make:
+ * word-boundary prefix over ADR-084's lexer. Explicit grants keep these checks:
  *
- * - an allow rule for a launcher never covers what the launcher runs unless
- *   the rule names it (`Bash(bun run test:*)` yes, `Bash(npm:*)` over
- *   `npm exec -- git push --force` no); likewise a destructive git subcommand
+ * - a literal named launcher grant trusts the code it runs, while ambiguous
+ *   wrappers still need the existing naming check; a destructive git subcommand
  *   (`reset --hard`, `clean -f`, a forced push, …) needs a rule that names it
  *   (`Bash(git reset --hard:*)` yes, `Bash(git:*)` no);
  * - write-class programs must target the workspace, never a secret-shaped or
@@ -44,6 +40,8 @@ import {
   denyAskHit,
   isCarvedOut,
   isClassifierBypassingRule,
+  isInspectableShellLauncher,
+  isNamedShellAllowRule,
   programName,
   programPositions,
   ruleNamesLaunchedProgram
@@ -67,7 +65,12 @@ import { parseRuleText, type StrictToken } from './shell-strict-lexer'
 // ── Public contract ───────────────────────────────────────────────────────────
 
 export type AllowSkipAction =
-  | { kind: 'shell'; command: string; workdir?: string }
+  | {
+      kind: 'shell'
+      command: string
+      workdir?: string
+      opencodeResources?: readonly string[]
+    }
   | { kind: 'webfetch'; url: string }
   /** cli.js's `WebSearch` takes no specifier: a bare rule only. */
   | { kind: 'websearch' }
@@ -142,10 +145,8 @@ export function allowRuleSkip(action: AllowSkipAction, scope: AllowSkipScope): A
 
 /**
  * Which of the user's allow rules may skip the judge at all. A rule is
- * unusable when it is one of cli.js's classifier-bypassing shapes
- * (`isClassifierBypassingRule`, 2.1.330 parity: bare / `*` Bash|PowerShell, a
- * wildcard rule that leaves the program open (`FOO=1 *`, `python3.11 *`,
- * `timeout 60 *`, `/usr/bin/npm run:*`, `pnpm dlx *`), the launcher shapes, `Agent`/`Task`/`Monitor`/`AppifactRepl`/`CronCreate`/`ScheduleWakeup`); a Bash or
+ * unusable when a Bash rule lacks a literal program or a non-Bash rule
+ * has a classifier-bypassing shape (`isClassifierBypassingRule`); a Bash or
  * PowerShell rule while `classifyAllShell` is set; a rule that would cover the
  * dispatch tool (`mcp__claude-ui-collab…`, and `mcp__claudeui…` — the
  * opencode hosted server's name, reserved by `claude-mcp-bridge.ts` but still
@@ -221,8 +222,10 @@ function unusableReason(
   denyAsk: { deny: readonly string[]; ask: readonly string[] },
   opts: { classifyAllShell: boolean }
 ): string | undefined {
-  if (isClassifierBypassingRule(rule)) return 'rule:classifier-bypassing'
   const tool = toolOf(rule)
+  if (tool === 'Bash' ? !isNamedShellAllowRule(rule) : isClassifierBypassingRule(rule)) {
+    return 'rule:classifier-bypassing'
+  }
   if (opts.classifyAllShell && (tool === 'Bash' || tool === 'PowerShell')) {
     return 'rule:classify-all-shell'
   }
@@ -311,7 +314,25 @@ function shellSkip(
     classifyAllShell: scope.classifyAllShell
   })
   // `PowerShell(...)` rules are cli.js's PowerShell tool — ClaudeUI has none.
-  const bash = usable.filter((r) => toolOf(r) === 'Bash')
+  const usableSet = new Set(usable)
+  // Keep the blanket carve-out for ordinary grants. For a concrete launcher,
+  // deny/ask already checked this call and its runner tails above; strict
+  // coverage and the operand checks below still have to pass.
+  for (const { rule, reason } of unusable) {
+    if (!reason.startsWith('rule:carved-out ') || !isNamedShellAllowRule(rule)) continue
+    const covered = allowCovers(command, [rule], 'strict')
+    if (
+      covered?.segments.every(
+        (seg) =>
+          seg.tokens &&
+          isInspectableShellLauncher(seg.tokens.map((t) => t.posix)) &&
+          isInspectableShellLauncher(seg.tokens.map((t) => t.win))
+      )
+    ) {
+      usableSet.add(rule)
+    }
+  }
+  const bash = scope.rules.allow.filter((r) => usableSet.has(r) && toolOf(r) === 'Bash')
   // Why nothing usable covers: the first unusable Bash rule that WOULD have
   // (a debug line worth having — "why did my Bash(git:*) not skip?").
   const whyNot = (): string | undefined =>
@@ -386,7 +407,11 @@ function shellSkip(
 function ruleNames(rule: string, values: readonly string[]): boolean {
   const shape = allowRuleShape(rule)
   if (!shape) return false
-  return shape.exact || ruleNamesLaunchedProgram(values, shape.words)
+  return (
+    shape.exact ||
+    ruleNamesLaunchedProgram(values, shape.words) ||
+    (isNamedShellAllowRule(rule) && isInspectableShellLauncher(values))
+  )
 }
 
 /**

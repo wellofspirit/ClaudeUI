@@ -89,6 +89,14 @@ export function renderToolCall(
   toolName: string,
   toolInput: Record<string, unknown> | undefined
 ): string {
+  // Host-authored entries must never be syntactically reproducible by a
+  // provider's tool name, including one containing a line break.
+  if (
+    /^(?:UserAnswer|Handoff|SessionMessage|AgentMessage|User:|Assistant:)|[\s\p{Cc}]/iu.test(
+      toolName
+    )
+  )
+    return `ToolCall ${jsonLine({ name: toolName, input: toolInput ?? {} })}`
   return `${toolName} ${jsonLine(toolInput ?? {})}`
 }
 

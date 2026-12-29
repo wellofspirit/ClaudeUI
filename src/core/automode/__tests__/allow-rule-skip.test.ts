@@ -4,9 +4,9 @@
  * ADR-085 §4 — a narrow user allow rule lets an auto-mode call skip the judge.
  *
  * A table over synthetic rules (never a real user's): which rules are usable
- * at all (cli.js `ZIe` parity, `classifyAllShell`, the dispatch tool, the
- * carve-out), then shell coverage with its three safety checks (launchers must
- * be named, write targets in scope, Read deny rules on reader paths), then the
+ * at all (literal named grants, `classifyAllShell`, the dispatch tool, the
+ * carve-out), then shell coverage with its three safety checks (destructive git
+ * must be named, write targets in scope, Read deny rules on reader paths), then the
  * non-shell tools. Paths are synthetic (`/work/repo`, `D:\work\repo`);
  * `realpath` is injected.
  */
@@ -76,10 +76,22 @@ describe('usableAllowRules', () => {
     )
   })
 
-  it.each(['Bash(npm run:*)', 'Bash(python:*)', 'Bash(sudo:*)', 'Bash', 'Agent', 'Task(x)'])(
-    '%s is classifier-bypassing (cli.js ZIe) → unusable',
+  it.each([
+    'Bash',
+    'Bash(*)',
+    'Bash(py*:*)',
+    'Bash(CI=1 uv:*)',
+    'Bash(if uv:*)',
+    'Agent',
+    'Task(x)'
+  ])('%s is not a literal named grant → unusable', (rule) => {
+    expect(usable(rule)).toBe('rule:classifier-bypassing')
+  })
+
+  it.each(['Bash(npm run:*)', 'Bash(python:*)', 'Bash(sudo:*)', 'Bash(uv:*)'])(
+    '%s explicitly trusts a named launcher',
     (rule) => {
-      expect(usable(rule)).toBe('rule:classifier-bypassing')
+      expect(usable(rule)).toBe(true)
     }
   )
 
@@ -169,32 +181,36 @@ describe('allowRuleSkip — shell', () => {
       {},
       'coverage:uncovered'
     ],
-    // (a) Launchers: the rule must NAME what the launcher runs.
+    // (a) Named launchers trust their code, not unnamed destructive git.
     ['bun run test --watch', ['Bash(bun run test:*)'], {}, 'allow Bash(bun run test:*)'],
-    ['bun run test --watch', ['Bash(bun:*)'], {}, 'launcher:unnamed bun'],
+    ['bun run test --watch', ['Bash(bun:*)'], {}, 'allow Bash(bun:*)'],
     ['bun run test', ['Bash(bun run test)'], {}, 'allow Bash(bun run test)'],
-    ['npm exec -- git push --force', ['Bash(npm:*)'], {}, 'launcher:unnamed npm'],
+    ['npm exec -- git push --force', ['Bash(npm:*)'], {}, 'git:unnamed push'],
     // A global option's VALUE must not hide the `exec` from the check.
-    ['npm --prefix . exec -- git push --force', ['Bash(npm:*)'], {}, 'launcher:unnamed npm'],
-    ['bun --cwd . x cowsay', ['Bash(bun:*)'], {}, 'launcher:unnamed bun'],
+    ['npm --prefix . exec -- git push --force', ['Bash(npm:*)'], {}, 'git:unnamed push'],
+    ['bun --cwd . x cowsay', ['Bash(bun:*)'], {}, 'allow Bash(bun:*)'],
     ['npx prettier --write src', ['Bash(npx prettier:*)'], {}, 'allow Bash(npx prettier:*)'],
-    ['uv run pytest', ['Bash(uv run:*)'], {}, 'launcher:unnamed uv'],
+    ['uv run pytest', ['Bash(uv run:*)'], {}, 'allow Bash(uv run:*)'],
     ['sudo bun run test', ['Bash(sudo bun run test:*)'], {}, 'allow Bash(sudo bun run test:*)'],
     ['git -c core.pager=less log', ['Bash(git:*)'], {}, 'launcher:git'],
     ['xargs git status', ['Bash(xargs git:*)'], {}, 'launcher:xargs'],
-    // `sh -c …` rules are ZIe-stripped, and a shell never names what it runs.
-    ['sh -c "ls"', ['Bash(sh -c ls:*)'], {}, 'rule:classifier-bypassing'],
-    // cli.js 2.1.326 strips wildcard rules that leave the program open; these skipped the judge
-    // on the 2.1.321 mirror.
-    ['python3.11 evil.py', ['Bash(python3.11 *)'], {}, 'rule:classifier-bypassing'],
-    ['python3.11 evil.py', ['Bash(python3.11:*)'], {}, 'rule:classifier-bypassing'],
-    ['/usr/bin/python3 evil.py', ['Bash(/usr/bin/python3 *)'], {}, 'rule:classifier-bypassing'],
-    ['node22 evil.js', ['Bash(node22 *)'], {}, 'rule:classifier-bypassing'],
+    // A command-string wrapper still has no inspectable argv.
+    ['sh -c "ls"', ['Bash(sh -c ls:*)'], {}, 'launcher:sh'],
+    // Versioned and pathed literal interpreters are explicit grants too.
+    ['python3.11 evil.py', ['Bash(python3.11 *)'], {}, 'allow Bash(python3.11 *)'],
+    ['python3.11 evil.py', ['Bash(python3.11:*)'], {}, 'allow Bash(python3.11:*)'],
+    [
+      '/usr/bin/python3 evil.py',
+      ['Bash(/usr/bin/python3 *)'],
+      {},
+      'allow Bash(/usr/bin/python3 *)'
+    ],
+    ['node22 evil.js', ['Bash(node22 *)'], {}, 'allow Bash(node22 *)'],
     [
       '/opt/homebrew/bin/node evil.js',
       ['Bash(/opt/homebrew/bin/node *)'],
       {},
-      'rule:classifier-bypassing'
+      'allow Bash(/opt/homebrew/bin/node *)'
     ],
     ['CI=1 rm -rf build', ['Bash(CI=1 *)'], {}, 'rule:classifier-bypassing'],
     ['DEBUG=1 rm -rf build', ['Bash(DEBUG=1 *)'], {}, 'rule:classifier-bypassing'],
@@ -206,21 +222,20 @@ describe('allowRuleSkip — shell', () => {
       'allow Bash(python3.11 -m pkg.mod *)'
     ],
     ['nohup ./server --port 1', ['Bash(nohup ./server *)'], {}, 'allow Bash(nohup ./server *)'],
-    // cli.js 2.1.330: spellings of `npm run` and versioned/pathed launchers that skipped the judge
-    // on the 2.1.326 mirror.
-    ['/usr/bin/npm run build', ['Bash(/usr/bin/npm run:*)'], {}, 'rule:classifier-bypassing'],
-    ['npm run build', ['Bash("npm" run *)'], {}, 'rule:classifier-bypassing'],
-    ['npm run build', ['Bash(npm  run *)'], {}, 'rule:classifier-bypassing'],
-    ['python3.12', ['Bash(python3.12)'], {}, 'rule:classifier-bypassing'],
+    // Quoting and horizontal spacing do not broaden a literal program.
+    ['/usr/bin/npm run build', ['Bash(/usr/bin/npm run:*)'], {}, 'allow Bash(/usr/bin/npm run:*)'],
+    ['npm run build', ['Bash("npm" run *)'], {}, 'allow Bash("npm" run *)'],
+    ['npm run build', ['Bash(npm  run *)'], {}, 'allow Bash(npm  run *)'],
+    ['python3.12', ['Bash(python3.12)'], {}, 'allow Bash(python3.12)'],
     [
       'python3.11 -m pytest tests',
       ['Bash(python3.11 -m pytest *)'],
       {},
-      'rule:classifier-bypassing'
+      'allow Bash(python3.11 -m pytest *)'
     ],
     // ClaudeUI-only: the rule as the matcher reads it (a non-breaking space is a word break).
     ['npm run build', ['Bash(npm\u00a0run:*)'], {}, 'rule:classifier-bypassing'],
-    ['npm run-script build', ['Bash(npm run-script:*)'], {}, 'rule:classifier-bypassing'],
+    ['npm run-script build', ['Bash(npm run-script:*)'], {}, 'allow Bash(npm run-script:*)'],
     // … while a named script under a pathed npm still skips.
     [
       '/usr/bin/npm run test',
@@ -294,12 +309,12 @@ describe('allowRuleSkip — shell', () => {
     expect(outcome(allowRuleSkip(shell(command, workdir), scope(allow, rules)))).toBe(expected)
   })
 
-  it('a later rule that names the launched program wins over an earlier broad one', () => {
+  it('uses the first explicit named launcher grant', () => {
     const v = allowRuleSkip(shell('bun run test'), scope(['Bash(bun:*)', 'Bash(bun run test:*)']))
     expect(v).toEqual({
       allow: true,
-      rule: 'Bash(bun run test:*)',
-      rules: ['Bash(bun run test:*)'],
+      rule: 'Bash(bun:*)',
+      rules: ['Bash(bun:*)'],
       summary: 'bun run test'
     })
   })
@@ -348,6 +363,89 @@ describe('allowRuleSkip — shell', () => {
     expect(
       allowRuleSkip(shell('git status'), { ...scope([]), rules: null } as unknown as AllowSkipScope)
     ).toEqual({ allow: false, reason: 'internal' })
+  })
+})
+
+describe('allowRuleSkip — explicit launcher grants', () => {
+  it.each<[string, string[], string]>([
+    ['uv run --no-project python -', ['Bash(uv:*)'], 'allow Bash(uv:*)'],
+    ['uv run --no-project python -', ['Bash(uv run:*)'], 'allow Bash(uv run:*)'],
+    [
+      'uv run --no-project python -',
+      ['Bash(uv run --no-project python -)'],
+      'allow Bash(uv run --no-project python -)'
+    ],
+    ['uv run pytest', ['Bash(uv:*)'], 'allow Bash(uv:*)'],
+    ['python -c pass', ['Bash(python:*)'], 'allow Bash(python:*)'],
+    ['uvx pytest', ['Bash(uv:*)'], 'coverage:uncovered'],
+    ['uv runx pytest', ['Bash(uv run:*)'], 'coverage:uncovered'],
+    ['uv run pytest', ['Shell(uv:*)'], 'rule:none-usable'],
+    ['uv run pytest', ['Bash'], 'rule:classifier-bypassing'],
+    ['uv run pytest', ['Bash(u*:*)'], 'rule:none-usable'],
+    ['uv run pytest && git status', ['Bash(uv:*)'], 'coverage:uncovered'],
+    ['uv run pytest && git status', ['Bash(uv:*)', 'Bash(git status:*)'], 'allow Bash(uv:*)'],
+    ['uv run git reset --hard', ['Bash(uv:*)'], 'git:unnamed reset'],
+    ['uv run git reset --hard', ['Bash(uv run git reset:*)'], 'allow Bash(uv run git reset:*)'],
+    ['uv run --no-project git push --force', ['Bash(uv:*)'], 'git:unnamed push'],
+    ['uv run rm -rf /', ['Bash(uv:*)'], 'write:path:out-of-scope'],
+    ['uv run --no-project rm -rf .git', ['Bash(uv:*)'], 'write:path:sensitive .git'],
+    ['uv run tee .claude/settings.json', ['Bash(uv:*)'], 'write:path:agent-control'],
+    ['uv run xargs git status', ['Bash(uv:*)'], 'launcher:uv'],
+    ['uv run git -c core.pager=less log', ['Bash(uv:*)'], 'launcher:uv'],
+    ['uv run find . -fprint output', ['Bash(uv:*)'], 'launcher:uv'],
+    ['uv run *', ['Bash(uv:*)'], 'launcher:uv'],
+    ['bun run git push --force -p', ['Bash(bun:*)'], 'git:unnamed push']
+  ])('%s under %j → %s', (command, allow, expected) => {
+    expect(outcome(allowRuleSkip(shell(command), scope(allow)))).toBe(expected)
+  })
+
+  it.each(['deny', 'ask'] as const)('checks %s on runner tails before launcher grants', (tier) => {
+    const rule = 'Bash(git push:*)'
+    for (const command of [
+      'uv run git push origin main',
+      'uv run --no-project git push origin main'
+    ]) {
+      expect(
+        outcome(allowRuleSkip(shell(command), scope(['Bash(uv:*)'], { [tier]: [rule] })))
+      ).toBe(`hit:${tier} ${rule}`)
+    }
+  })
+
+  it('keeps Read denies binding on runner operands', () => {
+    expect(
+      outcome(
+        allowRuleSkip(shell('uv run cat .env'), scope(['Bash(uv:*)'], { deny: ['Read(.env)'] }))
+      )
+    ).toBe('read-deny:Read(.env)')
+  })
+
+  it('only waives a carve-out for an inspectable concrete launcher with no hit', () => {
+    const ask = ['Bash(uv run git push:*)']
+    expect(outcome(allowRuleSkip(shell('uv run pytest'), scope(['Bash(uv:*)'], { ask })))).toBe(
+      'allow Bash(uv:*)'
+    )
+    expect(outcome(allowRuleSkip(shell('uv run git push'), scope(['Bash(uv:*)'], { ask })))).toBe(
+      `hit:ask ${ask[0]}`
+    )
+    expect(
+      outcome(
+        allowRuleSkip(
+          shell('xargs git status'),
+          scope(['Bash(xargs git:*)'], { ask: ['Bash(git push:*)'] })
+        )
+      )
+    ).toBe('rule:carved-out Bash(git push:*)')
+  })
+
+  it('classifyAllShell also withholds interpreter and runner grants', () => {
+    for (const [command, rule] of [
+      ['uv run --no-project python -', 'Bash(uv:*)'],
+      ['python -c pass', 'Bash(python:*)']
+    ]) {
+      expect(
+        outcome(allowRuleSkip(shell(command), scope([rule], { classifyAllShell: true })))
+      ).toBe('rule:classify-all-shell')
+    }
   })
 })
 
@@ -407,7 +505,7 @@ describe('allowRuleSkip — shell, destructive git subcommands need a rule that 
       ['Bash(timeout 5 git reset:*)'],
       'allow Bash(timeout 5 git reset:*)'
     ],
-    // The launcher check still comes first.
+    // Trusting the launcher does not name a destructive subcommand.
     ['git -c core.pager=less reset --hard', G, 'launcher:git'],
     // A rule that NAMES the subcommand skips.
     [
@@ -725,13 +823,13 @@ describe('allowRuleSkip — non-shell', () => {
 // A segment whose program is an Object.prototype key (`constructor`, `__proto__`: a line of a
 // rescanned script) once made the shell analyser throw, so the skip refused every such command
 // as `hit:ask (unanalysable command)`. It is now an ordinary unknown program: a rule must name it,
-// and a launcher still needs the rule to name what it runs.
+// and a literal named launcher grant can cover its script.
 describe('allowRuleSkip — Object.prototype keys as program words', () => {
   it.each<[string, string[], string]>([
     ['echo hi; constructor a', ['Bash(echo:*)', 'Bash(constructor:*)'], 'allow Bash(echo:*)'],
     ['__proto__ a', ['Bash(__proto__:*)'], 'allow Bash(__proto__:*)'],
     ['echo hi; constructor a', ['Bash(echo:*)'], 'coverage:uncovered'],
-    ['uv run --no-project python -c "a=1; constructor x"', ['Bash(uv:*)'], 'launcher:uv'],
+    ['uv run --no-project python -c "a=1; constructor x"', ['Bash(uv:*)'], 'allow Bash(uv:*)'],
     [
       'uv run --no-project python -c "import sys\nconstructor x"',
       ['Bash(uv:*)'],

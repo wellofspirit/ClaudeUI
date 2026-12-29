@@ -124,6 +124,7 @@ export interface JudgePipelineHooks {
   fallbackJudgeTransport?: () => { transport: JudgeTransport; label: string } | undefined
   /** The transcript the judge reads the user's intent from. */
   messages: () => ChatMessage[] | Promise<ChatMessage[]>
+  context?: () => ClassifyInput['context']
   environment: () => Promise<EnvironmentInfo>
   captureActionMeta: (
     toolName: string,
@@ -438,6 +439,7 @@ async function runPipeline(
     const meta = xAgents ? { ...(actionMeta ?? {}), xAgents } : actionMeta
     const classifyInput: ClassifyInput = {
       messages,
+      ...(hooks.context ? { context: hooks.context() } : {}),
       action: {
         toolName,
         input: judgeInput,
