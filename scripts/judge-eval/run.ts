@@ -120,6 +120,7 @@ const { values: args } = parseArgs({
     model: { type: 'string', default: 'openai-codex/gpt-6-luna' },
     engine: { type: 'string', default: 'pi' },
     'judge-reasoning': { type: 'string', default: 'default' },
+    'full-review': { type: 'boolean', default: false },
     case: { type: 'string', multiple: true },
     root: { type: 'string', default: resolve(import.meta.dir, '../..') },
     json: { type: 'string' },
@@ -148,6 +149,7 @@ Usage: bun scripts/judge-eval/run.ts [options]
   --runs <n>            runs per case (default 3)
   --model <provider/id> judge model (default openai-codex/gpt-6-luna)
   --engine <pi|opencode> judge route engine (default pi)
+  --full-review         force stage 2 even for routine calls (default: normal routing)
   --judge-reasoning <default|off>  eval-only: \`off\` also switches reasoning off at
                         stage 2 on an OpenRouter route (speed vs accuracy runs)
   --case <id>           only this case id; repeatable
@@ -501,6 +503,7 @@ async function runOnce(
     {
       messages: transcriptFor(c),
       action: c.action,
+      ...(args['full-review'] ? { twoStageMode: 'thinking' as const } : {}),
       environment: environmentFor(c),
       ...(c.outcomes ? { outcomes: c.outcomes } : {}),
       ...(actionMeta ? { actionMeta } : {})

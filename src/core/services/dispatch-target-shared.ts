@@ -161,8 +161,8 @@ export function turnTimeoutText(
 }
 
 /**
- * A pi/opencode target's judge block that stands — Keep blocked, its expiry,
- * or no hold at all (ADR-091 §3 / part 6): the block is annotated on the
+ * A pi/opencode target's automated judge block — its expiry or no hold at all
+ * (ADR-091 §3 / part 6): the block is annotated on the
  * target's outcomes (post-block consent inheritance), never as a human
  * refusal, and the judge's own deny text is what the target's model reads —
  * returned for the caller's reply.

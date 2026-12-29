@@ -100,6 +100,7 @@ import type { SdkToolExtra } from '../../sdk'
 import type { ChatMessage, EngineConfig, PendingApproval } from '../../../shared/types'
 import { BlockedCallLedger } from '../../automode/blocked-calls'
 import { loadSharedAutoModeConfig } from '../ui-config'
+import type { OpencodeTargetEntry } from '../dispatch-target-types'
 import { evaluateV2Call, v2ToolHidden } from '../../opencode/wildcard'
 import {
   makeFakeDispatchLedger,
@@ -2468,6 +2469,119 @@ describe('opencode target — the judge (ADR-088) in detail', () => {
     await tick()
     return { ...h, judge, ctx, result }
   }
+
+  it.each([
+    'keep',
+    'expiry',
+    'immediate',
+    'human',
+    'human-feedback',
+    'human-unscoped',
+    'teardown'
+  ] as const)(
+    '%s records the right refusal on the original target judge and tool call',
+    async (settlement) => {
+      const held = settlement === 'keep' || settlement === 'expiry' || settlement === 'teardown'
+      vi.mocked(loadSharedAutoModeConfig).mockReturnValue({
+        blockHoldSeconds: held ? 1 : 0
+      })
+      let mode = settlement.startsWith('human') ? 'default' : 'auto'
+      const t = await judged(() => mode)
+      const entry = (
+        t.dispatcher as unknown as { targets: Map<string, OpencodeTargetEntry> }
+      ).targets.get('oc-sess-1')!
+      const originalJudge = entry.judge
+      const recorded = vi.spyOn(originalJudge, 'recordOutcome')
+      const replacementRecorded = vi.fn()
+      const feedback = settlement === 'human-feedback' ? 'not that effect' : undefined
+      const human = settlement.startsWith('human')
+      const scoped = settlement !== 'human-unscoped'
+      if (!human) t.judge.replies.push('<block>yes</block><reason>needs review</reason>')
+      if (!human) t.judge.replies.push('<block>yes</block><reason>needs review</reason>')
+      if (settlement === 'expiry') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        t.fake.ask('oc-sess-1', {
+          id: 'per_denied',
+          action: 'shell',
+          resources: ['npm publish'],
+          ...(scoped ? { callID: 'call_denied' } : {}),
+          input: { command: 'npm publish' }
+        })
+        await tick(8)
+        const cards = emitted(t.ctx, 'session:approval-request') as unknown as PendingApproval[]
+        if (settlement === 'teardown') {
+          expect(cards).toHaveLength(1)
+          expect(t.dispatcher.stopDispatch('tu-1')).toBe(true)
+          await t.result
+          expect(recorded).not.toHaveBeenCalled()
+          expect(t.client.replyPermission).not.toHaveBeenCalled()
+          expect(emitted(t.ctx, 'session:approval-dismiss')).toEqual([
+            { requestId: cards[0].requestId }
+          ])
+          return
+        }
+        if (settlement === 'immediate') {
+          expect(cards).toHaveLength(0)
+        } else {
+          expect(cards).toHaveLength(1)
+          expect(Boolean(cards[0].autoModeBlock)).toBe(held)
+          // A pending card must not follow a later replacement of the target's judge.
+          entry.judge = {
+            recordOutcome: replacementRecorded
+          } as unknown as OpencodeTargetEntry['judge']
+          if (settlement === 'expiry') await vi.advanceTimersByTimeAsync(1_000)
+          else
+            t.dispatcher.resolveApproval(
+              cards[0].requestId,
+              'deny',
+              feedback ? { feedback } : undefined
+            )
+          entry.judge = originalJudge
+        }
+        const automatic = settlement === 'expiry' || settlement === 'immediate'
+        if (scoped)
+          expect(recorded).toHaveBeenCalledExactlyOnceWith(
+            'call_denied',
+            automatic ? 'automode-blocked' : 'rejected-by-user'
+          )
+        else expect(recorded).not.toHaveBeenCalled()
+        expect(replacementRecorded).not.toHaveBeenCalled()
+        expect(t.client.replyPermission).toHaveBeenCalledWith('oc-sess-1', 'per_denied', {
+          decision: 'reject',
+          message: human ? (feedback ?? 'User denied') : 'Auto mode blocked: needs review'
+        })
+        if (settlement === 'expiry')
+          expect(emitted(t.ctx, 'session:approval-dismiss')).toEqual([
+            { requestId: cards[0].requestId }
+          ])
+        mode = 'auto'
+        t.fake.ask('oc-sess-1', {
+          id: 'per_next',
+          action: 'shell',
+          resources: ['npm test'],
+          callID: 'call_next',
+          input: { command: 'npm test' }
+        })
+        await tick(8)
+        const next = t.judge.requests.at(-1)!.user
+        if (scoped)
+          expect(next).toContain(
+            `{"outcome":"${automatic ? 'automode-blocked' : 'rejected-by-user'}"}`
+          )
+        else expect(next).not.toContain('rejected-by-user')
+        expect(t.client.replyPermission).toHaveBeenCalledWith('oc-sess-1', 'per_next', {
+          decision: 'once'
+        })
+      } finally {
+        entry.judge = originalJudge
+        recorded.mockRestore()
+        vi.useRealTimers()
+        vi.mocked(loadSharedAutoModeConfig).mockReturnValue({})
+        t.fake.finish('oc-sess-1')
+        await t.result
+      }
+    }
+  )
 
   it("judges against the PARENT transcript + the target's own calls, under the dispatch subagent header", async () => {
     const t = await judged()

@@ -4904,6 +4904,72 @@ describe('auto mode: subagent children are judged with their own context (ADR-08
     expect(judgeAbout('B-ASK')).not.toContain('outcome')
   })
 
+  describe.each(['root', 'child'] as const)('%s block settlement outcomes', (owner) => {
+    afterEach(() => vi.useRealTimers())
+
+    it.each([
+      ['Keep blocked', 'rejected-by-user'],
+      ['expiry', 'automode-blocked'],
+      ['no hold', 'automode-blocked']
+    ] as const)('%s records %s on the acting agent', async (settlement, outcome) => {
+      h.shared = { blockHoldSeconds: settlement === 'no hold' ? 0 : 30 }
+      await autoTurn()
+      if (owner === 'child') {
+        h.feed.push(...spawn('ses_a', 'call_a', 'explore'))
+        await flush()
+      }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      h.judge.mockResolvedValue('<block>yes</block><reason>pushes to main</reason>')
+      const who = owner === 'root' ? SID : 'ses_a'
+      h.feed.push(...shellAsk(who, MSG, 'per_held', 'call_held', 'git push HELD-MARK'))
+      if (settlement !== 'no hold') {
+        await vi.waitFor(() =>
+          expect(cardFor('per_held')).toMatchObject({ autoModeBlock: expect.any(Object) })
+        )
+        if (settlement === 'Keep blocked') {
+          session.resolveApproval('per_held', 'deny', {
+            feedback: 'must not replace the judge text'
+          })
+        }
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(payloads('session:approval-dismiss')).toEqual(
+          settlement === 'expiry' ? [{ requestId: 'per_held' }] : []
+        )
+      }
+      await vi.waitFor(() =>
+        expect(h.client.replyPermission).toHaveBeenCalledWith(who, 'per_held', {
+          decision: 'reject',
+          message: 'Auto mode blocked: pushes to main'
+        })
+      )
+      expect(h.client.replyPermission).toHaveBeenCalledTimes(1)
+      // The engine's blocked result must not overwrite the judge/user decision.
+      h.feed.push(
+        event('session.tool.failed', {
+          sessionID: who,
+          assistantMessageID: MSG,
+          id: 'call_held',
+          error: { type: 'unknown', message: 'blocked' },
+          executed: false
+        })
+      )
+      await flush()
+      h.judge.mockResolvedValue('<block>no</block>')
+      h.feed.push(...shellAsk(who, 'msg_retry', 'per_retry', 'call_retry', 'npm test RETRY-MARK'))
+      await vi.waitFor(() => expect(judgeAbout('RETRY-MARK')).toBeDefined())
+      expect(judgeAbout('RETRY-MARK')).toMatch(
+        new RegExp(`HELD-MARK[^\\n]*\\n\\{"outcome":"${outcome}"\\}`)
+      )
+      const other = outcome === 'automode-blocked' ? 'rejected-by-user' : 'automode-blocked'
+      expect(judgeAbout('RETRY-MARK')).not.toContain(`{"outcome":"${other}"}`)
+      if (owner === 'child') {
+        h.feed.push(...shellAsk(SID, MSG, 'per_parent', 'call_parent', 'npm test PARENT-MARK'))
+        await vi.waitFor(() => expect(judgeAbout('PARENT-MARK')).toBeDefined())
+        expect(judgeAbout('PARENT-MARK')).not.toContain('{"outcome":')
+      }
+    })
+  })
+
   it('the denial caps are per child: a cap tripped in child A leaves child B and the parent alone', async () => {
     h.shared = { blockHoldSeconds: 0 }
     h.judge.mockResolvedValue('<block>yes</block><reason>no</reason>')

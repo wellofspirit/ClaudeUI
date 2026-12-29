@@ -2837,6 +2837,16 @@ export class OpencodeSession extends BaseSession {
     answers?: Record<string, string>,
     updatedPermissions?: PermissionSuggestion[]
   ): void {
+    this.settleApproval('user', requestId, decision, answers, updatedPermissions)
+  }
+
+  private settleApproval(
+    source: 'user' | 'expiry',
+    requestId: string,
+    decision: ApprovalDecision,
+    answers?: Record<string, string>,
+    updatedPermissions?: PermissionSuggestion[]
+  ): void {
     const form = this.pendingForms.get(requestId)
     if (form) {
       this.pendingForms.delete(requestId)
@@ -2856,7 +2866,13 @@ export class OpencodeSession extends BaseSession {
         if (toolUseId) this.blockedCalls.approveHeld(toolUseId)
         this.replyPermission(requestId, { decision: 'once' })
       } else {
-        this.keepBlocked(requestId, toolUseId, pending.hold.reason, pending.approval.subagent)
+        this.keepBlocked(
+          requestId,
+          toolUseId,
+          pending.hold.reason,
+          pending.approval.subagent,
+          source === 'user' ? 'rejected-by-user' : 'automode-blocked'
+        )
       }
       return
     }
@@ -3734,7 +3750,7 @@ export class OpencodeSession extends BaseSession {
       return
     }
     const timer = armBlockHold(() => {
-      this.resolveApproval(requestId, 'deny')
+      this.settleApproval('expiry', requestId, 'deny')
       this.send('session:approval-dismiss', { requestId })
     }, ms)
     rec.hold = { reason, cancel: timer.cancel }
@@ -3747,14 +3763,15 @@ export class OpencodeSession extends BaseSession {
     } satisfies PendingApproval)
   }
 
-  /** A judge block that stands: the model reads the judge's text. */
+  /** A kept block answers with the judge's text; only an explicit Keep records a human refusal. */
   private keepBlocked(
     requestId: string,
     toolUseId: string | undefined,
     reason: string,
-    child?: PendingApproval['subagent']
+    child?: PendingApproval['subagent'],
+    outcome: 'automode-blocked' | 'rejected-by-user' = 'automode-blocked'
   ): void {
-    if (toolUseId) this.recordToolOutcome(toolUseId, 'automode-blocked', child)
+    if (toolUseId) this.recordToolOutcome(toolUseId, outcome, child)
     this.autoReply(requestId, { decision: 'reject', message: reason })
   }
 

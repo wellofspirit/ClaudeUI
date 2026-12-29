@@ -5,13 +5,11 @@
  * A judge block that trips no denial cap no longer goes straight back to the
  * engine: when the user's hold window ({@link blockHoldMs}, ADR-091 part 6) is
  * above zero, the caller parks the call on its human path with a Keep blocked
- * / Approve anyway card. Unanswered, the hold resolves exactly as Keep blocked
- * once the window has passed, so an unattended session keeps moving. The
- * caller's `onExpire` must run the SAME code path a Keep blocked click does
- * (card withdrawal, the `automode-blocked` outcome and the model's deny text
- * identical), and every other resolution — approve, keep, interrupt,
- * abandonment, teardown — must call `cancel()`. A window of zero holds
- * nothing: the caller denies at once through that same Keep blocked path, and
+ * / Approve anyway card. Expiry withdraws the card and returns the same deny
+ * text as Keep blocked. Only an explicit click records `rejected-by-user`;
+ * expiry and immediate denials record `automode-blocked`. Every resolution
+ * besides expiry — approve, keep, interrupt, abandonment, teardown — must
+ * call `cancel()`. A window of zero holds nothing: the caller denies at once, and
  * the user can approve the block afterwards (`blocked-calls.ts`).
  */
 import { loadSharedAutoModeConfig, normalizeBlockHoldSeconds } from '../services/ui-config'

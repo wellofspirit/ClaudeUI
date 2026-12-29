@@ -136,6 +136,7 @@ import type {
 } from '../cross-engine-dispatcher'
 import type { SessionJudgeOptions } from '../../automode/session-judge'
 import { STAGE2_TIMEOUT_MS, type JudgeRequest } from '../../automode/classifier'
+import type { PiTargetEntry } from '../dispatch-target-types'
 import type {
   CanUseToolContext,
   McpServerConfig,
@@ -5847,14 +5848,20 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
         const approved = await hold(t, 'pi-approved')
         // The first judgement's two samples occupy [0..1]; the next judgement's
         // first sample is [2] and carries the kept block's outcome.
-        expect(t.judge.requests[2].user).toContain('{"outcome":"automode-blocked"}')
+        expect(t.judge.requests[2].user).toContain('{"outcome":"rejected-by-user"}')
         t.dispatcher.resolveApproval(approved.card.requestId, 'allow')
         expect(await approved.decision).toEqual({ behavior: 'allow' })
         await t.finish()
       })
 
-      it('unanswered, it resolves as Keep blocked when the hold expires, and the card is withdrawn', async () => {
+      it('unanswered, it stays an automated refusal when the hold expires, and the card is withdrawn', async () => {
         const t = await start()
+        t.target.pushEvent(
+          piAssistantMessageEnd({
+            toolUse: { id: 'pi-timeout', name: 'bash', input: { command: 'rm -rf y' } }
+          })
+        )
+        await tick()
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         try {
           const { decision, card } = await hold(t, 'pi-timeout')
@@ -5864,6 +5871,9 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
             reason: 'Auto mode blocked: destroys data'
           })
           expect(dismissals(t.ctx)).toEqual([{ requestId: card.requestId }])
+          await t.gate('pi-after-timeout', 'bash', { command: 'npm test' })
+          expect(t.judge.requests[2].user).toContain('{"outcome":"automode-blocked"}')
+          expect(t.judge.requests[2].user).not.toContain('rejected-by-user')
         } finally {
           vi.useRealTimers()
         }
@@ -5875,6 +5885,10 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         try {
           const { decision, card } = await hold(t, 'pi-stopped')
+          const entry = (
+            t.dispatcher as unknown as { targets: Map<string, PiTargetEntry> }
+          ).targets.get('pi-target-1')!
+          const recorded = vi.spyOn(entry.judge, 'recordOutcome')
           expect(t.dispatcher.stopDispatch('toolu_pi_auto')).toBe(true)
           // The stop's own abort grace runs on the (faked) clock too.
           await vi.advanceTimersByTimeAsync(10_000)
@@ -5882,12 +5896,52 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
           expect(dismissals(t.ctx)).toEqual([{ requestId: card.requestId }])
           await vi.advanceTimersByTimeAsync(HOLD_MS)
           expect(dismissals(t.ctx)).toHaveLength(1)
+          expect(recorded).not.toHaveBeenCalled()
+          recorded.mockRestore()
         } finally {
           vi.useRealTimers()
         }
         t.target.pushEvent(PI_AGENT_SETTLED)
       })
     })
+
+    it.each([undefined, 'not that effect'])(
+      'an ordinary human deny (%s) remains a user refusal on the target call when auto mode resumes',
+      async (feedback) => {
+        const t = await start()
+        t.setMode('default')
+        t.target.pushEvent(
+          piAssistantMessageEnd({
+            toolUse: { id: 'pi-human-denied', name: 'bash', input: { command: 'npm publish' } }
+          })
+        )
+        await tick()
+        const decision = t.gate('pi-human-denied', 'bash', { command: 'npm publish' })
+        await flush()
+        const [card] = approvals(t.ctx) as PendingApproval[]
+        expect(card.autoModeBlock).toBeUndefined()
+        const entry = (
+          t.dispatcher as unknown as { targets: Map<string, PiTargetEntry> }
+        ).targets.get('pi-target-1')!
+        const originalJudge = entry.judge
+        const recorded = vi.spyOn(originalJudge, 'recordOutcome')
+        const replacementRecorded = vi.fn()
+        entry.judge = {
+          recordOutcome: replacementRecorded
+        } as unknown as PiTargetEntry['judge']
+        t.dispatcher.resolveApproval(card.requestId, 'deny', feedback ? { feedback } : undefined)
+        entry.judge = originalJudge
+        expect(recorded).toHaveBeenCalledExactlyOnceWith('pi-human-denied', 'rejected-by-user')
+        expect(replacementRecorded).not.toHaveBeenCalled()
+        recorded.mockRestore()
+        expect(await decision).toEqual({ behavior: 'deny', reason: feedback ?? 'User denied' })
+        t.setMode('auto')
+        await t.gate('pi-after-deny', 'bash', { command: 'npm test' })
+        expect(t.judge.requests[0].user).toContain('{"outcome":"rejected-by-user"}')
+        expect(t.judge.requests[0].user).not.toContain('automode-blocked')
+        await t.finish()
+      }
+    )
 
     describe('ADR-091 part 6: no hold, and approve-after-block', () => {
       beforeEach(() => {
@@ -5904,6 +5958,10 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
       it('no hold: denied at once; approving while the dispatch runs nudges the TARGET, and its retry spends the grant', async () => {
         const l = new BlockedCallLedger(() => {})
         const t = await start({}, { blockedCalls: l })
+        const entry = (
+          t.dispatcher as unknown as { targets: Map<string, PiTargetEntry> }
+        ).targets.get('pi-target-1')!
+        const recorded = vi.spyOn(entry.judge, 'recordOutcome')
         // Two samples keep the block (decision 3).
         t.judge.replies.push('<block>yes</block><reason>destroys data</reason>')
         t.judge.replies.push('<block>yes</block><reason>destroys data</reason>')
@@ -5911,6 +5969,8 @@ describe('CrossEngineDispatcher — ADR-088: judged dispatch targets', () => {
           behavior: 'deny',
           reason: 'Auto mode blocked: destroys data'
         })
+        expect(recorded).toHaveBeenCalledExactlyOnceWith('pi-b1', 'automode-blocked')
+        recorded.mockRestore()
         expect(approvals(t.ctx)).toHaveLength(0)
         const call = l.approve('pi-b1')!
         expect(call.deliver!(call)).toBe('"openai-codex/gpt-5.6-luna"')

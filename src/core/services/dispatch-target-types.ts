@@ -1095,9 +1095,9 @@ export interface PiPendingApproval {
 /**
  * A forwarded card that holds a pi/opencode target's auto-mode judge block
  * (ADR-091 §3). `resolveApproval` turns the answer into the hold's semantics
- * before the kind's own reply: Keep blocked (or the expiry) → the judge's deny
- * text + `automode-blocked` on the target's outcomes; Approve anyway → allow +
- * the target's denial streak reset.
+ * before the kind's own reply: Keep blocked → `rejected-by-user`, expiry →
+ * `automode-blocked`, both with the judge's deny text; Approve anyway → allow
+ * + the target's denial streak reset.
  */
 export interface ForwardedBlockHold {
   /** The judge's model-visible deny text. */
@@ -1120,6 +1120,8 @@ export type PendingForwardedApproval = (
   OpencodePendingApproval | ClaudePendingApproval | PiPendingApproval | AgyPendingApproval
 ) & {
   hold?: ForwardedBlockHold
+  /** Capture the original host judge and target call, never the parent's dispatch call. */
+  judgedCall?: { judge: DispatchTargetJudge; toolUseId: string }
   /**
    * The card exactly as the parent was shown it. A pending approval outlives its
    * parent's session object (a background run's ask stays pending across a respawn), so
