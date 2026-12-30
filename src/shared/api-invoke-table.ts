@@ -162,7 +162,7 @@ export const API_INVOKES = {
   readOpencodeNativeRaw: { channel: 'config:read-opencode-native-raw', arity: 0, mode: 'unwrap' },
   readPiModelsRaw: { channel: 'config:read-pi-models-raw', arity: 0, mode: 'unwrap' },
   readPiNativeRaw: { channel: 'config:read-pi-native-raw', arity: 0, mode: 'unwrap' },
-  saveEngineConfig: { channel: 'config:save-engine-config', arity: 2, mode: 'invoke' },
+  saveEngineConfig: { channel: 'config:save-engine-config', arity: 3, mode: 'invoke' },
   saveOpencodeSettings: { channel: 'config:save-opencode-settings', arity: 2, mode: 'unwrap' },
   saveSessionConfig: { channel: 'config:save-sessions', arity: 1, mode: 'invoke' },
   saveSettings: { channel: 'config:save-settings', arity: 1, mode: 'invoke' },

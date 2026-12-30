@@ -59,6 +59,19 @@ afterEach(() => {
   vi.resetModules()
 })
 
+it.each(['pi', 'opencode'])(
+  '%s: a settings edit distinguishes missing from unreadable config',
+  async (engine) => {
+    const { loadEngineConfig } = await freshModule()
+    expect(loadEngineConfig(engine, true)).toEqual({})
+    writeEngine(engine, { autoMode: { skipJudge: true } })
+    expect(loadEngineConfig(engine, true).autoMode?.skipJudge).toBe(true)
+    writeFileSync(engineFile(engine), '{broken')
+    expect(() => loadEngineConfig(engine, true)).toThrow('Invalid engine settings')
+    expect(loadEngineConfig(engine)).toEqual({})
+  }
+)
+
 describe("loadEngineConfig('pi') — per-provider allowlist migration", () => {
   it('reads the legacy list as a record and leaves the file as it was', async () => {
     const onDisk = writeEngine('pi', {

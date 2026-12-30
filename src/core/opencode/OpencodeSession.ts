@@ -3667,6 +3667,7 @@ export class OpencodeSession extends BaseSession {
         cwd: location,
         currentMode: () => this.permissionMode,
         autoModeActive: () => this.judge.active(this.permissionMode),
+        skipPermissionJudge: () => this.judge.skipPermissionJudge(),
         permissions: () => this.mergedUserPermissions(location),
         honoursWorkdir: true,
         inputFor: async (stage) => {

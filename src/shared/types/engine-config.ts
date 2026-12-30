@@ -268,6 +268,8 @@ export interface AutoModeConfig {
   /** Master switch. When false, `full` falls back to human approval prompts
    *  (the interim gated-like-default behavior). Defaults to true. */
   enabled?: boolean
+  /** Explicitly allow calls that would reach the permission judge. Never overrides human-only gates. */
+  skipJudge?: boolean
   /** `providerID/modelID` for the judge. Defaults to the session's own model. */
   judgeModel?: string
   /**
@@ -295,6 +297,11 @@ export interface AutoModeConfig {
   // for every engine, and keeping a copy per engine meant dropping a trusted
   // host from one judge and not the other. A read-time migration in
   // `ui-config.ts` unions the two engines' old lists into the shared file once.
+}
+
+/** Hand-edited config must opt in literally; malformed values never grant permission. */
+export function skipsPermissionJudge(auto?: AutoModeConfig): boolean {
+  return auto?.skipJudge === true && (auto.enabled === undefined || auto.enabled === true)
 }
 
 /**

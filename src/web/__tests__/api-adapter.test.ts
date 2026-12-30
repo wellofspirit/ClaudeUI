@@ -554,7 +554,7 @@ const WIRED: ReadonlyArray<{ method: string; channel: string; args: readonly unk
   {
     method: 'saveEngineConfig',
     channel: 'config:save-engine-config',
-    args: ['opencode', { autoMode: { enabled: true } }]
+    args: ['opencode', { autoMode: { enabled: true, skipJudge: true } }, 'enableSkipJudge']
   },
   { method: 'loadSharedAutoMode', channel: 'config:load-shared-automode', args: [] },
   {

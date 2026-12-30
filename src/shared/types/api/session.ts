@@ -458,7 +458,12 @@ export interface SessionAPI {
     proxy: ProxySettings
   ): Promise<{ ok: boolean; latencyMs: number; error?: string }>
   loadEngineConfig(engineId: string): Promise<EngineConfig>
-  saveEngineConfig(engineId: string, config: EngineConfig): Promise<void>
+  /** Only a deliberate Run without judge click may opt in, never a stale whole-file save. */
+  saveEngineConfig(
+    engineId: string,
+    config: EngineConfig,
+    intent?: 'enableSkipJudge'
+  ): Promise<void>
   loadVendorConfig(vendorId: string): Promise<VendorConfig>
   saveVendorConfig(vendorId: string, config: VendorConfig): Promise<void>
   /** The engine-shared classifier trust lists (`~/.claude/ui/automode.json`). */

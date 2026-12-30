@@ -75,7 +75,8 @@ beforeEach(() => {
 describe('config memoization', () => {
   it('loads lazily, once, for the engine asked', () => {
     const h = make({ judgeModel: PRIMARY })
-    expect(h.loadEngineConfig).not.toHaveBeenCalled()
+    expect(h.loadEngineConfig).toHaveBeenCalledTimes(1) // Only the opt-in snapshot
+    h.loadEngineConfig.mockClear()
     expect(h.setup.config().judgeModel).toBe(PRIMARY)
     h.setup.config()
     expect(h.loadEngineConfig).toHaveBeenCalledTimes(1)
@@ -84,6 +85,7 @@ describe('config memoization', () => {
 
   it('a throwing loader yields {} and is not retried', () => {
     const h = make({})
+    h.loadEngineConfig.mockClear()
     h.loadEngineConfig.mockImplementation(() => {
       throw new Error('boom')
     })
@@ -102,6 +104,28 @@ describe('config memoization', () => {
     const h = make({})
     h.loadEngineConfig.mockReturnValue({})
     expect(h.setup.config()).toEqual({})
+  })
+})
+
+describe('skipPermissionJudge', () => {
+  it('requires literal opt-in at creation and a successful fresh check', () => {
+    for (const autoMode of [
+      {},
+      { skipJudge: 'true' },
+      { skipJudge: true, enabled: false },
+      { skipJudge: true, enabled: 1 }
+    ]) {
+      const h = make({ skipJudge: true })
+      expect(h.setup.skipPermissionJudge()).toBe(true)
+      h.loadEngineConfig.mockReturnValueOnce({ autoMode })
+      expect(h.setup.skipPermissionJudge()).toBe(false)
+      expect(h.setup.skipPermissionJudge()).toBe(false) // re-enabling cannot undo an observed revocation
+    }
+    const h = make({ skipJudge: true })
+    h.loadEngineConfig.mockImplementation(() => {
+      throw new Error('read failed')
+    })
+    expect(h.setup.skipPermissionJudge()).toBe(false)
   })
 })
 

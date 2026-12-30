@@ -3437,6 +3437,7 @@ export class PiSession extends BaseSession {
         cwd: this.cwd,
         currentMode: () => this.gateMode(scope),
         autoModeActive: () => this.judge.active(this.gateMode(scope)),
+        skipPermissionJudge: () => this.judge.skipPermissionJudge(),
         permissions: () => this.currentRules(),
         honoursWorkdir: false,
         allowRuleAction: (name, input) => allowRuleActionFor(name, input, this.knownMcpServers),

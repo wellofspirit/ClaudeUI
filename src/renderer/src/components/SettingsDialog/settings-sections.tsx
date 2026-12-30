@@ -70,7 +70,13 @@ import { LastPickNote, NewSessionModelSetting } from './NewSessionModelSetting'
 import { ClaudeEndpointSection, ClaudeModelMappingSection } from './ClaudeEndpointSettings'
 import { ClaudeDefaultsSection } from './ClaudeDefaultsSection'
 import { OpencodeSchemaForm, type SchemaDefs, type SchemaNode } from './OpencodeSchemaForm'
-import { useDispatchConfig, useDispatchModels } from './use-engine-config'
+import {
+  patchEngineConfigFile,
+  useDispatchConfig,
+  useDispatchModels,
+  useEngineConfigObject
+} from './use-engine-config'
+import { skipsPermissionJudge } from '../../../../shared/types/engine-config'
 import {
   DISPATCH_MODEL_DEFAULT_LABEL,
   FALLBACK_JUDGE_EMPTY_LABEL,
@@ -401,9 +407,8 @@ const FALLBACK_ACCOUNT_NOT_CHATGPT_NOTE =
  * (src/main/automode/), so the editor is too. Mirrors `DispatchSection`'s
  * structure for the same DRY reason.
  *
- * Self-contained: loads/saves its own EngineConfig via window.api
- * (SettingsDialog only wires the 'claude' engine config), editing ONLY the
- * `autoMode` block so sibling blocks (`dispatch`, `piConfig`, …) survive.
+ * Shares the engine config store with other settings panes. A judge opt-in or revocation
+ * reads the latest file and only changes the displayed switch after the save succeeds.
  *
  * The judge-model picker is fed from `getEngineModels(engineId)`, so its
  * option values are picker VALUES (`<provider>/<modelId>`) — exactly what both
@@ -437,7 +442,9 @@ function AutoModeSection({
   toggleDescription: string
   judgeModelDescription: string
 }): React.JSX.Element {
-  const [engineCfg, setEngineCfg] = useState<EngineConfig | null>(null)
+  const { engineCfg, loadFailed, update: saveConfig } = useEngineConfigObject(engineId)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string>()
   const [models, setModels] = useState<ModelInfo[]>([])
   /** Per model value, whether ClaudeUI can call it as the judge; null = not known (yet). */
   const { support } = useJudgeModelSupport(engineId, models)
@@ -451,7 +458,8 @@ function AutoModeSection({
   const enabled = auto.enabled !== false // default ON
   const judgeModel = auto.judgeModel ?? ''
   // Only a judge model that is actually set can be resting, and only while auto mode is on.
-  const restingProbeModel = enabled ? judgeModel : ''
+  const skipJudge = skipsPermissionJudge(auto)
+  const restingProbeModel = enabled && !skipJudge ? judgeModel : ''
 
   useEffect(() => {
     let live = true
@@ -490,10 +498,6 @@ function AutoModeSection({
 
   useEffect(() => {
     window.api
-      .loadEngineConfig(engineId)
-      .then(setEngineCfg)
-      .catch(() => setEngineCfg({}))
-    window.api
       .getEngineModels(engineId)
       .then((groups) => {
         setModels(groups.filter((g) => g.engineId === engineId).flatMap((g) => g.models))
@@ -504,10 +508,14 @@ function AutoModeSection({
   // Loading is a description-only ROW, not bespoke markup: a card of rows that
   // sometimes isn't one was three of the six row grammars ADR-065 counted. Same
   // testid on every branch, per ADR-027.
-  if (engineCfg === null) {
+  if (engineCfg === null || loadFailed) {
     return (
       <div data-testid={testid}>
-        <SettingRow description="Loading…" />
+        <SettingRow
+          description={
+            loadFailed ? 'Could not load Auto mode. Reopen settings to retry.' : 'Loading…'
+          }
+        />
       </div>
     )
   }
@@ -528,9 +536,33 @@ function AutoModeSection({
   )
 
   const update = (patch: Partial<AutoModeConfig>): void => {
-    const next: EngineConfig = { ...engineCfg, autoMode: { ...auto, ...patch } }
-    setEngineCfg(next)
-    window.api.saveEngineConfig(engineId, next).catch(() => {})
+    saveConfig({ autoMode: { ...auto, ...patch } })
+  }
+
+  const setSkipJudge = async (skip: boolean, disableAuto = false): Promise<void> => {
+    setSaving(true)
+    setSaveError(undefined)
+    try {
+      await patchEngineConfigFile(
+        engineId,
+        (fresh) => {
+          if (skip && fresh.autoMode?.enabled === false) throw new Error('Auto mode is disabled')
+          return {
+            ...fresh,
+            autoMode: {
+              ...fresh.autoMode,
+              ...(disableAuto ? { enabled: false } : {}),
+              skipJudge: skip
+            }
+          }
+        },
+        skip ? 'enableSkipJudge' : undefined
+      )
+    } catch {
+      setSaveError('Could not save Auto mode. Reopen settings to check the current value.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   // The fallback judge's account. Only a ChatGPT-routed model has a second account to run on;
@@ -575,12 +607,29 @@ function AutoModeSection({
     <div data-testid={testid} className="divide-y divide-border/55">
       <SettingsToggle
         testid={`${testid}.enabled`}
-        label="Auto mode (LLM gatekeeper)"
+        label="Auto mode"
         checked={enabled}
-        onChange={(v) => update({ enabled: v })}
+        disabled={saving}
+        onChange={(v) =>
+          skipJudge
+            ? void setSkipJudge(false, true)
+            : update({ enabled: v, ...(auto.skipJudge ? { skipJudge: false } : {}) })
+        }
         description={toggleDescription}
       />
       {enabled && (
+        <SettingsToggle
+          testid={`${testid}.skipJudge`}
+          label="Run without judge"
+          checked={skipJudge}
+          disabled={saving}
+          onChange={(v) => void setSkipJudge(v)}
+          error={saveError}
+          errorTestid={`${testid}.saveError`}
+          description="Commands and file changes can run without review, including in subagents and dispatched work. Ask and Deny rules and human-only checks still apply."
+        />
+      )}
+      {enabled && !skipJudge && !saving && (
         <>
           {/* Themed dropdown, not a native <select>: a native option list is
               painted by the OS with UA colors, so the inherited light-on-dark
@@ -825,7 +874,7 @@ function OpencodeAutoModeSection(): React.JSX.Element {
     <AutoModeSection
       engineId="opencode"
       testid="OpencodeAutoModeSection"
-      toggleDescription="In Full autonomy a judge model approves each risky tool call instead of prompting you, and asks you when it is unsure; off, Full prompts you like Ask."
+      toggleDescription="In Full autonomy, review risky tool calls with a judge by default. Turn off to prompt like Ask."
       judgeModelDescription={`Sees each tool call and decides whether to allow it; unset uses the session's own model. ${JUDGE_MODEL_ROUTES_NOTE}`}
     />
   )
@@ -842,7 +891,7 @@ export function PiAutoModeSection(): React.JSX.Element {
     <AutoModeSection
       engineId="pi"
       testid="PiAutoModeSection"
-      toggleDescription="In Auto and Full autonomy a judge model approves each risky tool call instead of prompting you, and asks you when it is unsure; off, both prompt you like Ask."
+      toggleDescription="In Auto or Full autonomy, review risky tool calls with a judge by default. Turn off to prompt like Ask."
       judgeModelDescription={`Sees each tool call and decides whether to allow it; unset uses the session's own model. ${JUDGE_MODEL_ROUTES_NOTE}`}
     />
   )
@@ -3252,7 +3301,7 @@ export const SECTIONS: Section[] = [
         key: 'opencodeAutoMode',
         label: 'Auto mode',
         keywords:
-          'opencode auto mode full autonomy classifier gatekeeper judge model llm permission bash security monitor',
+          'opencode auto mode full autonomy classifier gatekeeper judge model llm permission bash security monitor run without judge skip judge fully auto',
         render: () => <OpencodeAutoModeSection />
       }
     ]
@@ -3604,7 +3653,7 @@ export const SECTIONS: Section[] = [
         key: 'piAutoMode',
         label: 'Auto mode',
         keywords:
-          'pi auto mode full autonomy classifier gatekeeper judge model llm permission bash security monitor',
+          'pi auto mode full autonomy classifier gatekeeper judge model llm permission bash security monitor run without judge skip judge fully auto',
         render: () => <PiAutoModeSection />
       }
     ]

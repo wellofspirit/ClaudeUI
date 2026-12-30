@@ -382,6 +382,67 @@ describe('OpencodeAutoModeSection - same core, own engine + testids', () => {
     )
   }
 
+  it('Run without judge is independent per engine and restores saved judge settings', async () => {
+    const configs = { pi: structuredClone(BASE_CONFIG), opencode: {} as EngineConfig }
+    const save = vi.fn(async (id: keyof typeof configs, cfg: EngineConfig, _intent?: string) => {
+      configs[id] = cfg
+    })
+    installApiStub({
+      loadEngineConfig: async (id: keyof typeof configs) => configs[id],
+      saveEngineConfig: save
+    })
+    renderOpencode()
+    await renderLoaded()
+    for (const [id, section] of [
+      ['opencode', 'OpencodeAutoModeSection'],
+      ['pi', 'PiAutoModeSection']
+    ] as const) {
+      const toggle = await screen.findByTestId(`${section}.skipJudge`)
+      expect(toggle.getAttribute('aria-pressed')).toBe('false')
+      fireEvent.click(toggle)
+      await waitFor(() => expect(toggle.getAttribute('aria-pressed')).toBe('true'))
+      expect(save).toHaveBeenLastCalledWith(id, configs[id], 'enableSkipJudge')
+      expect(configs[id].autoMode?.skipJudge).toBe(true)
+      expect(screen.queryByTestId(`${section}.judgeModel`)).toBeNull()
+    }
+    fireEvent.click(screen.getByTestId('PiAutoModeSection.skipJudge'))
+    expect(
+      (await screen.findByTestId('PiAutoModeSection.judgeModel')).getAttribute('data-value')
+    ).toBe(BASE_CONFIG.autoMode?.judgeModel)
+    expect(configs.pi.piConfig).toEqual(BASE_CONFIG.piConfig)
+    expect(configs.pi.autoMode?.skipJudge).toBe(false)
+    expect(configs.opencode.autoMode?.skipJudge).toBe(true)
+    fireEvent.click(screen.getByTestId('OpencodeAutoModeSection.enabled'))
+    await waitFor(() =>
+      expect(configs.opencode.autoMode).toEqual({ enabled: false, skipJudge: false })
+    )
+  })
+
+  it('does not display a failed revocation as saved', async () => {
+    installApiStub({
+      loadEngineConfig: async () => ({ autoMode: { skipJudge: true } }),
+      saveEngineConfig: async () => {
+        throw new Error('write failed')
+      }
+    })
+    render(<PiAutoModeSection />)
+    const toggle = await screen.findByTestId('PiAutoModeSection.skipJudge')
+    fireEvent.click(toggle)
+    await screen.findByTestId('PiAutoModeSection.saveError')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('does not show editable defaults after a failed load', async () => {
+    installApiStub({
+      loadEngineConfig: async () => {
+        throw new Error('read failed')
+      }
+    })
+    render(<PiAutoModeSection />)
+    await screen.findByText(/Could not load Auto mode/)
+    expect(screen.queryByTestId('PiAutoModeSection.skipJudge')).toBeNull()
+  })
+
   it('renders opencode models in a themed picker and saves to the opencode config', async () => {
     renderOpencode()
     await waitFor(() =>

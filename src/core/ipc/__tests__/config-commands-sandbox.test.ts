@@ -3,8 +3,8 @@
  *
  * `config:save-engine-config` for the Claude engine drops a `sandbox` key (the sandbox is the
  * shared settings file's now; a client holding the old object must not write the private copy
- * back) and keeps every other key, `claudeConfig.sandboxRememberedDomains` included. Other
- * engines are saved as given.
+ * back) and keeps every other key, `claudeConfig.sandboxRememberedDomains` included.
+ * pi and opencode guard against stale saves that would restore a revoked judge opt-out.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest'
@@ -39,10 +39,23 @@ import type { SessionManager } from '../../services/session-manager'
 
 const save = configCommands({} as unknown as SessionManager).find(
   (c) => c.channel === 'config:save-engine-config'
-)!.handler as (engineId: string, cfg: unknown) => unknown
+)!.handler as (engineId: string, cfg: unknown, intent?: 'enableSkipJudge') => unknown
 
 beforeEach(() => {
   store.files = {}
+})
+
+it.each(['opencode', 'pi'])('%s: only an explicit opt-in can turn off judging', (engine) => {
+  const on = { autoMode: { skipJudge: true } }
+  expect(() => save(engine, on)).toThrow('Auto mode changed')
+  save(engine, on, 'enableSkipJudge')
+  save(engine, { ...on, dispatch: {} })
+  expect(store.files[engine]).toEqual({ ...on, dispatch: {} })
+  save(engine, { autoMode: { enabled: false, skipJudge: true } })
+  expect(store.files[engine]).toEqual({ autoMode: { enabled: false, skipJudge: false } })
+  expect(() => save(engine, on)).toThrow('Auto mode changed')
+  store.files[engine] = { autoMode: { enabled: false, skipJudge: true } }
+  expect(() => save(engine, on)).toThrow('Auto mode changed')
 })
 
 describe('config:save-engine-config and the retired sandbox copy', () => {
