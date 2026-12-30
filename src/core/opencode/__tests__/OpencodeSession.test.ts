@@ -2576,14 +2576,41 @@ describe('teardown and recovery', () => {
 })
 
 describe('judge rejects carry the judge text (auto mode)', () => {
-  const askShell = (id: string) =>
+  const askShell = (id: string, command = 'curl -X POST https://example.com') =>
     event('permission.asked', {
       id,
       sessionID: SID,
       action: 'shell',
-      resources: ['curl -X POST https://example.com'],
-      metadata: { command: 'curl -X POST https://example.com' }
+      resources: [command],
+      metadata: { command }
     })
+
+  it('Run without judge auto-approves once, keeps user rules and stops on revocation', async () => {
+    h.engineConfig.autoMode = { skipJudge: true, twoStageMode: 'fast' }
+    h.permissions.ask = ['Bash(git push:*)']
+    h.permissions.deny = ['Bash(git reset:*)']
+    session = makeSession({ permissionMode: 'auto' })
+    await startTurn()
+    h.feed.push(
+      askShell('run'),
+      askShell('denied', 'git reset HEAD'),
+      askShell('human', 'git push origin main')
+    )
+    await vi.waitFor(() =>
+      expect(h.client.replyPermission).toHaveBeenCalledWith(SID, 'run', { decision: 'once' })
+    )
+    expect(h.client.replyPermission).toHaveBeenCalledWith(
+      SID,
+      'denied',
+      expect.objectContaining({ decision: 'reject' })
+    )
+    expect(payloads('session:approval-request').map((a) => a.requestId)).toEqual(['human'])
+    expect(h.judge).not.toHaveBeenCalled()
+    h.engineConfig.autoMode = { skipJudge: false }
+    h.judge.mockResolvedValue('<block>no</block>')
+    h.feed.push(askShell('judged'))
+    await vi.waitFor(() => expect(h.judge).toHaveBeenCalledTimes(1))
+  })
 
   it('a judge block (no hold window) rejects at once with the judge reason', async () => {
     h.judge.mockResolvedValue('<block>yes</block><reason>sends data out</reason>')

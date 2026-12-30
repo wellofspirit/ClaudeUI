@@ -244,10 +244,10 @@ export class DispatchTargetJudge {
    * when the caller passes `allowRuleAction` (ADR-085 §4, as in a session).
    */
   judge(action: JudgePipelineAction, call: DispatchTargetJudgeCall): Promise<JudgePipelineOutcome> {
-    return runJudgePipeline(
-      action,
-      this.hooks(call, this.denials, () => this.setup.transport(), true)
-    )
+    return runJudgePipeline(action, {
+      ...this.hooks(call, this.denials, () => this.setup.transport(), true),
+      skipPermissionJudge: () => this.setup.skipPermissionJudge()
+    })
   }
 
   /**

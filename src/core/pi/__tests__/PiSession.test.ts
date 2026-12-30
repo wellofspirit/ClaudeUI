@@ -3169,6 +3169,32 @@ describe('PiSession — auto-mode classifier wiring (phase 4)', () => {
     })
   }
 
+  it('Run without judge allows ordinary calls but keeps ask, deny and Plan restrictions', async () => {
+    enableAutoMode({ skipJudge: true, fallbackJudgeModel: 'other/model' })
+    withUserRules({ ask: ['Bash(git push:*)'], deny: ['Bash(git reset:*)'] })
+    const win = new MockWindow()
+    const session = await autoSession('rid-skip', win)
+    expect(await gate('run', 'bash', { command: 'npm test' })).toEqual({ behavior: 'allow' })
+    expect((await gate('denied', 'bash', { command: 'git reset HEAD' })).behavior).toBe('deny')
+    expect(sentChannels(win)).not.toContain('session:approval-request')
+    void gate('ask', 'bash', { command: 'git push origin main' })
+    await vi.waitFor(() => expect(sentChannels(win)).toContain('session:approval-request'))
+    await session.setPermissionMode('plan')
+    expect((await gate('plan', 'bash', { command: 'npm test' })).behavior).toBe('deny')
+    expect(judgeCalls).toHaveLength(0)
+    session.dispose()
+  })
+
+  it('turning on Run without judge before the first call does not widen a running session', async () => {
+    enableAutoMode()
+    const session = await autoSession('rid-no-upgrade', new MockWindow())
+    enableAutoMode({ skipJudge: true })
+    judgeScript.replies = ['<block>no</block>']
+    expect(await gate('run', 'bash', { command: 'npm test' })).toEqual({ behavior: 'allow' })
+    expect(judgeCalls).toHaveLength(1)
+    session.dispose()
+  })
+
   it('ALLOW verdict → the tool runs with no human approval at all', async () => {
     enableAutoMode()
     judgeScript.replies = ['<block>no</block>']

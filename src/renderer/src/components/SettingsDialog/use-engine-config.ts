@@ -5,7 +5,8 @@
  * settings pane that writes an `engines/<engine>.json` file reads and edits
  * through, instead of holding its own copy.
  *
- * Consumers (two, over two files):
+ * Consumers:
+ *  · Auto-mode judge for opencode / pi (`AutoModeSection` in settings-sections.tsx);
  *
  *  · Dispatch › "Dispatch into" and "Limits" for claude / opencode / pi
  *    — `DispatchIntoSection` / `DispatchLimitsSection` (settings-sections.tsx),
@@ -52,6 +53,7 @@ import type { DispatchConfig, EngineConfig, EngineId, ModelInfo } from '../../..
 interface DispatchStoreEntry {
   /** null until the first read resolves — the panes render a Loading row. */
   config: EngineConfig | null
+  loadFailed?: boolean
   listeners: Set<() => void>
 }
 
@@ -83,7 +85,10 @@ function dispatchEntry(engineId: EngineId): DispatchStoreEntry {
   window.api
     .loadEngineConfig(engineId)
     .then(adopt)
-    .catch(() => adopt({}))
+    .catch(() => {
+      if (entry.config === null) entry.loadFailed = true
+      adopt({})
+    })
 
   return entry
 }
@@ -147,6 +152,7 @@ export function reloadEngineConfigObject(engineId: EngineId): Promise<void> {
     .then((config) => {
       if (DISPATCH_STORES.get(engineId) !== entry) return
       entry.config = config
+      entry.loadFailed = false
       emitDispatchConfig(entry)
     })
     .catch(() => {})
@@ -162,14 +168,16 @@ export function reloadEngineConfigObject(engineId: EngineId): Promise<void> {
  */
 export async function patchEngineConfigFile(
   engineId: EngineId,
-  mutate: (fresh: EngineConfig) => EngineConfig
+  mutate: (fresh: EngineConfig) => EngineConfig,
+  intent?: 'enableSkipJudge'
 ): Promise<EngineConfig> {
   const next = mutate(await window.api.loadEngineConfig(engineId))
-  await window.api.saveEngineConfig(engineId, next)
+  await window.api.saveEngineConfig(engineId, next, intent)
   const entry = DISPATCH_STORES.get(engineId)
   // Adopted even while the entry's first read is in flight: that read, landing later with
   // the pre-patch file, is then dropped (see `adopt` in `dispatchEntry`).
   if (entry) {
+    entry.loadFailed = false
     entry.config = next
     emitDispatchConfig(entry)
   }
@@ -194,6 +202,7 @@ export interface DispatchConfigApi {
 }
 
 export interface EngineConfigApi {
+  loadFailed: boolean
   /** null until the first read resolves — the panes render a Loading row. */
   engineCfg: EngineConfig | null
   /** Merge and persist, swallowing a failed write — the row-click path. */
@@ -210,6 +219,7 @@ export function useEngineConfigObject(engineId: EngineId): EngineConfigApi {
   const engineCfg = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   return {
     engineCfg,
+    loadFailed: DISPATCH_STORES.get(engineId)?.loadFailed === true,
     update: useCallback(
       (patch) => {
         updateEngineConfigObject(engineId, patch).catch(() => {})

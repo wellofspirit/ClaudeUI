@@ -552,9 +552,32 @@ const ENGINE_CONFIG_NORMALISERS: Partial<
   pi: normalizePiEngineConfig
 }
 
-export function loadEngineConfig(engineId: string): import('../../shared/types').EngineConfig {
+/** A settings editor replaces the whole file. Only a genuinely missing file may start empty. */
+function readEngineForEdit(filePath: string): import('../../shared/types').EngineConfig {
+  let contents: string
+  try {
+    contents = fs.readFileSync(filePath, 'utf-8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
+    throw new Error('Could not read engine settings', { cause: error })
+  }
+  try {
+    const value = JSON.parse(contents)
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch {
+    // Never forward a JSON parse error containing private config text.
+  }
+  throw new Error('Invalid engine settings')
+}
+
+export function loadEngineConfig(
+  engineId: string,
+  forEdit = false
+): import('../../shared/types').EngineConfig {
   const filePath = configFileFor(ENGINES_DIR, engineId, 'engineId')
-  const config = readJson<import('../../shared/types').EngineConfig>(filePath) ?? {}
+  const config = forEdit
+    ? readEngineForEdit(filePath)
+    : (readJson<import('../../shared/types').EngineConfig>(filePath) ?? {})
   ENGINE_CONFIG_NORMALISERS[engineId]?.(config)
   return config
 }

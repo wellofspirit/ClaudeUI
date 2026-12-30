@@ -13,6 +13,7 @@
  * when a transport is built: a session is re-keyed and changes its model while it lives.
  */
 import type { AutoModeConfig, EngineConfig, SharedAutoModeConfig } from '../../shared/types'
+import { skipsPermissionJudge } from '../../shared/types/engine-config'
 import { logger } from '../services/logger'
 import { loadEngineConfig, loadSharedAutoModeConfig } from '../services/ui-config'
 import type { JudgeTransport } from './classifier'
@@ -52,7 +53,7 @@ export interface JudgeSetupOptions {
   report: (message: string) => void
   /** The engine's model values as the FALLBACK check reads them; empty validates nothing. */
   catalogValues: () => readonly string[]
-  /** Default {@link loadEngineConfig}; read once, on first use. */
+  /** Default {@link loadEngineConfig}. Only the judge opt-out is checked at creation and again on use. */
   loadEngineConfig?: (id: string) => EngineConfig
   /** Default {@link loadSharedAutoModeConfig}; read once, on first use. */
   loadSharedConfig?: () => SharedAutoModeConfig
@@ -73,19 +74,32 @@ export class JudgeSetup {
   private fallbackRouteUnavailableReported = false
   private staleFallbackJudgeLogged = false
 
-  constructor(private readonly opts: JudgeSetupOptions) {}
+  private skipJudgeAllowed: boolean
 
-  /** The engine's `autoMode` block, memoized for the owner's life (a mid-session edit is not hot-reloaded). */
-  config(): AutoModeConfig {
-    if (this.autoMode === undefined) {
-      try {
-        this.autoMode =
-          (this.opts.loadEngineConfig ?? loadEngineConfig)(this.opts.engine).autoMode ?? {}
-      } catch {
-        this.autoMode = {}
-      }
+  constructor(private readonly opts: JudgeSetupOptions) {
+    // Don't prime config(): a session entering Auto later still picks up its judge settings then.
+    this.skipJudgeAllowed = skipsPermissionJudge(this.readConfig())
+  }
+
+  private readConfig(): AutoModeConfig {
+    try {
+      return (this.opts.loadEngineConfig ?? loadEngineConfig)(this.opts.engine).autoMode ?? {}
+    } catch {
+      return {}
     }
-    return this.autoMode
+  }
+
+  /** The engine's `autoMode` block, memoized from first use for the owner's life. */
+  config(): AutoModeConfig {
+    return (this.autoMode ??= this.readConfig())
+  }
+
+  /** Opt in at session/target creation only. A later revocation takes effect before the next
+   *  would-be judge call without changing the running session's ruleset or judge settings. */
+  skipPermissionJudge(): boolean {
+    // Once a running owner observes revocation it cannot regain the opt-in.
+    this.skipJudgeAllowed &&= skipsPermissionJudge(this.readConfig())
+    return this.skipJudgeAllowed
   }
 
   /** The engine-shared trust lists (ADR-065 § Shared trust lists), memoized like {@link config}. */

@@ -26,7 +26,7 @@
  * Stage order: fast path → read-only gate (on `inputFor('read-only')` when
  * given, else `action.input`) + settled check → allow-rule gate (+ settled
  * check before its review) → `inputFor('judge')` → the user's one-shot grant
- * (ADR-091 part 6) → judge available → ground
+ * (ADR-091 part 6) → explicit permission-judge opt-out → judge available → ground
  * truth + classify (on the judged input) → settled → G10 → verdict, caps,
  * review → on a throw: settled, else the human. `inputFor` exists for engines
  * whose ask can precede its tool input (opencode, ADR-084 §1 / ADR-085 §3);
@@ -88,6 +88,8 @@ export interface JudgePipelineHooks {
   currentMode: () => string
   /** Live `JudgeSetup.active(currentMode())`. */
   autoModeActive: () => boolean
+  /** Tool approvals only, not reviews of synthetic hand-back reports. */
+  skipPermissionJudge?: () => boolean
   /** The user's rules, for the two static gates (and nothing else). */
   permissions: () => Pick<ClaudePermissions, 'allow' | 'ask' | 'deny' | 'additionalDirectories'>
   /** Read-only gate: whether the engine's shell honours `input.workdir` (opencode true, pi false). */
@@ -401,6 +403,18 @@ async function runPipeline(
       `auto-mode: ${toolName} allowed by the user's approval of its block`
     )
     hooks.denials.recordAllow()
+    return ALLOW
+  }
+
+  // The caller has already enforced deny, plan, user asks and human-only gates. This
+  // replaces only the model decision, never a failed judge or a stale mode's authority.
+  if (hooks.skipPermissionJudge?.()) {
+    if (settled('judge')) return SETTLED
+    if (!hooks.autoModeActive()) {
+      note({ kind: 'unavailable', cause: 'mode' })
+      return { kind: 'human', reason: 'Permission mode changed. Review this call yourself.' }
+    }
+    logger.info(hooks.logSource, `auto-mode: ${toolName} allowed without judge by user setting`)
     return ALLOW
   }
 

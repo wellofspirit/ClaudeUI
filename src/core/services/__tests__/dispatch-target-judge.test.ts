@@ -144,6 +144,26 @@ describe('DispatchTargetJudge', () => {
     expect(transportOpts[0].modelValue()).toBe('x/judge')
   })
 
+  it.each(['pi', 'opencode'] as const)(
+    '%s target skips tool judging only, not hand-back reviews',
+    async (engine) => {
+      const { judge, call, requests, transportOpts } = setup(
+        { skipJudge: true, twoStageMode: 'fast' },
+        { engine }
+      )
+      expect(await judge.judge(bash, { ...call, currentMode: () => 'full' })).toEqual({
+        kind: 'allow'
+      })
+      expect((await judge.judge(bash, { ...call, currentMode: () => 'plan' })).kind).toBe('human')
+      expect(await judge.judge(bash, { ...call, stillPending: () => false })).toEqual({
+        kind: 'settled'
+      })
+      expect(transportOpts).toHaveLength(0)
+      await judge.reviewHandBack('Done', call)
+      expect(requests).toHaveLength(1)
+    }
+  )
+
   it('autoModeActive follows the target engine’s switch', () => {
     expect(setup().judge.autoModeActive('auto')).toBe(true)
     expect(setup().judge.autoModeActive('full')).toBe(true)

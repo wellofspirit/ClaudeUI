@@ -135,6 +135,7 @@ import type { OpencodeAgentInput } from '../opencode/opencode-agents'
 import { generateAgent } from '../opencode/agent-generate'
 import { listAgentTypesChecked } from '../services/agent-type-catalog'
 import { ENGINE_META } from '../../shared/engine-meta'
+import { skipsPermissionJudge } from '../../shared/types/engine-config'
 import { refreshPrices } from '../services/opencode-pricing'
 import { socks5Connect } from '../services/socks-bridge'
 import { assertSafeIdSegment } from '../services/path-containment'
@@ -624,15 +625,26 @@ export function configCommands(
       kind: 'query',
       handler: (engineId: string) => {
         assertSafeIdSegment(engineId, 'engineId')
-        return loadEngineConfig(engineId)
+        return loadEngineConfig(engineId, engineId === 'pi' || engineId === 'opencode')
       }
     },
     {
       channel: 'config:save-engine-config',
       capability: 'config',
       kind: 'command',
-      handler: (engineId: string, cfg: EngineConfig) => {
+      handler: (engineId: string, cfg: EngineConfig, intent?: 'enableSkipJudge') => {
         assertSafeIdSegment(engineId, 'engineId')
+        // A whole-file save from another pane/device must not restore a revoked opt-in.
+        if ((engineId === 'opencode' || engineId === 'pi') && cfg?.autoMode?.skipJudge === true) {
+          if (!skipsPermissionJudge(cfg.autoMode)) {
+            cfg = { ...cfg, autoMode: { ...cfg.autoMode, skipJudge: false } }
+          } else if (
+            intent !== 'enableSkipJudge' &&
+            !skipsPermissionJudge(loadEngineConfig(engineId).autoMode)
+          ) {
+            throw new Error('Auto mode changed. Reopen settings before saving.')
+          }
+        }
         // The Claude sandbox lives in Claude Code's settings file now (ADR-009): a client that
         // still holds the old object cannot write the private copy back. A copy still waiting
         // for its migration (the file could not be parsed) stays as the disk has it.

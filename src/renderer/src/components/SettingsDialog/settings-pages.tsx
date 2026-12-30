@@ -888,7 +888,7 @@ export const PAGES: SettingsPage[] = [
         label: 'Auto-mode judge',
         storage: engineFile,
         appliesOn: 'next-session',
-        note: 'The judge sees tool calls, not their output. Read once per session — reopen a session to pick up a change.',
+        note: 'The judge sees tool calls, not their output. Reopen a session to apply changes. Turning off “Run without judge” restores review on the next gated call.',
         byEngine: {
           opencode: itemsOf('opencode-automode'),
           pi: itemsOf('pi-automode')
